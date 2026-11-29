@@ -3,7 +3,34 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
-export async function verifyWorkspaceSummaryLive({ page, expect, projectChat, projectFolder, screenshot }) {
+async function watchWorkspaceReads(app) {
+  await app.evaluate(({ ipcMain }) => {
+    const previous = ipcMain._invokeHandlers.get('hermes:api')
+    if (typeof previous !== 'function') throw new Error('Hermes API handler missing')
+    const state = { previous, calls: [] }
+    globalThis.hcvWorkspaceReadProbe = state
+    ipcMain.removeHandler('hermes:api')
+    ipcMain.handle('hermes:api', (event, request) => {
+      const route = String(request?.path || '')
+      if (!route.startsWith('/api/plugins/hermes-codex-visual/workspace-changes?')) return previous(event, request)
+      const query = new URLSearchParams(route.slice(route.indexOf('?') + 1))
+      const call = { cwd: query.get('path'), files: query.get('files') === 'true', ms: null }
+      state.calls.push(call)
+      const started = performance.now()
+      return Promise.resolve(previous(event, request)).finally(() => { call.ms = Math.round(performance.now() - started) })
+    })
+  })
+  return {
+    calls: () => app.evaluate(() => globalThis.hcvWorkspaceReadProbe.calls),
+    restore: () => app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('hermes:api')
+      ipcMain.handle('hermes:api', globalThis.hcvWorkspaceReadProbe.previous)
+      delete globalThis.hcvWorkspaceReadProbe
+    }),
+  }
+}
+
+export async function verifyWorkspaceSummaryLive({ app, page, expect, projectChat, projectFolder, screenshot }) {
   const root = path.resolve(projectFolder)
   const note = path.join(root, 'fixture-note.md')
   const rules = path.join(root, 'fixture-rules.txt')
@@ -120,7 +147,32 @@ export async function verifyWorkspaceSummaryLive({ page, expect, projectChat, pr
     await projectChat('Вложенный каталог').click()
     await expect(label).toHaveText(path.basename(root) + ' · main')
     await counts(2, 0)
-    return { branchTotals: true, reopenedReview: true, nestedNewFiles: true, externalRefresh: true, repositorySwitch: true, nestedWorktree: true }
+
+    const probe = await watchWorkspaceReads(app)
+    let reviewReads
+    try {
+      await row.click()
+      const newFile = review.getByRole('button', { name: path.basename(fresh), exact: true })
+      await expect(newFile).toBeVisible()
+      // Observe the session revalidation and any follow-up reads before refreshing.
+      await page.waitForTimeout(900)
+      reviewReads = await probe.calls()
+      console.log('Workspace review reads', JSON.stringify(reviewReads))
+      assert.deepEqual(reviewReads.map(call => call.files), [true], 'Opening the review should read Git once')
+      const relative = path.relative(root, reviewReads[0].cwd)
+      assert(relative && !relative.startsWith('..') && !path.isAbsolute(relative), 'Review must keep the nested chat folder')
+      fs.appendFileSync(fresh, 'Три\n')
+      await review.getByRole('button', { name: 'Обновить' }).click()
+      await expect(newFile.locator('[data-hcv-count="added"]')).toHaveText('+3')
+      assert.deepEqual((await probe.calls()).map(call => call.files), [true, true], 'Refresh must read changed files once')
+    } finally {
+      await probe.restore()
+    }
+    await tab.hover()
+    await tab.getByRole('button', { name: 'Закрыть', exact: true }).click()
+    await expect(review).toHaveCount(0)
+    return { branchTotals: true, reopenedReview: true, nestedNewFiles: true, externalRefresh: true, repositorySwitch: true, nestedWorktree: true,
+      reviewReads: reviewReads.map(({ files, ms }) => ({ files, ms })), freshReview: true }
   } finally {
     if (fs.existsSync(checkout)) git('worktree', 'remove', checkout)
     if (fs.existsSync(nested)) fs.unlinkSync(nested)

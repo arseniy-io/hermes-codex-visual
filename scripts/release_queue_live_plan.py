@@ -306,16 +306,18 @@ def _add_core(changes, root, old, new, evidence):
         raise PlanError("The packaged core companions need reviewed active-core evidence")
     if (evidence.old_bundle_sha256, evidence.new_bundle_sha256) != (old_digest, new_digest):
         raise PlanError("Core bundle differs from the reviewed active-core evidence")
-    if old_targets.keys() != new_targets.keys() or evidence.files.keys() != new_targets.keys():
+    if not old_targets.keys() <= new_targets.keys() or evidence.files.keys() != new_targets.keys():
         raise PlanError("Active core coverage differs from the declared old or new core targets")
     if not evidence.replacements.keys() <= new_targets.keys():
         raise PlanError("A staged core replacement is outside the declared targets")
+    if not (new_targets.keys() - old_targets.keys()) <= evidence.replacements.keys():
+        raise PlanError("New core targets need exact staged replacements")
     for name, allowed in sorted(new_targets.items()):
         expected = _require_hash(evidence.files[name], name)
         replacement = evidence.replacements.get(name)
         if name in evidence.replacements and (not isinstance(replacement, bytes) or allowed is None):
             raise PlanError(f"Core replacement needs exact candidate bytes: {name}")
-        if replacement is not None and old_targets[name] is not None and expected not in old_targets[name]:
+        if replacement is not None and old_targets.get(name) is not None and expected not in old_targets[name]:
             raise PlanError(f"Core replacement preimage is not in the old bundle: {name}")
         desired = expected if replacement is None else workflow.digest(replacement)
         if allowed is not None and desired not in allowed:

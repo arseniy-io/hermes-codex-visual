@@ -11,18 +11,27 @@ BASE = Path(os.environ['LOCALAPPDATA']) / 'hermes/hermes-agent'
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--candidate', type=Path, required=True)
 parser.add_argument('--output', type=Path, required=True)
-parser.add_argument('--manifest', type=Path, default=ROOT / 'source/hermes-timeline/manifest.json')
+parser.add_argument('--manifest', type=Path, action='append')
 args = parser.parse_args()
 SOURCE = args.candidate.resolve(strict=True)
 OUT = args.output.resolve()
 OUT.mkdir(parents=True, exist_ok=True)
-MANIFEST = args.manifest.resolve(strict=True)
-manifest = json.loads(MANIFEST.read_text(encoding='utf-8'))
+manifests = args.manifest or [ROOT / 'source/hermes-timeline/manifest.json']
+targets = {}
+for manifest_file in manifests:
+    manifest = json.loads(manifest_file.resolve(strict=True).read_text(encoding='utf-8'))
+    entries = {name: entry['candidate'] for name, entry in manifest['files'].items() if name.endswith('.py')}
+    helpers = manifest.get('helpers', []) + manifest.get('additional_helpers', [])
+    if 'helper' in manifest:
+        helpers = [manifest['helper'], *helpers]
+    entries.update({entry['target']: entry['candidate'] for entry in helpers})
+    for name, expected in entries.items():
+        if targets.setdefault(name, expected) != expected:
+            raise RuntimeError('Conflicting ZIP overlay manifests: ' + name)
+
 overlay = OUT / ('exact-import-' + uuid.uuid4().hex[:10])
 overlay.mkdir()
 mapping = {}
-targets = {name: entry['candidate'] for name, entry in manifest['files'].items() if name.endswith('.py')}
-targets.update({entry['target']: entry['candidate'] for entry in manifest['helpers']})
 for relative, expected in targets.items():
     raw = (SOURCE / relative).read_bytes()
     if hashlib.sha256(raw).hexdigest() != expected:

@@ -28,6 +28,22 @@ TURN_CONTROL_STAGE = "scripts/stage-hermes-turn-control.py"
 TURN_CONTROL_MANIFEST = "source/hermes-turn-control/manifest.json"
 TURN_CONTROL_PATCH = "source/hermes-turn-control/queue-controls.patch"
 
+COMMENTARY_STAGER = "scripts/stage-hermes-tool-display.py"
+COMMENTARY_STAGER_OLD = "20301d58008c6e5c121518a143209ebf42fb0b9a55ec64c0a942d023c2a0f37f"
+COMMENTARY_FAMILIES = {
+    "source/hermes-model-speed": frozenset({
+        "agent/conversation_loop.py", "agent/turn_tool_round.py", "agent/codex_runtime.py",
+        "agent/transports/codex_app_server_session.py", "agent/codex_responses_adapter.py",
+        "agent/transports/codex.py", "agent/turn_truncation.py",
+    }),
+    "source/hermes-timeline": frozenset({"agent/stream_delivery.py"}),
+}
+COMMENTARY_MATERIAL = {COMMENTARY_STAGER} | {
+    prefix + suffix for prefix in COMMENTARY_FAMILIES for suffix in ("/manifest.json", "/core.patch")
+}
+COMMENTARY_MATERIAL_SHA256 = "b097fb360d6dbf06f948af0a0fe6a92b38acdc3f67fb65276ea35acfc00eaf6a"
+LIVE_CORE_REPLACEMENTS = {MANAGED_WORKER}.union(*COMMENTARY_FAMILIES.values())
+
 
 class LiveError(QueueError):
     pass
@@ -211,9 +227,9 @@ class Maintenance:
 
     def validate_targets(self, intent_id, targets):
         desktop, agent = installed_package_roots(self.root)
-        worker = self.root / "hermes-agent" / MANAGED_WORKER
+        core = {self.root / "hermes-agent" / name for name in LIVE_CORE_REPLACEMENTS}
         for target in targets:
-            if not (target == desktop / "plugin.js" or target == worker or target.is_relative_to(agent)
+            if not (target == desktop / "plugin.js" or target in core or target.is_relative_to(agent)
                     or target.is_relative_to(self.project)):
                 raise LiveError(f"Release tried to replace a file outside its registered scope: {target.name}")
 
@@ -276,9 +292,11 @@ class Maintenance:
         intent = self.store.pending_install()
         base = self.store.current_base()
         pins = dict(base["core_files"])
-        worker = self.root / "hermes-agent" / MANAGED_WORKER
-        if version == "new" and worker in expected:
-            pins[MANAGED_WORKER] = expected[worker]
+        if version == "new":
+            for name in LIVE_CORE_REPLACEMENTS:
+                target = self.root / "hermes-agent" / name
+                if target in expected:
+                    pins[name] = expected[target]
         self._verify_core({"core_files": pins})
         if version == "new":
             record = self.store.candidate(intent["selection"]["key"]) if intent else None
@@ -358,6 +376,81 @@ def stage_worker_update(project, core, old_parts, new_parts, pins):
     return {MANAGED_WORKER: updated}
 
 
+def stage_commentary_update(project, core, old_parts, new_parts, pins):
+    """Accept only the known commentary transition and stage its exact runtime bytes."""
+    new_hashes = {name: workflow.digest(new_parts[name]) for name in COMMENTARY_MATERIAL}
+    if workflow.inputs_hash(new_hashes) != COMMENTARY_MATERIAL_SHA256:
+        raise LiveError("The commentary core package differs from the reviewed transition")
+    if workflow.digest(old_parts[COMMENTARY_STAGER]) != COMMENTARY_STAGER_OLD:
+        raise LiveError("The previous commentary patch engine differs from its reviewed version")
+    engine = workflow.plain(project / COMMENTARY_STAGER)
+    if workflow.digest(workflow.regular(engine)) not in {COMMENTARY_STAGER_OLD, new_hashes[COMMENTARY_STAGER]}:
+        raise LiveError("The local commentary patch engine differs from the reviewed source")
+    stager = run_path(str(engine))
+    proposed_pins = dict(pins)
+    replacements = {}
+    for prefix, affected in COMMENTARY_FAMILIES.items():
+        manifest = prefix + "/manifest.json"
+        patch = prefix + "/core.patch"
+        old_manifest, new_manifest = (json.loads(parts[manifest]) for parts in (old_parts, new_parts))
+        old_entries, new_entries = old_manifest["files"], new_manifest["files"]
+        before_patch, after_patch = (stager["patches"](parts[patch].decode("utf-8").replace("\r\n", "\n"))
+                                     for parts in (old_parts, new_parts))
+        if before_patch.keys() != old_entries.keys() or after_patch.keys() != new_entries.keys():
+            raise LiveError("The commentary patch and manifest cover different files")
+        for name in sorted(affected):
+            previous = old_entries.pop(name, None)
+            current = new_entries.pop(name, None)
+            before_patch.pop(name, None)
+            hunks = after_patch.pop(name, None)
+            if not isinstance(current, dict) or not hunks or "candidate" not in current:
+                raise LiveError(f"The commentary runtime entry is missing: {name}")
+            if previous is None:
+                if set(current) != {"baseline", "candidate"} or name in pins:
+                    raise LiveError(f"Unexpected commentary runtime addition: {name}")
+                expected = current["baseline"]
+            else:
+                transition = current.get("upgrade")
+                if (set(current) != {"baseline", "candidate", "upgrade"}
+                        or current["baseline"] != previous.get("baseline")
+                        or not isinstance(transition, dict) or set(transition) != {"from", "patch"}
+                        or transition["from"] != previous.get("candidate")
+                        or transition["from"] != pins.get(name)):
+                    raise LiveError(f"The commentary upgrade does not match the installed pin: {name}")
+                expected = transition["from"]
+                upgrades = stager["patches"](transition["patch"])
+                if set(upgrades) != {name}:
+                    raise LiveError(f"The commentary upgrade changes unexpected files: {name}")
+                hunks = upgrades[name]
+            raw = workflow.regular(workflow.plain(core / name))
+            if workflow.digest(raw) != expected:
+                raise LiveError(f"The commentary runtime preimage changed: {name}")
+            updated = stager["apply"](raw, hunks, name)
+            if workflow.digest(updated) != current["candidate"]:
+                raise LiveError(f"The staged commentary runtime hash differs: {name}")
+            compile(updated, name, "exec")
+            proposed_pins[name] = expected
+            replacements[name] = updated
+        if old_manifest != new_manifest or before_patch != after_patch:
+            raise LiveError(f"The commentary transition changes unrelated core files: {prefix}")
+    return proposed_pins, replacements
+
+
+def stage_core_updates(project, core, old_parts, new_parts, pins):
+    changes = {name for name in old_parts.keys() | new_parts.keys() if old_parts.get(name) != new_parts.get(name)}
+    replacements = {}
+    if changes & COMMENTARY_MATERIAL:
+        if not COMMENTARY_MATERIAL <= changes or not COMMENTARY_MATERIAL <= old_parts.keys() & new_parts.keys():
+            raise LiveError("The commentary runtime transition is incomplete")
+        pins, replacements = stage_commentary_update(project, core, old_parts, new_parts, pins)
+        changes -= COMMENTARY_MATERIAL
+    if changes:
+        # stage_worker_update retains its exact managed-worker-only review.
+        for_worker = {name: old_parts[name] for name in old_parts if name in COMMENTARY_MATERIAL}
+        replacements.update(stage_worker_update(project, core, old_parts, {**new_parts, **for_worker}, pins))
+    return pins, replacements
+
+
 def file_plan(project, state, root, base):
     desktop, agent = installed_package_roots(root)
     core = root / "hermes-agent"
@@ -372,8 +465,8 @@ def file_plan(project, state, root, base):
         pins = dict(old["core_files"])
         replacements = {}
         if old_digest != new_digest:
-            replacements = stage_worker_update(project, core, plans.core_parts(previous.members, previous.agents),
-                                               plans.core_parts(files, agents), pins)
+            pins, replacements = stage_core_updates(project, core, plans.core_parts(previous.members, previous.agents),
+                                                    plans.core_parts(files, agents), pins)
         evidence = plans.ActiveCore(old_digest, new_digest, pins, replacements)
         verified = plans.make_plan(project, state, desktop, agent, core, active_core=evidence)(
             old, new, files, receipt)

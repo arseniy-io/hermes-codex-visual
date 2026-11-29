@@ -188,6 +188,7 @@ BRANCH_JSON = {
     'sidebar-more-all': 'sidebar-more.json',
 }
 BRANCH_IMAGES = {
+    'model-menu': ('model-selected-checkmark.png', 'model-neighbor-hover.png'),
     'sidebar': ('sidebar-project-menu.png', 'sidebar-project-menu-highlight.png'),
     'sidebar-activity': ('thinking-without-timer.png', 'sidebar-working-project.png'),
     'mcp-page': ('mcp-directory.png', 'mcp-tools.png'),

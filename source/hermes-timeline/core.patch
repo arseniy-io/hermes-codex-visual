@@ -14,7 +14,28 @@
  
 --- a/agent/stream_delivery.py
 +++ b/agent/stream_delivery.py
-@@ -111,6 +111,11 @@
+@@ -24,6 +24,20 @@
+     a history load; ``finish_text_response`` publishes the one row the user gets
+     (``publish_held_final_row``). The key never reaches the wire: the model's context and its cached
+     prefix are unchanged."""
++    if getattr(agent, "_hcv_quiet_commentary", False) is True:
++        if commentary_items(assistant_msg):
++            # The native Responses items stay available for exact replay.
++            assistant_msg["display_metadata"] = {
++                **(assistant_msg.get("display_metadata") or {}), COMMENTARY_WITHHELD: True,
++            }
++        calls = assistant_msg.get("tool_calls") or []
++        if calls:
++            from agent.turn_tool_round import _LINE_IS_REPLY_TOOLS
++
++            if any(call["function"]["name"] not in _LINE_IS_REPLY_TOOLS for call in calls):
++                # Retain the tool row, native reasoning and provider-specific replay blocks.
++                assistant_msg["content"] = ""
++                return assistant_msg
+     if (getattr(agent, "_hold_stream", False) is True and not assistant_msg.get("display_kind")
+             and agent._interim_assistant_visible_text(assistant_msg)):
+         assistant_msg["display_kind"] = "hidden"
+@@ -111,6 +125,11 @@
          if ctx_scrubber is not None:
              deliver(ctx_scrubber.flush())
          self._current_streamed_assistant_text = ""
@@ -26,7 +47,7 @@
  
      @property
      def _current_streamed_assistant_text(self) -> str:
-@@ -131,6 +136,11 @@
+@@ -131,6 +150,11 @@
              if parts is None:
                  parts = self._streamed_assistant_text_parts = []
              parts.append(text)
@@ -38,6 +59,35 @@
  
      @staticmethod
      def _normalize_interim_visible_text(text: str) -> str:
+@@ -232,7 +256,7 @@
+         """Surface a real mid-turn assistant commentary message to the UI layer. Does NOT set
+         ``_response_was_previewed`` ("the final response was shown") — the CLI would then suppress a
+         different final summary."""
+-        if not isinstance(assistant_msg, dict):
++        if getattr(self, "_hcv_quiet_commentary", False) is True or not isinstance(assistant_msg, dict):
+             return
+         commentary_parts = self._extract_codex_interim_visible_parts(assistant_msg)
+         # Dedup within this message and against earlier deliveries, first occurrence wins.
+@@ -327,6 +351,9 @@
+         self._enqueue_stream_hook("on_stream_start")
+ 
+     def _emit_stream_end(self, *, final_text: str, finished: bool, error: str | None) -> None:
++        if getattr(self, "_hcv_quiet_commentary", False) is True:
++            # This is the end of a physical request, which can still be an interim tool round.
++            final_text = ""
+         self._enqueue_stream_hook("on_stream_end", final_text=final_text, finished=finished, error=error)
+ 
+     def _fire_stream_delta(self, text: str) -> None:
+@@ -363,7 +390,8 @@
+         if not text:
+             return
+         delivered = self._deliver_to_stream_callbacks(text)
+-        self._enqueue_stream_hook("on_stream_delta", delta=text, kind="text")
++        if getattr(self, "_hcv_quiet_commentary", False) is not True:
++            self._enqueue_stream_hook("on_stream_delta", delta=text, kind="text")
+         if delivered:
+             self._record_streamed_assistant_text(text)
+ 
 --- a/agent/chat_completion_helpers.py
 +++ b/agent/chat_completion_helpers.py
 @@ -1720,6 +1720,11 @@

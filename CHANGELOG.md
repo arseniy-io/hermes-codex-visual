@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.15.141
+
+- Add a per-profile **Interim commentary** switch under **Chat → Behavior**. Turning it off applies from the next request and shows the final text when the reply completes.
+- Group Antigravity models by family, select the exact Gemini variant, and show the reasoning levels Kimi Code supports. Mark the selected model with a checkmark.
+- Smooth mouse-wheel scrolling in chat and show the first reply text sooner in long conversations.
+- Reuse menu styles and cut repeated Git reads when opening workspace changes or viewing file changes from earlier replies.
+
+В настройках чата появился переключатель промежуточных комментариев для всех моделей профиля. Обновлены выбор моделей Antigravity и уровни рассуждений Kimi Code. Лента прокручивается плавнее, а первый текст ответа в длинной переписке появляется раньше. Список изменений в рабочей папке открывается с меньшим числом обращений к Git.
+
+ZIP для Windows содержит интерфейсную и агентскую части одной версии и дополнения к ядру для поддерживаемой версии Hermes. [Установка](README.ru.md#установка) · [Контрольные суммы](downloads/SHA256SUMS.txt).
+
 ## v0.15.138
 
 - Show sent images as square thumbnails above the prompt and preserve the transcript position as the image draft clears.

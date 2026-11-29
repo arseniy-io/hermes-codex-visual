@@ -38,6 +38,8 @@ const contextFocus = process.env.HERMES_VISUAL_FOCUS === 'context-meter'
 const composerFocus = process.env.HERMES_VISUAL_FOCUS === 'composer'
 const composerLiveFocus = process.env.HERMES_VISUAL_FOCUS === 'composer-live'
 const modelMenuFocus = process.env.HERMES_VISUAL_FOCUS === 'model-menu'
+const antigravityFixture = modelMenuFocus && process.env.HERMES_VISUAL_ACTIVITY_PACKAGE
+  ? await import('./antigravity-menu.spec-helper.mjs') : null
 const modelSpeedResponsesFocus = process.env.HERMES_VISUAL_FOCUS === 'model-speed-responses'
 const modelSpeedAppserverFocus = process.env.HERMES_VISUAL_FOCUS === 'model-speed-appserver'
 const modelSpeedFocus = modelSpeedResponsesFocus || modelSpeedAppserverFocus
@@ -141,6 +143,30 @@ function replyToFixture(res, request, content, tools) {
 }
 
 
+function stageCommentaryCore(packageDir, output) {
+  if (!packageDir) return null
+  const families = ['hermes-model-speed', 'hermes-timeline']
+  const manifests = families.map(family => path.join(packageDir, 'source', family, 'manifest.json'))
+  const manifest = JSON.parse(fs.readFileSync(manifests[0], 'utf8'))
+  const expected = manifest.files['agent/conversation_loop.py']?.candidate
+  if (!expected) return null
+  const staged = path.join(output, 'staged')
+  const run = (script, args) => {
+    const result = spawnSync(pythonPath, ['-I', '-B', '-X', 'utf8', script, ...args], {
+      encoding: 'utf8', timeout: 60000, windowsHide: true,
+    })
+    assert.equal(result.status, 0, result.error?.message || result.stderr || script)
+    return result.stdout.trim()
+  }
+  for (const family of families) {
+    run(path.join(packageDir, 'scripts', 'stage-' + family + '.py'), ['--out', staged])
+  }
+  const installedOverlay = JSON.parse(run(path.join(feature, 'verification/timeline-core-overlay.py'), [
+    '--candidate', staged, '--output', output, ...manifests.flatMap(file => ['--manifest', file]),
+  ]))
+  return { ...installedOverlay, expected }
+}
+
 function prepareTestChatLimits(sandbox, env) {
   const result = spawnSync(pythonPath, ['-B', '-X', 'utf8',
     path.join(feature, 'verification/isolated-chat-limit.py'), fs.realpathSync(sandbox.root)], {
@@ -225,6 +251,7 @@ test(`${mode} native desktop smoke`, async () => {
   const chatParity = delegateFocus || draftSetupFocus ? await import('./chat-parity.spec-helper.mjs') : null
   const reviewProposals = reviewProposalsFocus ? await import('./review-proposals.spec-helper.mjs') : null
   const activityCenter = activityCenterFocus ? await import('./activity-center.spec-helper.mjs') : null
+  let commentaryFixture
   const chatFixture = delegateFocus ? chatParity.makeChatFixture() : null
   const personalQueue = personalQueueFocus ? await import('./personal-queue.spec-helper.mjs') : null
   const queueFixture = personalQueue?.personalQueueFixture()
@@ -285,9 +312,13 @@ test(`${mode} native desktop smoke`, async () => {
       : { name: 'write_file', args: { path: path.join(projectFolder, name), content: 'Одна строка для проверки.\n' } }),
   ]
   const replyErrorCheck = replyErrorFocus ? await import('./reply-error.spec-helper.mjs') : null
+  const kimiMenuCheck = modelMenuFocus && process.env.HERMES_VISUAL_MENU_REFERENCE !== '1'
+    ? await import('./kimi-menu.spec-helper.mjs') : null
   let rateLimitRequests = 0
+  const kimiRequests = []
+  const kimiModelIds = ['k3', 'k3.1-pro', 'kimi-for-coding', 'kimi-for-coding-highspeed']
   const mock = await startMockServer({
-    extraModels: contextFocus || interfaceCopyFocus ? ['mock-wide'] : modelMenuFocus || modelSpeedFocus || densityFocus ? ['mock-variant-preview'] : undefined,
+    extraModels: contextFocus || interfaceCopyFocus ? ['mock-wide'] : modelSpeedFocus || densityFocus ? ['mock-variant-preview'] : undefined,
     holdFirstStreamForPrompt: mode === 'candidate' ? prompt : undefined,
   })
   // Track only this fixture's initial MCP exchanges; no user profile is read.
@@ -297,6 +328,10 @@ test(`${mode} native desktop smoke`, async () => {
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
       const data = Buffer.concat(chunks)
+      if (modelMenuFocus && req.url === '/kimi/v1/models') {
+        const data = kimiModelIds.map(id => ({ id, object: 'model' }))
+        return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data }))
+      }
       if ((localModelFocus || sessionNavigationFocus) && req.url === '/models-registry.json') {
         const model = { id: 'mock-model', name: 'Mock Model', limit: { context: 64000, output: 4096 } }
         return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
@@ -332,13 +367,15 @@ test(`${mode} native desktop smoke`, async () => {
           : body.method === 'tools/list' ? { tools: [] } : {}
         return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }))
       }
-      if (req.url === '/v1/chat/completions') {
+      if (req.url === '/v1/chat/completions' || (modelMenuFocus && req.url === '/kimi/v1/chat/completions')) {
         const request = JSON.parse(data.toString())
         if (activityCenterFocus && request.messages?.[0]?.content?.includes?.('Ты объясняешь владельцу предлагаемое изменение')) {
           const purpose = request.messages[0].content.includes('создание нового навыка')
             ? activityCenter.newSkillPurpose : 'Сверять дату и результаты тестового отчёта с источниками.'
           return replyToFixture(res, request, purpose, [])
         }
+        if (await commentaryFixture?.reply(request, path.join(projectFolder, 'fixture-note.md'),
+          (content, tools) => replyToFixture(res, request, content, tools))) return
         if (contextFocus) { contextInferenceModels.push(request.model); console.log('Context inference model', request.model) }
         if (activityParityFocus && request.messages?.[0]?.content?.startsWith?.('Translate each string of the input JSON array')) {
           translationRequests.push(request)
@@ -351,6 +388,15 @@ test(`${mode} native desktop smoke`, async () => {
         if (await chatFixture?.reply(request, (content, tools = []) => replyToFixture(res, request, content, tools))) return
         if (await queueFixture?.reply(request, (content, tools = []) => replyToFixture(res, request, content, tools))) return
         const message = request.messages?.findLast((item) => item.role === 'user')?.content
+        if (req.url === '/kimi/v1/chat/completions' && typeof message === 'string' && message.startsWith('HCV_KIMI_CHECK_')) {
+          kimiRequests.push({
+            prompt: message,
+            model: request.model,
+            effort: request.reasoning_effort ?? null,
+            thinking: request.thinking?.type ?? null,
+          })
+          return replyToFixture(res, request, 'Подтверждено ' + message, [])
+        }
         if (rateLimitFocus && message?.includes?.(replyErrorCheck.rateLimitPrompt)) {
           rateLimitRequests++
           return replyErrorCheck.replyWithRateLimit(res)
@@ -499,6 +545,11 @@ test(`${mode} native desktop smoke`, async () => {
   let mainError
 
   try {
+    const commentaryCore = activityCenterFocus && mode === 'candidate'
+      ? stageCommentaryCore(process.env.HERMES_VISUAL_ACTIVITY_PACKAGE, path.join(sandbox.root, 'commentary-core'))
+      : null
+    if (commentaryCore) commentaryFixture = activityCenter.makeCommentaryFixture()
+    const runtimeRepository = commentaryCore?.overlay ?? repository
     fs.mkdirSync(path.join(projectFolder, '.git', 'objects'), { recursive: true })
     fs.mkdirSync(path.join(projectFolder, '.git', 'refs', 'heads'), { recursive: true })
     fs.writeFileSync(path.join(projectFolder, '.git', 'HEAD'), 'ref: refs/heads/main\n')
@@ -555,6 +606,7 @@ test(`${mode} native desktop smoke`, async () => {
     if (draftSetupFocus) git('branch', 'hcv-fixture-branch')
     fs.appendFileSync(path.join(projectFolder, 'fixture-note.md'), '\nИзменение для проверки.\n')
     if (process.env.HERMES_VISUAL_FOCUS === 'review-polish') fs.writeFileSync(path.join(projectFolder, 'fixture-note.md'), '# Обновлённый тестовый файл\n')
+    if (commentaryFixture) fs.appendFileSync(path.join(projectFolder, 'fixture-note.md'), 'HCV_COMMENTARY_TOOL_DATA\n')
     assert.match(git('status', '--short'), / M fixture-note\.md/)
     writeMockProviderConfig(
       sandbox.hermesHome,
@@ -569,6 +621,7 @@ test(`${mode} native desktop smoke`, async () => {
         + (modelSpeedFocus ? `\nmodel:\n  default: gpt-6.2-sol\n  provider: openai-codex\n  openai_runtime: ${modelSpeedAppserverFocus ? 'codex_app_server' : 'codex_responses'}` : '')
         + ((reviewProposalsFocus || activityCenterFocus) ? '\nskills:\n  write_approval: true\nmemory:\n  write_approval: true\n  memory_enabled: true\n  user_profile_enabled: true' : '')
         + ((activityCenterFocus || workspaceSummaryFocus || process.env.HERMES_VISUAL_TIMELINE_PACKAGE) ? '\nplugins:\n  enabled:\n    - hermes-codex-visual' : '')
+        + (antigravityFixture ? '\nplugins:\n  enabled:\n    - hermes-codex-visual\n    - antigravity-oauth' : '')
         + (turnDiffFocus ? '\nlsp:\n  enabled: false' : '')
         + (rateLimitFocus ? '\nagent:\n  api_max_retries: 1' : '')
         + (dictationFocus ? `\nstt:\n  enabled: true\n  provider: openai\n  openai:\n    api_key: e2e-mock-key\n    base_url: ${fixtureUrl}/v1\n    model: whisper-1` : ''),
@@ -576,8 +629,8 @@ test(`${mode} native desktop smoke`, async () => {
     // Every focused run uses the same local mock provider. Its current
     // configuration reads OPENAI_API_KEY, including on screens without chat.
     writeEnvFile(sandbox.hermesHome, 'e2e-mock-key', fixtureUrl)
-    if (personalQueueFocus) fs.appendFileSync(path.join(sandbox.hermesHome, '.env'),
-      '\nKIMI_API_KEY=e2e-kimi-key\nKIMI_BASE_URL=' + fixtureUrl + '/v1\n')
+    if (personalQueueFocus || modelMenuFocus) fs.appendFileSync(path.join(sandbox.hermesHome, '.env'),
+      '\nKIMI_API_KEY=e2e-kimi-key\nKIMI_BASE_URL=' + fixtureUrl + (modelMenuFocus ? '/kimi/v1\n' : '/v1\n'))
     if (mode === 'candidate') {
       const pluginDir = path.join(sandbox.hermesHome, 'desktop-plugins', 'hermes-codex-visual')
       fs.mkdirSync(pluginDir, { recursive: true })
@@ -592,7 +645,7 @@ test(`${mode} native desktop smoke`, async () => {
       }
     }
 
-    if (activityCenterFocus || workspaceSummaryFocus || process.env.HERMES_VISUAL_TIMELINE_PACKAGE) {
+    if (activityCenterFocus || workspaceSummaryFocus || antigravityFixture || process.env.HERMES_VISUAL_TIMELINE_PACKAGE) {
       const packageDir = fs.realpathSync(process.env.HERMES_VISUAL_TIMELINE_PACKAGE || process.env.HERMES_VISUAL_ACTIVITY_PACKAGE)
       assert(fs.existsSync(path.join(packageDir, 'activity.py')), 'Expected exact ZIP backend')
       if (workspaceSummaryFocus) assert(process.env.HERMES_VISUAL_ACTIVITY_PACKAGE, 'Use the backend from the tested ZIP')
@@ -604,15 +657,17 @@ test(`${mode} native desktop smoke`, async () => {
       }
     }
 
+    antigravityFixture?.seedAntigravity(sandbox)
+
     const roaming = path.join(sandbox.root, 'AppData', 'Roaming')
     const local = path.join(sandbox.root, 'AppData', 'Local')
     fs.mkdirSync(roaming, { recursive: true })
     fs.mkdirSync(local, { recursive: true })
     const env = pinIsolatedRouting(sandbox, buildAppEnv(sandbox, {
-      HERMES_DESKTOP_HERMES_ROOT: repository,
+      HERMES_DESKTOP_HERMES_ROOT: runtimeRepository,
       HERMES_DESKTOP_PYTHON: fs.realpathSync(pythonPath),
       HERMES_DESKTOP_SKIP_PROTOCOL_REGISTRATION: '1',
-      PYTHONPATH: [repository, path.resolve(desktop, '../..')].join(path.delimiter),
+      PYTHONPATH: [runtimeRepository, path.resolve(desktop, '../..')].join(path.delimiter),
       PYTHONDONTWRITEBYTECODE: '1',
       // All scenarios use the already installed test runtime and a local mock.
       // A fresh temporary data root must not start dependency installation in
@@ -1386,7 +1441,7 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
     await page.emulateMedia({ colorScheme: 'dark', forcedColors: 'none', reducedMotion: 'reduce' })
     // Match the reference's opaque dark window in this temporary profile only.
     if (displayFocus) await page.clock.setFixedTime(new Date('2026-11-20T12:00:00+03:00'))
-    if (mode === 'candidate' && process.env.HERMES_VISUAL_FOCUS === 'sidebar') {
+    if (mode === 'candidate' && (modelMenuFocus || process.env.HERMES_VISUAL_FOCUS === 'sidebar')) {
       // This scenario starts with a configured provider in the isolated profile.
       await page.addInitScript(() => localStorage.setItem('hermes-onboarding-skipped-v1', '1'))
     }
@@ -1475,6 +1530,12 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
     const checkCatalog = projectCatalogFixFocus || Boolean(benchmarkReplacement)
     const benchmark = responsivenessFocus || styleScopeFocus || checkCatalog || performanceFocus ? await import('./responsiveness.spec-helper.mjs') : null
     await benchmark?.installCatalogFixture(page, { withArtwork: checkCatalog })
+    if (modelMenuFocus) await page.addInitScript(models => {
+      localStorage.setItem('hermes.desktop.custom-models', JSON.stringify([
+        { provider: 'custom', model: 'mock-variant-preview' },
+        ...models.map(model => ({ provider: 'kimi-coding', model })),
+      ]))
+    }, kimiModelIds)
     await page.reload(contextFocus || tables || activityParityFocus || chatRhythmFocus || activityBundlesFocus || agentLifecycleFocus ? { waitUntil: 'domcontentloaded', timeout: 30000 } : undefined)
     await page.setViewportSize({ width: 1440, height: 920 })
     if (activityParityFocus) console.log('Reloaded activity fixture')
@@ -1490,7 +1551,8 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
         sandbox.hermesHome, fs.realpathSync(pythonPath), process.env.HCV_TEST_RUNTIME_BASE_PYTHON,
         // The exact-module overlay preserves the native hermes_cli package.
         // Python -m records that real main.py, not the source-discovery probe.
-        process.env.HERMES_VISUAL_TIMELINE_CORE ? fs.realpathSync(path.resolve(desktop, '../..')) : repository,
+        commentaryCore || process.env.HERMES_VISUAL_TIMELINE_CORE
+          ? fs.realpathSync(path.resolve(desktop, '../..')) : repository,
         sidebarActivityFocus ? 'require-mcp' : 'process-only'],
       { encoding: 'utf8', env, timeout: 40000, windowsHide: true })
       assert.equal(runtimeAudit.status, 0, runtimeAudit.error?.message || runtimeAudit.stderr || 'Isolated gateway audit failed')
@@ -1590,7 +1652,7 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
         return
       }
       if (styleScopeFocus || sessionNavigationFocus || commandPaletteFocus || settingsAudit || sidebarMoreFocus
-          || activityCenterFocus || performanceFocus || fileLinksFocus || imageParityFocus || turnDiffFocus || composerLiveFocus || modelSpeedFocus || summaryParityFocus
+          || activityCenterFocus || performanceFocus || fileLinksFocus || imageParityFocus || turnDiffFocus || composerLiveFocus || modelMenuFocus || modelSpeedFocus || summaryParityFocus
           || process.env.HERMES_VISUAL_FOCUS === 'workspace-summary-live') await toggle.press('Space')
       else await toggle.click()
       await expect(toggle).toHaveAttribute('aria-checked', String(enabled))
@@ -1783,13 +1845,21 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
       }
       if (activityCenterFocus) {
         const measurements = await activityCenter.verifyActivityCenter({
-          page, expect, screenshot, sandbox, openThemeSettings, closeSettings,
+          page, expect, screenshot, sandbox, openThemeSettings, closeSettings, commentaryFixture, waitForChatReady,
         })
         await activityCenter.verifyActivityFailureUi({ app, page, expect })
+        if (commentaryCore) {
+          const imported = fs.readFileSync(commentaryCore.trace, 'utf8').trim().split('\n').map(JSON.parse)
+          assert(imported.some(item => item.module === 'agent.conversation_loop' &&
+            item.sha256 === commentaryCore.expected &&
+            path.resolve(item.file) === path.resolve(commentaryCore.overlay, 'modules/agent/conversation_loop.py')),
+          'The gateway must load the exact conversation loop from the tested ZIP')
+        }
         fs.writeFileSync(path.join(evidence, evidenceVersion + '-activity-center.json'), JSON.stringify({
           renderer: identity.appVersion, electron: runtime.electron, measurements, failureUi: true,
           moduleSha256: createHash('sha256').update(fs.readFileSync(process.env.HERMES_VISUAL_FIXTURE_PLUGIN)).digest('hex'),
           backendSha256: createHash('sha256').update(fs.readFileSync(path.join(process.env.HERMES_VISUAL_ACTIVITY_PACKAGE, 'activity.py'))).digest('hex'),
+          commentaryCoreSha256: commentaryCore?.expected,
         }, null, 2))
         return
       }
@@ -2209,7 +2279,7 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
       }
       if (process.env.HERMES_VISUAL_FOCUS === 'workspace-summary-live') {
         const { verifyWorkspaceSummaryLive } = await import('./workspace-summary-live.spec-helper.mjs')
-        const results = await verifyWorkspaceSummaryLive({ page, expect, screenshot, projectChat, projectFolder })
+        const results = await verifyWorkspaceSummaryLive({ app, page, expect, screenshot, projectChat, projectFolder })
         const { verifySummaryTooltipsAndCopy } = await import('./summary-and-tooltips.spec-helper.mjs')
         results.presentation = await verifySummaryTooltipsAndCopy({ page, expect, screenshot, projectChat, openThemeSettings, closeSettings })
         results.chatReturns = await checkChatReturns()
@@ -2410,8 +2480,13 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
         return
       }
       if (modelMenuFocus) {
-        const { verifyModelMenu } = await import('./ui-audit.mjs')
+        const { verifyModelMenu: verifyStandardModelMenu } = await import('./ui-audit.mjs')
+        const verifyModelMenu = async input => {
+          await verifyStandardModelMenu(input)
+          await kimiMenuCheck?.verifyKimiMenu({ ...input, kimiRequests, newChat: navigation('new-session') })
+        }
         await verifyModelMenu({ page, expect, screenshot })
+        await antigravityFixture?.verifyAntigravityModels({ page, expect, screenshot, sandbox })
         return
       }
       if (densityFocus) {
@@ -3074,6 +3149,7 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
         ['Release queue fixture child', () => queueFixture?.releaseChild()],
         ['Release queue fixture parent', () => queueFixture?.releaseParent()],
         ['Release composer fixture', () => composerFixture?.release()],
+        ['Release commentary fixture', () => commentaryFixture?.release()],
         ['Release mock stream', () => mock.releaseHeldStream()],
       ],
       electronLaunchAttempted,

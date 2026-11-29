@@ -14,6 +14,7 @@ import sqlite3
 import subprocess
 from itertools import product
 from contextlib import closing
+from functools import cache
 from io import StringIO
 from pathlib import Path
 
@@ -174,7 +175,12 @@ def _unredirected_directory(value):
     return path
 
 
-def normalized_batch(text, cwd):
+def _saved_patch_root(cwd):
+    probe = _git(cwd, "rev-parse", "--show-toplevel")
+    return None if probe.returncode else Path(probe.stdout.strip()).resolve()
+
+
+def normalized_batch(text, cwd, *, lookup_root=_saved_patch_root):
     files = patch_files(text)
     if not files:
         return None
@@ -184,10 +190,9 @@ def normalized_batch(text, cwd):
     if not cwd:
         return {"files": files, "cwd": None, "patch": None}
     _unredirected_directory(cwd)
-    probe = _git(cwd, "rev-parse", "--show-toplevel")
-    if probe.returncode:
+    root = lookup_root(cwd)
+    if root is None:
         return {"files": files, "cwd": None, "patch": None}
-    root = Path(probe.stdout.strip()).resolve()
     origin = Path(cwd).resolve()
     output = []
     for f in files:
@@ -214,7 +219,7 @@ def _is_human(row):
     return projected is not None and user_originated_turn_view(projected) is not None
 
 
-def collect_turns(rows, session):
+def collect_turns(rows, session, *, lookup_root=_saved_patch_root):
     turns, current, pending, seen_results = [], None, {}, set()
     for row in rows:
         role = row.get("role")
@@ -254,7 +259,8 @@ def collect_turns(rows, session):
                 captured_cwd = _local_cwd(captured)
                 # Only this actual tool occurrence proves its file namespace.
                 # An assistant's earlier cwd can precede a backend switch.
-                batch = normalized_batch(patch, captured_cwd or _cwd(row, session))
+                batch = normalized_batch(patch, captured_cwd or _cwd(row, session),
+                                         lookup_root=lookup_root)
             except (ValueError, OSError, subprocess.SubprocessError):
                 # Keep a valid saved diff visible when its original Git
                 # root cannot be proved. That patch must not be applied.
@@ -269,7 +275,7 @@ def collect_turns(rows, session):
     return [turn for turn in turns if turn["batches"]]
 
 
-def _read_turns(session_id, parent_id):
+def _read_turns(session_id, parent_id, *, lookup_root=_saved_patch_root):
     from hermes_state import SessionDB
     if any(not isinstance(value, str) or not value or len(value) > 300 for value in (session_id, parent_id)):
         raise HTTPException(422, "Invalid session")
@@ -303,7 +309,7 @@ def _read_turns(session_id, parent_id):
                 break
         else:
             raise HTTPException(413, "Saved history exceeds patch-read limit")
-        turns = collect_turns(rows, session)
+        turns = collect_turns(rows, session, lookup_root=lookup_root)
         owners = (db._resume_lineage_ids(canonical),
                   db._resume_lineage_ids(db.resolve_resume_session_id(parent_id)))
         for turn in turns:
@@ -390,7 +396,8 @@ def _state(turn, session_id, parent_id, snapshot_id):
 @router.get("/turn-changes")
 def turn_changes(session_id: str, parent_session_id: str):
     turns = []
-    for turn in _read_turns(session_id, parent_session_id):
+    # Share the Git lookup within this history read. Patch actions use fresh checks.
+    for turn in _read_turns(session_id, parent_session_id, lookup_root=cache(_saved_patch_root)):
         value = _public(turn, session_id, parent_session_id)
         value.update(_state(turn, session_id, parent_session_id, value["snapshotId"]))
         turns.append(value)

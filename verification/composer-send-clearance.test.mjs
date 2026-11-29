@@ -62,8 +62,14 @@ function setup() {
     addEventListener(_node, event, handler, capture) { assert(capture); listeners.set(event, handler) },
     onDispose: fn => disposers.push(fn),
   }
-  const cleanup = window.registerFixture(ctx, { enabled: () => enabled, viewportSelector,
+  const clearance = window.registerFixture(ctx, { enabled: () => enabled, viewportSelector,
     promptSelector })
+  const observed = new Map()
+  const sizes = {
+    observe(element, options) { observed.set(element, options) },
+    unobserve(element) { observed.delete(element) },
+  }
+  const cleanup = () => clearance.sync(enabled ? document.querySelectorAll('[data-chat-surface]') : [], sizes)
   const box = target => {
     const element = document.querySelector(`[data-composer-target="${target}"]`)
     const form = element.querySelector('form')
@@ -72,9 +78,11 @@ function setup() {
     const viewport = element.querySelector(viewportSelector)
     const spacer = viewport.querySelector('[data-slot="aui_composer-clearance"]')
     const response = viewport.querySelector('[data-slot="aui_response-group"]')
-    Object.defineProperty(response, 'offsetHeight', { value: 124 })
+    let responseReads = 0
+    Object.defineProperty(response, 'offsetHeight', { get() { responseReads++; return 124 } })
     return {
       element, viewport, spacer, submitter, form, response,
+      responseReads: () => responseReads,
       press(options = {}) { listeners.get('keydown')({ type: 'keydown', target: editor, key: 'Enter', isTrusted: true, ...options }) },
       send(options = {}) { listeners.get('submit')({ type: 'submit', target: form, submitter, isTrusted: true, ...options }) },
       addPrompt(id) { spacer.insertAdjacentHTML('beforebegin', `<div data-slot="aui_user-message-root" data-message-id="${id}"></div>`) },
@@ -86,7 +94,8 @@ function setup() {
   marker.style.minBlockSize = 'calc(182px + 32px)'
   assert(marker.style.minBlockSize)
   return {
-    main: box('main'), tile: box('tile:secondary'), heldSize: marker.style.minBlockSize, timers,
+    main: box('main'), tile: box('tile:secondary'), heldSize: marker.style.minBlockSize, timers, observed,
+    reportResponseHeight(target, blockSize) { clearance.resize([{ target, borderBoxSize: [{ blockSize }] }]) },
     setEnabled(value) { enabled = value; cleanup() },
     cleanup, close() { for (const dispose of disposers) dispose(); window.close() },
   }
@@ -162,6 +171,34 @@ test('a session switch, hiding, disabling and a cancelled send release the reser
     for (const timeout of f.timers.values()) timeout()
     assert.equal(f.tile.spacer.style.minBlockSize, '')
     assert.equal(f.timers.size, 0)
+  } finally { f.close() }
+})
+
+test('Enter uses the last painted response height and retains it through a temporary hold', async () => {
+  const f = setup()
+  try {
+    f.cleanup()
+    assert.equal(f.observed.get(f.main.response)?.box, 'border-box')
+    f.reportResponseHeight(f.main.response, 191.8)
+    f.main.press()
+    assert.equal(f.main.response.style.minBlockSize, '192px')
+    assert.equal(f.main.responseReads(), 0)
+
+    f.reportResponseHeight(f.main.response, 260)
+    f.main.switchSession()
+    f.main.press()
+    assert.equal(f.main.response.style.minBlockSize, '192px')
+    assert.equal(f.main.responseReads(), 0)
+    f.main.switchSession()
+
+    f.main.element.hidden = true
+    f.cleanup()
+    assert.equal(f.observed.has(f.main.response), false)
+    f.main.element.hidden = false
+    f.cleanup()
+    f.main.press()
+    assert.equal(f.main.response.style.minBlockSize, '124px')
+    assert.equal(f.main.responseReads(), 1)
   } finally { f.close() }
 })
 

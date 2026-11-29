@@ -81,7 +81,6 @@ function RepositoryLabel({ name, branch }) {
     const measure = () => label.toggleAttribute('data-overflow', label.scrollWidth > label.clientWidth)
     const resize = new ResizeObserver(measure)
     resize.observe(label)
-    measure()
     return () => resize.disconnect()
   }, [name, branch])
   return h('span', { ref, className: 'hcv-context-label', dir: 'auto' },
@@ -169,7 +168,7 @@ function useRoomForCard(eligible) {
   return room
 }
 
-function useWorkspaceData(draftCwd, enabled, isTile = false, nativeOwner = null) {
+function useWorkspaceData(draftCwd, enabled, isTile = false, nativeOwner = null, locationOnly = false) {
   const sdkOwner = useValue(host.state.focusedSessionOwner)
   // The focused native SessionView can confirm a tile's owner before the SDK
   // publishes it. readFocusedSession already rejects conflicting owners.
@@ -178,7 +177,6 @@ function useWorkspaceData(draftCwd, enabled, isTile = false, nativeOwner = null)
   const activeProfile = useValue(host.state.profile)
   const activeConnection = useValue(host.state.connectionId)
   const gateway = useValue(host.state.gateway)
-  const busy = useValue(host.state.busy)
   const connectionId = session ? owner?.connectionId : activeConnection
   const profile = session ? owner?.profile : activeProfile
   const sameScope = Boolean(
@@ -187,6 +185,14 @@ function useWorkspaceData(draftCwd, enabled, isTile = false, nativeOwner = null)
   const key = JSON.stringify([session, draftCwd, connectionId, profile, activeConnection, activeProfile, gateway])
   const [snapshot, setSnapshot] = useState(null)
   const [revision, setRevision] = useState(0)
+
+  useEffect(() => {
+    if (!enabled || !sameScope || gateway !== 'open') return
+    // Refresh turn-dependent repository and source data once the turn settles.
+    return host.state.busy.listen((busy, previous) => {
+      if (previous && !busy) setRevision(value => value + 1)
+    })
+  }, [enabled, sameScope, gateway])
 
   useEffect(() => {
     if (!enabled || !sameScope || gateway !== 'open') return
@@ -221,6 +227,10 @@ function useWorkspaceData(draftCwd, enabled, isTile = false, nativeOwner = null)
         }
       }
       if (!current) return
+      if (locationOnly) {
+        setSnapshot({ key, cwd })
+        return
+      }
       const scope = { connectionId, profile }
       const [project, sources, repository] = await Promise.allSettled([
         cwd ? request('projects.for_cwd', { cwd }) : Promise.resolve(null),
@@ -260,7 +270,7 @@ function useWorkspaceData(draftCwd, enabled, isTile = false, nativeOwner = null)
     return () => {
       current = false
     }
-  }, [key, sameScope, gateway, connectionId, profile, session, draftCwd, enabled, isTile, revision, busy])
+  }, [key, sameScope, gateway, connectionId, profile, session, draftCwd, enabled, isTile, locationOnly, revision])
 
   return {
     scope: sameScope && gateway === 'open' ? { connectionId, profile } : null,
@@ -323,10 +333,10 @@ function useSourcesView(data, enabled) {
   }
 }
 
-function useExpandedWorkspace() {
+function useExpandedWorkspace(locationOnly = false) {
   const focus = useFocusedWorkspace()
   const enabled = Boolean(focus)
-  const data = useWorkspaceData(focus?.cwd || '', enabled, focus?.view.kind === 'tile', focus?.owner)
+  const data = useWorkspaceData(focus?.cwd || '', enabled, focus?.view.kind === 'tile', focus?.owner, locationOnly)
   return { data, enabled }
 }
 
@@ -336,7 +346,7 @@ function ExpandedSources() {
 }
 
 function ExpandedChanges({ selection }) {
-  const { data, enabled } = useExpandedWorkspace()
+  const { data, enabled } = useExpandedWorkspace(true)
   const choice = useValue(selection)
   const cwd = changesSelectionCwd(choice, data.key, data.snapshot)
   return h(ChangesPane, {
@@ -502,7 +512,9 @@ function WorkspaceCard({ id, copy, shown, roster, panes, actions, localEnvironme
       'data-hcv-branch': repository?.branch || undefined,
       onClick: () => {
         if (!repo?.workspaceDiff && primary && repository?.nativeGit && openWorkspaceReview(currentChat)) return
-        selection.set({ key: data.key, cwd: folder, primary, workspaceDiff: repo?.workspaceDiff === true })
+        // Use the chat's confirmed cwd for both reads, even inside a nested folder.
+        // The list endpoint resolves the repository root itself.
+        selection.set({ key: data.key, cwd: primary ? cwd : folder, primary, workspaceDiff: repo?.workspaceDiff === true })
         panes.open('changes')
       },
     }, h('span', { className: 'hcv-context-branch-icon', 'data-hcv-summary-changes-icon': '' }, icon('branch')),
@@ -564,7 +576,7 @@ function ProjectActions({ entries, cwd, localEnvironment, copy }) {
       }, icon(entry.icon), entry.label))))
 }
 
-function CardSlot({ roster, panes, actions, localEnvironment, selection, updates, summaryStarts, hiddenSummary, setLayout }) {
+function CardSlot({ roster, panes, actions, localEnvironment, selection, updates, hiddenSummary, setLayout }) {
   const { locale } = useI18n()
   const copy = labels[locale] || labels.en
   const focus = useFocusedWorkspace(true)
@@ -581,9 +593,8 @@ function CardSlot({ roster, panes, actions, localEnvironment, selection, updates
   const changes = useValue(panes.visibility.changes)
   const eligible = Boolean(focus) && !files && !review && !agents && !sources && !changes
   const roomy = useRoomForCard(eligible)
-  const summaryStart = useValue(summaryStarts)
   const summaryKey = JSON.stringify([focus?.storedId, focus?.runtimeId, focus?.owner?.profile,
-    focus?.owner?.connectionId, summaryStart])
+    focus?.owner?.connectionId])
   const hiddenFor = useValue(hiddenSummary)
   const open = hiddenFor !== summaryKey
   const [closed, setClosed] = useState(null)
@@ -651,7 +662,6 @@ export function registerWorkspaceCard(ctx, themeName, roster, localEnvironment) 
   const actions = registerWorkspaceActions(ctx, scope, localEnvironment)
   const selection = atom(null)
   const updates = atom(0)
-  const summaryStarts = atom(0)
   const hiddenSummary = atom(null)
   const layoutMarker = 'data-hcv-summary-layout'
   let layoutPane = null
@@ -668,7 +678,7 @@ export function registerWorkspaceCard(ctx, themeName, roster, localEnvironment) 
     (!event.connectionId || event.connectionId === host.state.connectionId.get()) &&
     (!event.profile || event.profile === host.state.profile.get())
   ctx.onEvent('message.start', event => {
-    if (ownsEvent(event)) summaryStarts.set(summaryStarts.get() + 1)
+    if (ownsEvent(event) && hiddenSummary.get() !== null) hiddenSummary.set(null)
   })
   let updateTimer = 0
   ctx.onEvent('tool.complete', event => {
@@ -867,6 +877,6 @@ ${scope} [data-hcv-project-actions-menu] { z-index: calc(var(--z-modal-backdrop,
     id: 'workspace-card',
     area: TITLEBAR_AREAS.right,
     render: () => h(ThemeCardSlot, { themeName, roster, panes, actions, localEnvironment, selection, updates,
-      summaryStarts, hiddenSummary, setLayout }),
+      hiddenSummary, setLayout }),
   })
 }

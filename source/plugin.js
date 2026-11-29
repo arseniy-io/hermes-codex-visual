@@ -30,6 +30,7 @@ import { registerArchiveToast } from './archive-toast.js'
 import { registerDesktopPages } from './desktop-pages.js'
 import { registerDesktopCorners } from './desktop-corners.js'
 import { registerSettingsStyle } from './settings.js'
+import { registerCommentarySettings } from './commentary-settings.js'
 import { registerSettingsProviders } from './settings-providers.js'
 import { registerSettingsSpecial } from './settings-special.js'
 import { registerAppUpdatesStyle } from './app-updates.js'
@@ -41,6 +42,7 @@ import { sidebarSessionRow } from './sidebar-projects.js'
 import { registerContextMeter } from './context-meter.js'
 import { registerComposer } from './composer.js'
 import { registerModelSpeed } from './model-speed.js'
+import { registerAntigravityMenu } from './antigravity-menu.js'
 import { registerTurnControl } from './turn-control.js'
 import { registerSystemTurnNotices } from './system-turn-notices.js'
 import { registerDictation } from './dictation.js'
@@ -827,6 +829,7 @@ export default {
     registerDesktopPages(ctx, active)
     registerDesktopCorners(ctx, active)
     registerSettingsStyle(ctx, active)
+    registerCommentarySettings(ctx)
     registerSettingsProviders(ctx, active)
     registerSettingsSpecial(ctx, active)
     registerUsagePage(ctx)
@@ -842,6 +845,7 @@ export default {
     registerContextMeter(ctx, active)
     registerComposer(ctx, active)
     registerModelSpeed(ctx, active)
+    registerAntigravityMenu(ctx, active)
     const stoppedTurns = registerTurnControl(ctx, active, turnHistory)
     registerTurnExperience(ctx, active, stoppedTurns, turnHistory)
     registerDraftSetup(ctx, active, localEnvironment)

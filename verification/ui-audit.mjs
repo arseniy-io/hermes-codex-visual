@@ -44,6 +44,25 @@ export async function verifyModelMenu({ page, expect, screenshot }) {
   const initialEffort = catalog.locator('[data-hcv-model-effort]').filter({ hasText: /^Med$/ }).first()
   await expect(initialEffort).toHaveCSS('display', 'none')
   await expect(row.getByText('Preview', { exact: true })).toBeVisible()
+
+  const selected = catalog.locator('[data-slot="dropdown-menu-sub-trigger"]:has(> .codicon-check)')
+  const transparent = 'rgba(0, 0, 0, 0)'
+  await expect(selected).toHaveCount(1)
+  await expect(selected.locator(':scope > .codicon-check')).toBeVisible()
+  await expect(selected).toHaveAttribute('data-kb-active', '')
+  await expect(selected).toHaveCSS('background-color', transparent)
+  await screenshot('model-selected-checkmark.png', { clip: await catalog.boundingBox() })
+
+  await selected.hover()
+  await expect(selected).toHaveAttribute('data-state', 'open')
+  await expect(selected).toHaveCSS('background-color', transparent)
+
+  await row.hover()
+  await expect(row).toHaveAttribute('data-state', 'open')
+  await expect(row).toHaveCSS('background-color', /^rgba\(255, 255, 255, 0\.0(?:78|8)\)$/)
+  await expect(selected).toHaveCSS('background-color', transparent)
+  await screenshot('model-neighbor-hover.png')
+
   await screenshot('model-menu.png', { clip: await catalog.boundingBox() })
 
   const search = catalog.getByRole('textbox', { name: 'Поиск моделей' })
@@ -56,7 +75,7 @@ export async function verifyModelMenu({ page, expect, screenshot }) {
   await expect(row).toBeVisible()
   await row.hover()
   const options = page.locator('[data-slot="dropdown-menu-sub-content"]:visible')
-  const maximum = options.getByRole('menuitemradio', { name: 'Максимум', exact: true })
+  const maximum = options.getByRole('menuitemradio', { name: /^(Максимум|Max)$/u })
   await maximum.press('Enter')
   await expect(maximum).toHaveAttribute('data-state', 'checked')
   const effort = row.locator('[data-hcv-model-effort]')
@@ -98,7 +117,17 @@ export async function verifyModelMenu({ page, expect, screenshot }) {
   await expect(directHigh).toHaveCSS('outline-style', 'solid')
   await page.emulateMedia({ forcedColors: 'none' })
   await page.keyboard.press('Escape')
-  console.log('Verified model labels, hidden effort chips, hover and keyboard paint, native effort selection and forced colors')
+  await picker.click()
+  await search.fill('mock-variant')
+  await row.click()
+  await expect(catalog).not.toBeVisible()
+  await expect(picker).toContainText('Mock Variant')
+
+  await picker.click()
+  await expect(row.locator(':scope > .codicon-check')).toBeVisible()
+  await expect(row).toHaveCSS('background-color', transparent)
+  await page.keyboard.press('Escape')
+  console.log('Verified selected model checkmark, model switching, hidden effort chips, hover and keyboard paint, and forced colors')
 }
 
 export async function verifyCatalogControls({ page, expect, screenshot, navigation }) {

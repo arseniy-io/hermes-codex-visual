@@ -1365,3 +1365,23 @@ def register(ctx):
     ctx.register_hook("transform_tool_result", proposal_notification)
     ctx.register_hook("post_llm_call", capture_foreground_intent)
     _install_review_observer(ctx)
+
+    register_rpc = getattr(ctx, "register_rpc", None)
+    if not callable(register_rpc):
+        return
+
+    def get_commentary(_params, **_scope):
+        from agent.conversation_loop import hcv_interim_comments_enabled
+        return {"enabled": hcv_interim_comments_enabled()}
+
+    def set_commentary(params, **_scope):
+        from agent.conversation_loop import hcv_interim_comments_enabled
+
+        enabled = params.get("enabled")
+        if not isinstance(enabled, bool):
+            raise ValueError("enabled must be a boolean")
+        ctx.set_config("interim_comments", enabled)
+        return {"enabled": hcv_interim_comments_enabled()}
+
+    register_rpc("commentary.get", get_commentary)
+    register_rpc("commentary.set", set_commentary)

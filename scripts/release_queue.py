@@ -513,7 +513,14 @@ def apply_ready(state, store, intent, receipt, maintenance, plan):
     workspace = workflow.plain(Path(receipt["workspace"]))
     if not workspace.is_relative_to(state):
         raise QueueError("Tested workspace is outside the local release storage")
-    _, files, _, _ = workflow.read_archive(workspace, Path(receipt["archive"]), receipt["archive_sha256"])
+    _, files, agents, _ = workflow.read_archive(workspace, Path(receipt["archive"]), receipt["archive_sha256"])
+    core_targets = None
+    if "core_files" in selection["base"]:
+        from release_queue_live_plan import describe_core
+
+        _, core_targets = describe_core(files, agents)
+        if not selection["base"]["core_files"].keys() <= core_targets:
+            raise QueueError("The candidate no longer covers the approved runtime pins")
     changes = plan(selection["base"], target_base, files, receipt)
     new_base = {**target_base, "archive_sha256": receipt["archive_sha256"],
                 "archive": keep_archive(state, Path(receipt["archive"]), receipt["archive_sha256"]),
@@ -529,9 +536,9 @@ def apply_ready(state, store, intent, receipt, maintenance, plan):
                 or any(evidence.get(key) is not True for key in (
                     "desktop_loaded", "gateway_ready", "installed_components_verified"))):
             raise QueueError("The working Desktop and server did not confirm the exact release")
-        if "core_files" in evidence:
-            pins = evidence["core_files"]
-            if (not isinstance(pins, dict) or pins.keys() != new_base.get("core_files", {}).keys()
+        if core_targets is not None or "core_files" in evidence:
+            pins = evidence.get("core_files")
+            if (not isinstance(pins, dict) or pins.keys() != (core_targets or frozenset())
                     or any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value)
                            for value in pins.values())):
                 raise QueueError("The activation proof has invalid runtime pins")

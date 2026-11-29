@@ -1,9 +1,11 @@
+import { kimiCodeEfforts, kimiCodeReasoning } from './model-speed-data.js'
 import { host, queryClient } from '@hermes/plugin-sdk'
 import { codexMask } from './codex-reference.js'
+import { pinnedAntigravityEffort } from './antigravity-catalog.js'
 import { committedFiber } from './sidebar-recents.js'
 import { mountCSS } from './style-scope.js'
 import { tooltipCopy } from './tooltip-copy.js'
-import { codexModelName, compactEffort, effortMenuLabel, modelLabel, modelSpeedDescription, providerName } from './model-speed-data.js'
+import { codexModelName, compactEffort, effortMenuLabel, modelLabel, modelSpeedDescription, providerName, isAntigravityProvider } from './model-speed-data.js'
 
 const pill = '[data-slot="composer-surface"] button[data-tour="model-pill"]'
 const regularPill = `${pill}:has(> span.truncate)`
@@ -23,6 +25,10 @@ const speedOption = '[data-hcv-speed-option]'
 const standardSpeed = '[data-hcv-standard-speed]'
 const speedHeading = '[data-hcv-speed-heading]'
 const speedDescription = '[data-hcv-speed-description]'
+const hiddenKimiOption = '[data-hcv-kimi-hidden]'
+const kimiThinking = '[data-hcv-kimi-thinking]'
+const fixedKimiEffort = '[data-hcv-kimi-fixed-effort]'
+const effortRow = '[data-slot="dropdown-menu-radio-item"]'
 const marked = `[data-hcv-model-label], [data-hcv-model-speed], [data-hcv-provider-label], [data-hcv-effort-ultra], ${modelOptions}, ${speedOption}`
 const menuLabel = '[data-slot="dropdown-menu-label"]'
 const optionsLabel = `:scope > ${menuLabel}`
@@ -37,6 +43,14 @@ function menuModel(node) {
         typeof props?.onSetOptions === 'function') return props
   }
   return null
+}
+
+function effortValue(row) {
+  for (let fiber = committedFiber(row); fiber; fiber = fiber.return) {
+    if (typeof fiber.memoizedProps?.value === 'string') return fiber.memoizedProps.value
+    if (fiber.memoizedProps?.onSetOptions) break
+  }
+  return ''
 }
 
 // ModelPill calls useSessionView(). React retains that exact context value in
@@ -151,6 +165,11 @@ export function registerModelSpeed(ctx, active) {
   }
 
   function editControlLabel(button, format) {
+    if (button.matches(effortButton)) {
+      const view = sessionView(button)
+      const fixed = kimiCodeReasoning(view?.$provider?.get?.(), view?.$model?.get()) === 'fixed'
+      setAttribute(button, 'data-hcv-kimi-hidden', fixed ? 'true' : '')
+    }
     const title = button.getAttribute('aria-label')
     const previous = controlLabels.get(button)
     const original = previous?.value === title ? previous.original : title
@@ -190,6 +209,10 @@ export function registerModelSpeed(ctx, active) {
     for (const node of document.querySelectorAll(marked)) {
       for (const key of ['model-label', 'model-speed', 'provider-label', 'model-options', 'speed-option', 'effort-ultra']) node.removeAttribute(`data-hcv-${key}`)
     }
+    for (const node of document.querySelectorAll(`${hiddenKimiOption}, ${kimiThinking}`)) {
+      node.removeAttribute('data-hcv-kimi-hidden')
+      node.removeAttribute('data-hcv-kimi-thinking')
+    }
     for (const dispose of views.values()) for (const off of dispose) off()
     views.clear()
   }
@@ -198,10 +221,13 @@ export function registerModelSpeed(ctx, active) {
     const seen = new Set()
     for (const [button, { type }] of surfaces) {
       if (type === 'effort') {
-        const label = editText(button.querySelector(':scope > span'), original => compactEffort(original, root.lang))
+        const view = sessionView(button)
+        const pinned = isAntigravityProvider(view?.$provider?.get?.()) ? pinnedAntigravityEffort(view.$model.get()) : ''
+        const label = editText(button.querySelector(':scope > span'), original => compactEffort(pinned || original, root.lang))
+        const describe = original => effortMenuLabel(pinned ? original.replace(/(:\s*).+$/u, '$1' + pinned) : original, root.lang)
         setAttribute(button, 'data-hcv-effort-ultra', label === 'Ultra' ? 'true' : '')
-        editTooltip(button, original => effortMenuLabel(original, root.lang))
-        editControlLabel(button, original => effortMenuLabel(original, root.lang))
+        editTooltip(button, describe)
+        editControlLabel(button, describe)
         continue
       }
       if (type !== 'model') continue
@@ -229,7 +255,11 @@ export function registerModelSpeed(ctx, active) {
       const tier = view.$serviceTier?.get(), fast = view.$fast.get()
       const speed = tier === 'ultrafast' ? 'ultrafast' : fast || tier === 'priority' || tier === 'fast' ? 'fast' : ''
       // With a standard tier, a model ID ending in -fast is part of the model name.
-      const name = editText(node, original => speed ? modelLabel(original).name : codexModelName(original))
+      const pinned = isAntigravityProvider(view.$provider?.get?.()) && pinnedAntigravityEffort(view.$model.get())
+      const name = editText(node, original => {
+        const label = pinned ? original.replace(/ (?:Minimal|Low|Medium|High|Xhigh|Max|Ultra)$/i, '') : original
+        return speed ? modelLabel(label).name : codexModelName(label)
+      })
       setAttribute(node, 'data-hcv-model-label', name)
       setAttribute(button, 'data-hcv-model-speed', speed)
       if (name) editTooltip(button, original => original.replace(/^(Модель|Model)(?: ·)? .+$/iu, (_, label) => `${label} ${name}`))
@@ -263,7 +293,34 @@ export function registerModelSpeed(ctx, active) {
       return
     }
     if (!menu.hasAttribute('data-hcv-model-options')) menu.setAttribute('data-hcv-model-options', '')
-    for (const row of menu.querySelectorAll('[data-slot="dropdown-menu-radio-item"]')) editText(row, original => effortMenuLabel(original, root.lang))
+    const kimi = kimiCodeReasoning(native.provider, native.model)
+    const radioRows = [...menu.querySelectorAll(effortRow)]
+    for (const row of radioRows) {
+      const value = kimi && effortValue(row)
+      setAttribute(row, 'data-hcv-kimi-hidden', value && !kimiCodeEfforts.has(value) ? 'true' : '')
+      editText(row, original => effortMenuLabel(original, root.lang))
+    }
+    const thinking = menu.querySelector(':scope > [data-slot="dropdown-menu-item"]:has(> [role="switch"]:not([aria-label]))')
+    if (thinking) {
+      setAttribute(thinking, 'data-hcv-kimi-thinking', kimi === 'toggle' ? 'true' : '')
+      setAttribute(thinking, 'data-hcv-kimi-hidden', kimi && kimi !== 'toggle' ? 'true' : '')
+    }
+    const fixed = kimi === 'fixed'
+    const group = radioRows[0]?.closest('[role="group"]')
+    if (group) {
+      setAttribute(group, 'data-hcv-kimi-hidden', fixed ? 'true' : '')
+      const heading = group.previousElementSibling
+      if (heading?.matches(menuLabel)) setAttribute(heading, 'data-hcv-kimi-hidden', fixed ? 'true' : '')
+    }
+    const separator = menu.querySelector(':scope > [data-slot="dropdown-menu-separator"]')
+    const onlyEffort = kimi && !menu.querySelector(`:scope > [data-slot="dropdown-menu-item"]:not(${hiddenKimiOption})`)
+    setAttribute(label, 'data-hcv-kimi-hidden', onlyEffort ? 'true' : '')
+    if (separator) setAttribute(separator, 'data-hcv-kimi-hidden', fixed || onlyEffort ? 'true' : '')
+    if (fixed) writeElement(menu, fixedKimiEffort, 'div', isRu ? 'Размышления всегда включены' : 'Thinking is always on')
+    else {
+      const note = menu.querySelector(fixedKimiEffort)
+      if (note) removeElement(note)
+    }
     if (!speedLanguage) return
     const rows = []
     const items = [...menu.querySelectorAll(':scope > [data-slot="dropdown-menu-item"]')]
@@ -384,6 +441,15 @@ export function registerModelSpeed(ctx, active) {
 
   function activate(event) {
     if (!root.matches(active) || !(event.target instanceof Element)) return
+    const resumeThinking = event.type === 'click' && event.target.closest(`${kimiThinking} [role="switch"][aria-checked="false"]`)
+    if (resumeThinking) {
+      const native = menuModel(resumeThinking.closest(menus)?.querySelector(optionsLabel))
+      if (kimiCodeReasoning(native?.provider, native?.model) === 'toggle') {
+        event.preventDefault(); event.stopPropagation()
+        native.onSetOptions({ effort: 'max' })
+        return
+      }
+    }
     const standard = event.target.closest(`${standardSpeed}:not([aria-disabled="true"])`)
     const option = event.target.closest(speedOption)
     if (!standard && !option && event.type === 'keydown' && event.key === 'ArrowDown') {
@@ -473,6 +539,12 @@ export function registerModelSpeed(ctx, active) {
   })
 
   mountCSS(ctx, 'data-hcv-model-speed-style', `
+    ${active} ${hiddenKimiOption} { display: none !important; }
+    ${active} ${modelOptions} ${fixedKimiEffort} {
+      color: var(--hcv-dropdown-muted);
+      font: 400 13px/18px var(--hcv-ui-font);
+      padding: 8px 10px;
+    }
     ${active} ${header}[data-hcv-provider-label] { font-size: 0; text-transform: none; }
     ${active} ${header}[data-hcv-provider-label]::after { content: attr(data-hcv-provider-label); font: 400 13px/18px var(--hcv-ui-font); }
     ${active} ${pill} > [data-testid="model-pinned-dot"] { display: none; }

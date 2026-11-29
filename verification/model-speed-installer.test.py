@@ -26,8 +26,12 @@ class ModelSpeedInstallerTests(unittest.TestCase):
         self.assets.mkdir()
         self.original_assets = installer.stage.ASSETS
         installer.stage.ASSETS = self.assets
-        self.originals = {'agent/fast_mode.py': b'VALUE = 1\n', 'agent/other.py': b'VALUE = 2\n'}
-        self.expected = {'agent/fast_mode.py': b'VALUE = 11\n', 'agent/other.py': b'VALUE = 22\n',
+        shared = ''.join(f'# Unchanged context line {number}\n' for number in range(8)).encode()
+        self.originals = {'agent/fast_mode.py': b'VALUE = 1\n' + shared + b'ENABLED = False\n',
+                          'agent/other.py': b'VALUE = 2\n'}
+        self.predecessor = b'VALUE = 11\nTIER = None\n' + shared + b'ENABLED = False\n'
+        self.expected = {'agent/fast_mode.py': self.predecessor.replace(b'ENABLED = False', b'ENABLED = True'),
+                         'agent/other.py': b'VALUE = 22\n',
                          'agent/hcv_model_speed.py': b'HELPER = True\n',
                          'agent/hcv_codex_diff_bridge.py': b'BRIDGE = True\n'}
         files, chunks = {}, []
@@ -46,6 +50,8 @@ class ModelSpeedInstallerTests(unittest.TestCase):
             chunks.extend(difflib.unified_diff(original.decode().splitlines(keepends=True),
                                                candidate.decode().splitlines(keepends=True),
                                                fromfile='a/' + name, tofile='b/' + name))
+        files['agent/fast_mode.py']['predecessor'] = {
+            'sha256': hashlib.sha256(self.predecessor).hexdigest(), 'leading_hunks': 1}
         helper = self.expected['agent/hcv_model_speed.py']
         (self.assets / 'hcv_model_speed.py').write_bytes(helper)
         bridge = self.expected['agent/hcv_codex_diff_bridge.py']
@@ -56,6 +62,7 @@ class ModelSpeedInstallerTests(unittest.TestCase):
             'baseline': hashlib.sha256(b'HELPER = False\n').hexdigest(),
             'candidate': hashlib.sha256(helper).hexdigest()}, 'additional_helpers': [{
             'source': 'hcv_codex_diff_bridge.py', 'target': 'agent/hcv_codex_diff_bridge.py',
+            'baseline': hashlib.sha256(b'BRIDGE = False\n').hexdigest(),
             'candidate': hashlib.sha256(bridge).hexdigest()}]}), encoding='utf8')
         installer.stage.write_candidate(self.candidate, self.fake)
 
@@ -87,6 +94,16 @@ class ModelSpeedInstallerTests(unittest.TestCase):
         path = Path(self.temp.name).resolve()
         assert path.parent == Path(tempfile.gettempdir()).resolve() and path.name.startswith('hcv-model-speed-install-test-')
         self.temp.cleanup()
+
+    def test_install_upgrades_exact_predecessor_and_retains_its_backup(self):
+        name = 'agent/fast_mode.py'
+        target = self.fake / name
+        target.write_bytes(self.predecessor)
+        installer.stage.write_candidate(self.candidate, self.fake)
+        backup, output = installer.install(self.fake, self.candidate, self.backups)
+        self.assertEqual(target.read_bytes(), self.expected[name])
+        self.assertEqual(output[name], self.expected[name])
+        self.assertEqual((backup / 'previous-full' / name).read_bytes(), self.predecessor)
 
     def test_install_is_exact_idempotent_and_refuses_drift(self):
         original = {name: installer.snapshot(self.fake / name) for name in self.originals}

@@ -55,7 +55,124 @@ for activity_note in (${JSON.stringify(acceptedNote)}, ${JSON.stringify(rejected
         summary='add to user profile: ' + activity_note[:120], origin='background_review')
 `
 
-export async function verifyActivityCenter({ page, expect, screenshot, sandbox, openThemeSettings, closeSettings }) {
+export function makeCommentaryFixture() {
+  const turns = [false, true].map(enabled => {
+    const state = enabled ? 'ON' : 'OFF'
+    return {
+      enabled, prompt: 'HCV_COMMENTARY_' + state,
+      interim: 'Starting the fixture file check ' + state + '.',
+      final: 'Finished the fixture file check ' + state + '.',
+      response: Promise.withResolvers(),
+    }
+  })
+  return {
+    turns,
+    async reply(request, filename, respond) {
+      const index = request.messages?.findLastIndex(message => message.role === 'user')
+      const turn = turns.find(turn => turn.prompt === request.messages?.[index]?.content)
+      if (!turn) return false
+      const round = request.messages.slice(index + 1)
+      const result = round.find(message => message.role === 'tool')
+      if (result) {
+        turn.toolResult = result.content
+        turn.replayedComment = round.some(message => message.role === 'assistant' && message.content?.includes?.(turn.interim))
+        await turn.response.promise
+        respond(turn.final, [])
+      } else {
+        respond(turn.interim, [{ name: 'read_file', args: { path: filename, offset: turn.enabled ? 2 : 1 } }])
+      }
+      return true
+    },
+    release() { for (const turn of turns) turn.response.resolve() },
+  }
+}
+
+async function verifyCommentaryTurn({ page, expect, waitForChatReady }, state) {
+  const composer = await waitForChatReady(page, 15000)
+  await composer.fill(state.prompt)
+  await composer.press('Enter')
+  const chat = page.locator('[data-chat-surface][data-composer-target="main"]:visible')
+  const turn = chat.locator('[data-slot="aui_turn-pair"]').filter({ hasText: state.prompt }).last()
+  const interim = turn.getByText(state.interim, { exact: true })
+  const final = turn.getByText(state.final, { exact: true })
+  try {
+    await expect.poll(() => typeof state.toolResult, { timeout: 30000 }).toBe('string')
+    const result = JSON.parse(state.toolResult)
+    assert.match(result.content ?? '', /HCV_COMMENTARY_TOOL_DATA/,
+      'The first round must complete the native read_file tool: ' + (result.error || 'missing fixture content'))
+    assert.equal(state.replayedComment, state.enabled, 'Model replay must respect the commentary switch')
+    await expect(final).toHaveCount(0)
+    if (state.enabled) await expect(interim).toBeVisible()
+    else await expect(interim).toHaveCount(0)
+  } finally {
+    state.response.resolve()
+  }
+  await expect(final).toBeVisible({ timeout: 30000 })
+  if (!state.enabled) await expect(interim).toHaveCount(0)
+}
+
+async function verifyCommentarySetting({ page, expect, screenshot, sandbox, commentaryFixture, waitForChatReady }) {
+  const nav = page.locator('[data-tour="nav-config:chat"]')
+  const attachments = page.locator('[data-tour="nav-config:chat:attachments"]')
+  const reasoning = page.locator('[id="setting-field-display.show_reasoning"]').getByRole('switch')
+  const row = page.locator('[id="setting-field-display.show_reasoning"] + #setting-field-hcv-interim-comments')
+  const toggle = row.getByRole('switch', { name: 'Промежуточные комментарии' })
+  const config = path.join(sandbox.hermesHome, 'config.yaml')
+  const savedValue = () => fs.readFileSync(config, 'utf8').match(/^ +interim_comments: (true|false)\s*$/m)?.[1]
+  const open = async () => {
+    await page.keyboard.press('Control+,')
+    await nav.click()
+    await expect(row).toHaveCount(1)
+    await expect(toggle).toBeEnabled()
+    await expect(toggle).toBeVisible()
+  }
+  const close = async () => {
+    await page.keyboard.press('Escape')
+    await expect(toggle).toHaveCount(0)
+  }
+
+  await open()
+  const reasoningState = await reasoning.getAttribute('aria-checked')
+  await expect(toggle).toBeChecked()
+  await toggle.press('Space')
+  await expect.poll(savedValue).toBe('false')
+  await expect(toggle).not.toBeChecked()
+  await expect(toggle).toBeEnabled()
+  await expect(toggle).toBeFocused()
+  await close()
+  if (commentaryFixture) {
+    await verifyCommentaryTurn({ page, expect, waitForChatReady }, commentaryFixture.turns[0])
+  }
+
+  await open()
+  await expect(toggle).not.toBeChecked()
+  await screenshot('commentary-setting-off.png')
+  await toggle.click()
+  await expect.poll(savedValue).toBe('true')
+  await expect(toggle).toBeChecked()
+  await expect(reasoning).toHaveAttribute('aria-checked', reasoningState)
+  await attachments.click()
+  await expect(toggle).toHaveCount(0)
+  await close()
+
+  await open()
+  await expect(toggle).toBeChecked()
+  await close()
+  if (commentaryFixture) {
+    await verifyCommentaryTurn({ page, expect, waitForChatReady }, commentaryFixture.turns[1])
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    for (const state of commentaryFixture.turns) {
+      const chat = page.locator('[data-chat-surface][data-composer-target="main"]:visible')
+      await expect(chat.getByText(state.final, { exact: true })).toBeVisible({ timeout: 60000 })
+      if (!state.enabled) await expect(chat.getByText(state.interim, { exact: true })).toHaveCount(0)
+    }
+  }
+  return true
+}
+
+export async function verifyActivityCenter({
+  page, expect, screenshot, sandbox, openThemeSettings, closeSettings, commentaryFixture, waitForChatReady,
+}) {
   const button = page.locator('[data-hcv-activity-button]')
   const count = button.locator('[data-hcv-activity-count]')
   const panel = page.locator('[data-hcv-activity]')
@@ -282,7 +399,8 @@ export async function verifyActivityCenter({ page, expect, screenshot, sandbox, 
   await expect(panel.getByText('Нет предложений, ожидающих решения.', { exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(button).toBeFocused()
-  return { nativeQueue: true, explanation: true, sectionsAndFilters: true, decisionHistory: true,
+  const commentarySetting = await verifyCommentarySetting({ page, expect, screenshot, sandbox, commentaryFixture, waitForChatReady })
+  return { commentarySetting, nativeQueue: true, explanation: true, sectionsAndFilters: true, decisionHistory: true,
     savedExplanation: true, decisionCacheCleared: true,
     fullBatch: true, fullMemory: true, createPreview: true, missingSkillPreview: true, linkedCreationAndFiles: true, approvedSkill: true,
     compactSize, creationRefusal: true, plainPurpose: true, actualProject: true,

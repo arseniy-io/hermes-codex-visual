@@ -63,8 +63,9 @@ class Registry:
 class Maintenance:
     proven = True
 
-    def __init__(self, receipt, changes, *, fail=False):
+    def __init__(self, receipt, changes, *, fail=False, core_pins=None):
         self.receipt = receipt
+        self.core_pins = core_pins
         self.changes = {change["target"]: change for change in changes}
         self.fail = fail
         self.active = None
@@ -95,6 +96,7 @@ class Maintenance:
             "desktop_loaded": True,
             "gateway_ready": True,
             "installed_components_verified": True,
+            **({"core_files": self.core_pins} if self.core_pins is not None else {}),
         }}
 
     def leave(self, intent):
@@ -131,6 +133,9 @@ class PlanTest(unittest.TestCase):
         self.evidence = ActiveCore(old_bundle, new_bundle, {
             CORE_TARGET: workflow.digest(CORE_BYTES), CORE_HELPER: workflow.digest(HELPER_BYTES),
         })
+        self.save_candidate_receipt()
+
+    def save_candidate_receipt(self):
         outputs = workflow.build_outputs(self.workspace, workflow.read_json(self.workspace / "package.json"),
                                          self.agents) + [".local/plugin.js"]
         self.receipt = {
@@ -142,7 +147,7 @@ class PlanTest(unittest.TestCase):
                         for name in outputs},
         }
 
-    def build(self, root, version, label, *, agent_version=None):
+    def build(self, root, version, label, *, agent_version=None, extra_core_files=None):
         manifest = {"name": PLUGIN, "version": version, "hermesAgentPackage": True, "hermesTimelineCore": True}
         write_json(root / "package.json", manifest)
         write_json(root / "package-lock.json", {"version": version})
@@ -160,7 +165,10 @@ class PlanTest(unittest.TestCase):
         for name in ("file_capture.py", "core.patch", "README.md"):
             put(folder / name, b"fixture\n")
         write_json(folder / "manifest.json", {
-            "version": 1, "files": {CORE_TARGET: {"candidate": workflow.digest(CORE_BYTES)}},
+            "version": 1, "files": {
+                CORE_TARGET: {"candidate": workflow.digest(CORE_BYTES)},
+                **(extra_core_files or {}),
+            },
             "helpers": [{"source": "timing.py", "target": CORE_HELPER, "candidate": workflow.digest(HELPER_BYTES)}],
         })
         backend = root / "source/usage-backend"
@@ -343,6 +351,42 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(store.result[2]["archive_sha256"], self.receipt["archive_sha256"])
         self.assertEqual({row["target"]: read(row["target"]) for row in changes},
                          {row["target"]: row["after"] for row in changes})
+
+    def test_new_core_target_needs_exact_stage_and_is_registered_on_activation(self):
+        name = "agent/conversation_loop.py"
+        old, new = b"quiet = False\n", b"quiet = True\n"
+        target = self.core / name
+        put(target, old)
+        self.workspace = self.state / "extended-build" / "workspace"
+        self.new, self.archive, self.members, self.agents = self.build(
+            self.workspace, "1.0.1", "new",
+            extra_core_files={name: {"baseline": workflow.digest(old), "candidate": workflow.digest(new)}},
+        )
+        self.save_candidate_receipt()
+        self.old["core_files"] = dict(self.evidence.files)
+        new_digest, _ = describe_core(self.members, self.agents)
+        old_pins = {**self.evidence.files, name: workflow.digest(old)}
+        valid = ActiveCore(self.evidence.old_bundle_sha256, new_digest, old_pins, {name: new})
+        with self.assertRaisesRegex(PlanError, "New core targets need exact"):
+            self.plan(active_core=ActiveCore(valid.old_bundle_sha256, new_digest, old_pins))
+        with self.assertRaisesRegex(PlanError, "not a candidate or approved successor"):
+            self.plan(active_core=ActiveCore(valid.old_bundle_sha256, new_digest, old_pins, {name: b"drift"}))
+
+        changes = self.plan(active_core=valid)
+        callback = self.callback(active_core=valid)
+        store = Registry()
+        failed = Maintenance(self.receipt, changes, core_pins=self.old["core_files"])
+        with self.assertRaisesRegex(engine.InstallError, "activation proof has invalid runtime pins"):
+            self.apply(callback, failed, store)
+        self.assertEqual(failed.probes, ["new", "old"])
+        self.assertEqual(read(target), old)
+        self.assertIsNone(store.result)
+
+        new_pins = {**old_pins, name: workflow.digest(new)}
+        maintenance = Maintenance(self.receipt, changes, core_pins=new_pins)
+        self.assertEqual(self.apply(callback, maintenance, store)["status"], "committed")
+        self.assertEqual(read(target), new)
+        self.assertEqual(store.result[2]["core_files"], new_pins)
 
     def test_engine_rejects_foreign_write_after_planning(self):
         changes = self.plan()

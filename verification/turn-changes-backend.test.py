@@ -212,6 +212,51 @@ class TurnChangesTest(unittest.TestCase):
         self.assertEqual(mod.apply_turn_changes(self.body(snapshot))["status"], "success")
         self.assertEqual((self.repo / "one.txt").read_text(), "before\n")
 
+    def test_history_reuses_git_root_only_within_one_request(self):
+        from hermes_state import SessionDB
+
+        subdir = self.repo / "sub"
+        subdir.mkdir()
+        edits = ((self.repo, "first.txt"), (subdir, "nested.txt"), (self.repo, "last.txt"))
+        with SessionDB(self.home / "state.db") as db:
+            db.create_session("parent", "cli", profile_name="default", cwd=str(self.repo))
+            db.create_session("child", "cli", parent_session_id="parent", profile_name="default", cwd=str(self.repo))
+            db.append_message("child", "user", "Edit fixtures", message_uid="fixture-prompt-uids")
+            for index, (cwd, name) in enumerate(edits):
+                call_id = f"tool-edit-{index}"
+                db.append_message("child", "assistant", None, tool_calls=[
+                    {"id": call_id, "function": {"name": "write_file", "arguments": "{}"}},
+                ])
+                saved_patch = f"--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-before\n+after\n"
+                captured = {"version": 1, "cwd": str(cwd), "cwdBackend": "local", "diff": saved_patch}
+                db.append_message("child", "tool", json.dumps({"success": True}),
+                                  tool_name="write_file", tool_call_id=call_id,
+                                  display_metadata={"hcv_file_changes": captured})
+                (cwd / name).write_bytes(b"after\n")
+
+        with patch.object(mod, "_git", wraps=mod._git) as git:
+            snapshot = mod.turn_changes("child", "parent")["turns"][0]
+        self.assertTrue(snapshot["canApply"])
+        self.assertEqual([file["path"] for file in snapshot["files"]],
+                         ["first.txt", "sub/nested.txt", "last.txt"])
+        self.assertEqual([call.args for call in git.call_args_list], [
+            (str(cwd), "rev-parse", "--show-toplevel") for cwd in (self.repo, subdir)
+        ])
+
+        missing = subprocess.CompletedProcess([], 128, "", "")
+        with patch.object(mod, "_git", return_value=missing) as git:
+            refreshed = mod.turn_changes("child", "parent")["turns"][0]
+            self.assertFalse(refreshed["canApply"])
+            self.assertEqual(git.call_count, 2)
+            git.reset_mock()
+            with self.assertRaises(mod.HTTPException) as error:
+                mod.apply_turn_changes(self.body(snapshot))
+            self.assertEqual(error.exception.status_code, 409)
+            self.assertEqual([call.args for call in git.call_args_list], [
+                (str(cwd), "rev-parse", "--show-toplevel") for cwd, _ in edits
+            ])
+        self.assertTrue(all((cwd / name).read_bytes() == b"after\n" for cwd, name in edits))
+
 
 class FileCaptureTest(unittest.TestCase):
     def setUp(self):

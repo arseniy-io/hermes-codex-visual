@@ -35,6 +35,8 @@ const labels = {
 
 function displayStyles(active, chat) {
   const viewport = `${active} ${chat} ${viewportSelector}`
+  const messageGroup = '[data-slot="aui_message-group"]'
+  const threadRows = `${viewport} > [data-slot="aui_thread-content"] > ${messageGroup}`
   const bubble = `${viewport} ${promptSelector} ${bubbleSelector}:has(> ${clampSelector})`
   const body = `${bubble} > ${clampSelector}`
   const toggle = `${viewport} ${toggleSelector}`
@@ -258,6 +260,17 @@ function displayStyles(active, chat) {
      content makes Blink revisit the transcript for the viewport's styles. */
   ${viewport} > [data-slot="aui_thread-content"] {
     scrollbar-color: auto;
+  }
+  /* Dock measurements are consumed above the rows or by their sibling
+     clearance. Changing them need not restyle the contents of each turn. */
+  ${threadRows} {
+    --hcv-composer-dock-height: initial;
+    --hcv-composer-surface-height: initial;
+    --hcv-composer-above-surface: initial;
+    --hcv-restored-dock-height: initial;
+    --hcv-restored-surface-height: initial;
+    --thread-viewport-height: initial;
+    --thread-last-message-clearance: initial;
   }
   /* Hermes holds this marker while its own scroll restore is in progress.
      Keep geometry and the composer intact while the rows find their place. */
@@ -535,7 +548,7 @@ export function registerChatDisplay(ctx, active) {
   const editorSelector = `${chat} ${viewportSelector} ${editSelector} ${editFrame}`
   const root = document.documentElement
   const forcedColors = matchMedia('(forced-colors: active)')
-  const syncSendClearance = registerComposerSendClearance(ctx, {
+  const sendClearance = registerComposerSendClearance(ctx, {
     enabled: () => root.matches(active) && !forcedColors.matches,
     viewportSelector, promptSelector,
   })
@@ -672,6 +685,7 @@ export function registerChatDisplay(ctx, active) {
   }
 
   const sizes = new ResizeObserver(entries => {
+    sendClearance.resize(entries)
     composerMetrics.resize(entries)
     for (const { target } of entries) {
       const state = states.get(target)
@@ -811,9 +825,9 @@ export function registerChatDisplay(ctx, active) {
 
   function reconcile() {
     frame = 0
-    syncSendClearance()
     const enabled = root.matches(active) && !forcedColors.matches
     const surfaces = enabled ? document.querySelectorAll(chat) : []
+    sendClearance.sync(surfaces, sizes)
     if (transcriptChanged) messageActions(enabled)
     suspendOlderTranscript(surfaces)
     composerMetrics.sync(surfaces, sizes, enabled)
@@ -832,18 +846,24 @@ export function registerChatDisplay(ctx, active) {
       if (attributeName === 'data-following' && target.matches(viewportSelector) && target.closest(mainGroup) &&
           root.matches(active) && !forcedColors.matches) rememberFollowing(target)
     }
-    let visibilityChanged = false
+    let layoutChanged = false
+    const responseGroup = '[data-slot="aui_response-group"]'
     const structureChanged = records.some(record => {
       if (record.type === 'attributes') {
         const { target, attributeName } = record
         if (target === root || target.matches(promptSelector) ||
             (attributeName === 'data-popped-out' && target.matches('[data-slot="composer-dock"]'))) return true
-        if (!visibilityChanged && (attributeName === 'hidden' || attributeName === 'data-pane-hidden')) {
-          visibilityChanged = target.matches(chat) || Boolean(target.querySelector(chat))
+        if (!layoutChanged && (attributeName === 'hidden' || attributeName === 'data-pane-hidden')) {
+          layoutChanged = target.matches(chat) || Boolean(target.querySelector(chat))
         }
         return false
       }
       if (!root.matches(active)) return false
+      if (!layoutChanged && record.target instanceof Element &&
+          record.target.matches('[data-slot="aui_turn-pair"]')) {
+        layoutChanged = [...record.addedNodes, ...record.removedNodes].some(node =>
+          node instanceof Element && node.matches(responseGroup))
+      }
       if (record.target.closest?.(editSelector)) {
         return record.target.matches(editFrame) || record.target.matches(editSelector)
       }
@@ -855,7 +875,7 @@ export function registerChatDisplay(ctx, active) {
       )
     })
     if (structureChanged) schedule()
-    else if (visibilityChanged) scheduleLayout()
+    else if (layoutChanged) scheduleLayout()
   })
   observer.observe(root, {
     subtree: true,

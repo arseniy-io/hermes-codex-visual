@@ -468,5 +468,7 @@ export function registerSettingsStyle(ctx, active) {
   }
 }
 `
-  mountStyle(ctx, sheet, { screens: ['settings', 'command-center'], retainAfterFirstUse: true })
+  // Leaving Settings must stop its relational selectors from invalidating
+  // styles in the chat while Chromium animates wheel scrolling.
+  mountStyle(ctx, sheet, { screens: ['settings', 'command-center'], retainParsed: true })
 }

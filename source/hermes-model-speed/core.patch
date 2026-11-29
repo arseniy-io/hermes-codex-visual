@@ -117,7 +117,7 @@
  
  
  def _ensure_codex_session(agent, messages: list[dict[str, Any]] | None = None) -> None:
-@@ -760,10 +766,16 @@
+@@ -760,10 +766,18 @@
      try:
          _start_codex_thread(agent)
          wire_model = _codex_wire_model(agent, getattr(agent, "_codex_session_model_provider", None))
@@ -134,10 +134,25 @@
 +            turn = agent._codex_session.run_turn(
 +                user_input=user_message,
 +                model=wire_model, reasoning_effort=_codex_turn_effort(agent, wire_model),
-+                service_tier=wire_tier)
++                service_tier=wire_tier,
++                quiet_commentary=getattr(agent, "_hcv_quiet_commentary", False) is True,
++            )
      except Exception as exc:
          logger.exception("codex app-server turn failed")
          _close_codex_session(agent)
+@@ -1385,7 +1399,11 @@
+                 agent._abort_request_openai_client(active_client, reason="codex_stream_close_failed")
+     show_commentary = getattr(agent, "show_commentary", True)
+     wants_commentary = getattr(agent, "interim_assistant_callback", None) is not None and show_commentary
+-    on_commentary_message = _live(agent._fire_streamed_codex_commentary) if wants_commentary else None
++    if getattr(agent, "_hcv_quiet_commentary", False) is True:
++        # A missing callback would route commentary onto the reasoning stream.
++        on_commentary_message = lambda _text: None
++    else:
++        on_commentary_message = _live(agent._fire_streamed_codex_commentary) if wants_commentary else None
+     call_role = ("delegated" if getattr(agent, "is_subagent", False)
+                  else "fallback" if int(getattr(agent, "_fallback_index", 0) or 0) > 0 else "primary")
+     for attempt in range(max_stream_retries + 1):
 --- a/hermes_cli/models.py
 +++ b/hermes_cli/models.py
 @@ -1286,6 +1286,9 @@
@@ -532,3 +547,320 @@
      if operation == 'compress' and applied and owns_projection and live is not None:
          # Before the boundary evicts the agent whose compressor holds the running count.
          from gateway.session_usage import note_compression
+@@ -355,8 +483,11 @@
+         # Every viewer repaints its model, reasoning pill or workspace from the published policy,
+         # as main's _emit_session_info did after the live change.
+         from gateway.session_local import local_session_info
++        # After its first turn, Desktop ignores session.info without an execution
++        # stamp. This projection still owns the committed generation under the lock.
++        execution = {'authority_epoch': authority.epoch, 'execution_generation': result['execution_generation']}
+         authority.sessions[ref.session_id].event_stream.publish(
+-            ref.session_id, local_session_info(authority, ref), event_type='session.info')
++            ref.session_id, local_session_info(authority, ref), event_type='session.info', execution=execution)
+     if operation == 'branch':
+         from gateway.session_local_recovery import restore_local_session
+         restore_local_session(authority, result['branched_session_id'])
+--- a/agent/conversation_loop.py
++++ b/agent/conversation_loop.py
+@@ -1643,6 +1643,15 @@
+     return None
+ 
+ 
++def hcv_interim_comments_enabled() -> bool:
++    """Read the owning Hermes profile's preference; only explicit false disables commentary."""
++    from hermes_cli.config import load_config_readonly
++    from hermes_cli.plugins_state import _nested_plugin_value
++
++    path = ("plugins", "entries", "hermes-codex-visual", "settings", "interim_comments")
++    return _nested_plugin_value(load_config_readonly(), path, True) is not False
++
++
+ def _run_conversation_turn(
+     agent,
+     user_message: Any,
+@@ -1692,7 +1701,8 @@
+     # by the transforms live now (a plugin reload mid-turn cannot drop them before the final). Set
+     # before any exit, so an early one never reads the previous turn's hold.
+     agent._held_transforms = held_stream_transforms()
+-    agent._hold_stream = bool(agent._held_transforms)
++    agent._hcv_quiet_commentary = not hcv_interim_comments_enabled()
++    agent._hold_stream = agent._hcv_quiet_commentary or bool(agent._held_transforms)
+ 
+     # Per-turn setup: build_turn_context mutates ``agent`` and returns the locals the loop reads.
+     try:
+--- a/agent/turn_tool_round.py
++++ b/agent/turn_tool_round.py
+@@ -253,7 +253,10 @@
+ 
+     assistant_msg = agent._build_assistant_message(assistant_message, finish_reason)
+ 
+-    turn_content = assistant_message.content or ""
++    turn_content = (
++        assistant_msg.get("content") if getattr(agent, "_hcv_quiet_commentary", False) is True
++        else assistant_message.content
++    ) or ""
+ 
+     # A bare bracketed token (e.g. ``[memory]``) beside a function call is protocol
+     # scaffolding; persisting it lets the post-tool fallback replay it forever (#78148).
+--- a/agent/transports/codex_app_server_session.py
++++ b/agent/transports/codex_app_server_session.py
+@@ -57,6 +57,64 @@
+     compacted: bool = False
+     # Codex likely wedged (turn timeout, dead subprocess, token refresh failure): caller respawns next turn.
+     should_retire: bool = False
++
++
++@dataclass
++class _QuietAgentReply:
++    """Select a completed answer without exposing other agentMessage prose."""
++
++    row: dict | None = None
++    explicit: bool = False
++    erased_row_ids: set[int] = field(default_factory=set)
++
++    def erase(self, row: dict) -> None:
++        row["content"] = None
++        if not row.get("reasoning"):
++            self.erased_row_ids.add(id(row))
++
++    def discard_unconfirmed(self) -> None:
++        if self.row is not None and not self.explicit:
++            self.erase(self.row)
++            self.row = None
++
++    def observe(self, result: TurnResult, projection: ProjectionResult, note: dict, *, aborted: bool) -> None:
++        method = note.get("method")
++        if method not in {"item/started", "item/completed"}:
++            return
++        item = (note.get("params") or {}).get("item") or {}
++        tool_started = method == "item/started" and item.get("type") in CodexEventProjector._TOOL_PROJECTIONS
++        if tool_started or projection.is_tool_iteration or aborted:
++            self.discard_unconfirmed()
++
++        if projection.final_text is None:
++            return
++        row = projection.messages[0]
++        phase = str(item.get("phase") or "").strip().lower()
++        explicit_final = phase in {"final", "final_answer", "finalanswer"}
++        if (aborted or not projection.final_text.strip() or phase in {"commentary", "analysis"}
++                or (self.explicit and not explicit_final)):
++            self.erase(row)
++            return
++
++        if self.row is not None:
++            self.erase(self.row)
++        self.row = row
++        self.explicit = explicit_final
++        if explicit_final:
++            result.final_text = projection.final_text
++
++    def finish(self, result: TurnResult, *, completed: bool) -> None:
++        # Older app-server builds have no phase. Wait for successful turn/completed
++        # before promoting one of their messages, including when the wire times out.
++        if self.row is not None and not self.explicit:
++            if completed:
++                result.final_text = self.row["content"]
++            else:
++                self.discard_unconfirmed()
++        if self.erased_row_ids:
++            result.projected_messages[:] = [
++                row for row in result.projected_messages if id(row) not in self.erased_row_ids
++            ]
+ 
+ 
+ # Some codex versions stream ``<turn_aborted>`` as raw agentMessage text when an
+@@ -422,7 +480,8 @@
+         return True
+ 
+     def _absorb_notification(
+-        self, result: TurnResult, projector: CodexEventProjector, note: dict
++        self, result: TurnResult, projector: CodexEventProjector, note: dict,
++        quiet_reply: _QuietAgentReply | None = None,
+     ) -> tuple[ProjectionResult, bool]:
+         """Fan one in-scope notification out to display, accounting, file-change tracking and the projector.
+ 
+@@ -442,18 +501,22 @@
+             result.tool_iterations += 1
+         aborted = False
+         if projection.final_text is not None:
+-            # Multiple agentMessage items per turn: the last one is canonical.
+-            result.final_text = projection.final_text
+             aborted = _has_turn_aborted_marker(projection.final_text)
+             if aborted:
+                 result.interrupted = True
+                 result.error = result.error or "codex reported turn_aborted"
++        if quiet_reply is not None:
++            quiet_reply.observe(result, projection, note, aborted=aborted)
++        elif projection.final_text is not None:
++            # Multiple agentMessage items per turn: the last one is canonical.
++            result.final_text = projection.final_text
+         return projection, aborted
+ 
+     def run_turn(
+         self, user_input: Any, *, model: Optional[str] = None, reasoning_effort: Optional[str] = None,
+         service_tier: Optional[str] = None, turn_timeout: float = 600.0,
+         notification_poll_timeout: float = 0.25, post_tool_quiet_timeout: float = 90.0,
++        quiet_commentary: bool = False,
+     ) -> TurnResult:
+         """Send a user message and block until turn/completed, bridging approvals and projecting items.
+ 
+@@ -486,16 +549,21 @@
+                 ts = self._request_for(result, "turn/start", params, "turn/start")
+                 if ts is not None:
+                     self._service_tier_sent = service_tier
+-                    self._run_started_turn(result, ts, turn_timeout, notification_poll_timeout, post_tool_quiet_timeout)
++                    turn_options = {"quiet_commentary": True} if quiet_commentary else {}
++                    self._run_started_turn(
++                        result, ts, turn_timeout, notification_poll_timeout, post_tool_quiet_timeout,
++                        **turn_options,
++                    )
+         self._interrupt_event.clear()
+         return result
+ 
+     def _run_started_turn(
+         self, result: TurnResult, ts: dict, turn_timeout: float, notification_poll_timeout: float,
+-        post_tool_quiet_timeout: float,
++        post_tool_quiet_timeout: float, *, quiet_commentary: bool = False,
+     ) -> None:
+         """Drive an accepted ``turn/start`` to completion: quiet warning, approvals, projection."""
+         projector = CodexEventProjector()
++        quiet_reply = _QuietAgentReply() if quiet_commentary else None
+         client = self._client
+         result.turn_id = (ts.get("turn") or {}).get("id")
+         with self._active_turn_lock:
+@@ -503,6 +571,7 @@
+         # Post-tool quiet timer: armed on each tool completion, cleared by any other activity.
+         # Observability only — it never interrupts or retires (see run_turn docstring).
+         last_tool_completion_at: Optional[float] = None
++        completed_quiet_turn = False
+ 
+         def warn_if_quiet() -> bool:
+             nonlocal last_tool_completion_at
+@@ -527,6 +596,11 @@
+                 if not _notification_belongs_to_turn(pending, thread_id=self._thread_id, turn_id=result.turn_id):
+                     logger.debug("ignoring foreign codex notification while draining server request: method=%s", pending.get("method"))
+                     continue
++                if quiet_reply is not None:
++                    turn_complete = on_note(pending, pending.get("method", "")) or turn_complete
++                    if turn_complete:
++                        break
++                    continue
+                 proj, aborted = self._absorb_notification(result, projector, pending)
+                 if proj.is_tool_iteration:
+                     last_tool_completion_at = time.monotonic()
+@@ -537,8 +611,8 @@
+             return turn_complete
+ 
+         def on_note(note: dict, method: str) -> bool:
+-            nonlocal last_tool_completion_at
+-            projection, aborted = self._absorb_notification(result, projector, note)
++            nonlocal last_tool_completion_at, completed_quiet_turn
++            projection, aborted = self._absorb_notification(result, projector, note, quiet_reply)
+             if projection.is_tool_iteration:
+                 last_tool_completion_at = time.monotonic()
+             elif projection.messages or projection.final_text is not None:
+@@ -547,6 +621,10 @@
+                 return aborted
+             turn_obj = (note.get("params") or {}).get("turn") or {}
+             turn_status = turn_obj.get("status")
++            if quiet_reply is not None:
++                completed_quiet_turn = turn_status in {None, "completed"}
++                if turn_status == "interrupted":
++                    result.interrupted = True
+             if turn_status and turn_status not in {"completed", "interrupted"} and turn_obj.get("error"):
+                 err_msg = _format_responses_error(turn_obj["error"], str(turn_status))
+                 self._set_classified_error(result, f"turn ended status={turn_status}", err_msg, err_msg)
+@@ -557,6 +635,10 @@
+             timeout_label="turn", before_poll=warn_if_quiet, on_server_request=on_server_request,
+             on_note=on_note, accept_final_text_at_deadline=True,
+         )
++        if quiet_reply is not None:
++            quiet_reply.finish(
++                result, completed=completed_quiet_turn and not result.interrupted and result.error is None,
++            )
+         with self._active_turn_lock:
+             self._active_turn_id = None
+ 
+--- a/agent/codex_responses_adapter.py
++++ b/agent/codex_responses_adapter.py
+@@ -1203,7 +1203,9 @@
+ class _OutputScan:
+     """Accumulated view of one Responses ``output`` list (phase 1 of normalization)."""
+ 
+-    def __init__(self, response_status: Optional[str]) -> None:
++    def __init__(self, response_status: Optional[str], *, quiet_commentary: bool = False) -> None:
++        self.quiet_commentary = quiet_commentary
++        self.has_commentary_text = False
+         self.content_parts, self.reasoning_parts, self.tool_calls = [], [], []
+         self.reasoning_items_raw, self.message_items_raw = [], []
+         self.has_incomplete_items = response_status in _INCOMPLETE_STATUSES
+@@ -1245,9 +1247,12 @@
+         message_text = _extract_responses_message_text(item)
+         if not message_text:
+             return
+-        # commentary/analysis text is mid-turn narration, never the final answer: route it
+-        # to the reasoning channel; the exact item is still preserved for replay/cache.
+-        (self.reasoning_parts if is_commentary_phase else self.content_parts).append(message_text)
++        is_commentary = normalized_phase == "commentary"
++        self.has_commentary_text = self.has_commentary_text or is_commentary
++        # Keep the exact item for replay/cache, including when public commentary
++        # must stay out of the reasoning displayed by streaming and history clients.
++        if not (is_commentary and self.quiet_commentary):
++            (self.reasoning_parts if is_commentary_phase else self.content_parts).append(message_text)
+         item_id = getattr(item, "id", None)
+         self.message_items_raw.append(_message_item(
+             [{"type": "output_text", "text": message_text}], status=_normalize_responses_message_status(item_status),
+@@ -1266,7 +1271,7 @@
+ 
+ def _normalize_codex_response(
+     response: Any, *, issuer_kind: Optional[str] = None, issuer_model: Optional[str] = None,
+-    recover_leaked_tool_call: bool = True,
++    recover_leaked_tool_call: bool = True, quiet_commentary: bool = False,
+ ) -> tuple[Any, str]:
+     """Normalize a Responses API object to ``(assistant_message, finish_reason)``.
+     ``issuer_kind`` / ``issuer_model`` are stamped onto captured reasoning items for provenance replay drops.
+@@ -1294,7 +1299,7 @@
+         ]
+     if response_status in {"failed", "cancelled"}:
+         raise RuntimeError(_format_responses_error(getattr(response, "error", None), response_status))
+-    scan = _OutputScan(response_status)
++    scan = _OutputScan(response_status, quiet_commentary=quiet_commentary)
+     scan.scan(output, issuer_kind, issuer_model)
+     tool_calls, reasoning_parts = scan.tool_calls, scan.reasoning_parts
+     final_text = "\n".join(scan.content_parts).strip()
+@@ -1339,7 +1344,9 @@
+     # Reasoning-only: for Codex/xAI (and endpoints declaring ``responses_trusts_completed_status=False``),
+     # status=completed means "still thinking" → incomplete so the continuation retries. Other backends trust
+     # response.status — forcing incomplete there stalls for minutes on a final state.
+-    reasoning_only = (scan.reasoning_items_raw or reasoning_parts or scan.saw_reasoning_item) and not final_text
++    reasoning_only = (
++        scan.reasoning_items_raw or reasoning_parts or scan.saw_reasoning_item or scan.has_commentary_text
++    ) and not final_text
+     trusted_final = (
+         response_status == "completed" and issuer_kind not in _untrusted_completed_issuers()
+     )
+--- a/agent/transports/codex.py
++++ b/agent/transports/codex.py
+@@ -897,9 +897,11 @@
+         """Normalize Codex Responses API response to NormalizedResponse."""
+         from agent.codex_responses_adapter import _normalize_codex_response
+ 
++        options = {"quiet_commentary": True} if kwargs.get("quiet_commentary") is True else {}
+         msg, finish_reason = _normalize_codex_response(
+             response, issuer_kind=kwargs.get("issuer_kind") or self._last_issuer_kind,
+             issuer_model=kwargs.get("issuer_model") or self._last_issuer_model,
++            **options,
+         )
+ 
+         tool_calls = None
+--- a/agent/turn_truncation.py
++++ b/agent/turn_truncation.py
+@@ -165,6 +165,8 @@
+         return agent._get_transport().normalize_response(
+             response, strip_tool_prefix=agent._is_anthropic_oauth
+         )
++    if agent.api_mode == "codex_responses" and getattr(agent, "_hcv_quiet_commentary", False) is True:
++        return agent._get_transport().normalize_response(response, quiet_commentary=True)
+     return agent._get_transport().normalize_response(response)
+ 
+ 

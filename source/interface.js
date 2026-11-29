@@ -675,6 +675,11 @@ ${active} ${modelCatalog} :is([data-slot="dropdown-menu-item"][class~="group/lab
   @media (hover: hover) and (pointer: fine) {
     ${active} ${enabledItem}:hover { background-color: var(--hcv-dropdown-hover); }
   }
+  /* The catalog starts keyboard navigation on the current model. Keep its
+     checkmark as the selection indicator while retaining the menu state. */
+  ${active} ${modelCatalog} ${modelRow}:has(> .codicon-check) {
+    background-color: transparent;
+  }
   @media (prefers-reduced-motion: no-preference) {
     ${active} ${dialog}[data-state="open"] { animation: hcv-menu-in var(--hcv-enter-time) var(--hcv-enter) both; }
     ${active} ${dialog}[data-state="closed"] { animation: hcv-menu-out var(--hcv-exit-time) var(--hcv-exit) both; }
@@ -696,7 +701,7 @@ ${active} ${modelCatalog} :is([data-slot="dropdown-menu-item"][class~="group/lab
   }
   ${commandPaletteStyles(active)}
 }
-`, { screens: ['capabilities'], surface: `:is(${menus}, ${popover}, ${dialog}, ${dialogOverlay}, ${items}, ${commandRoot})` })
+`, { screens: ['capabilities'], surface: `:is(${menus}, ${popover}, ${dialog}, ${dialogOverlay}, ${items}, ${commandRoot})`, retainAfterFirstUse: true })
   mountCSS(ctx, 'data-hcv-interface-pages', `
 @media (forced-colors: none) {
   /* Shells share spacing but keep their own controls, labels and content. */

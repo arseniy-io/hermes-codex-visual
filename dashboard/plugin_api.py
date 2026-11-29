@@ -9,7 +9,10 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import math
+import os
+import re
 import secrets
+import subprocess
 import threading
 import time
 import uuid
@@ -30,6 +33,9 @@ _RESET_PENDING: dict[str, dict] = {}
 _RESET_INFLIGHT: set[tuple[str, str]] = set()
 _RESET_LOCK = threading.Lock()
 _RESET_TTL = 120
+_ANTIGRAVITY_MODELS_TIMEOUT = 8
+_ANTIGRAVITY_MODELS_OUTPUT_LIMIT = 128_000
+_ANTIGRAVITY_MODEL_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}")
 
 # Dashboard routes are loaded as a standalone module by Hermes. Load the same
 # package-owned assistant implementation as the agent, with shared durable
@@ -173,6 +179,59 @@ def _assistant_supported() -> bool:
 @router.get("/health")
 def health():
     return {"plugin": "hermes-codex-visual", "backend": "usage"}
+
+
+def _antigravity_catalog_command() -> str | None:
+    from hermes_cli.auth_external_process import external_process_command, resolve_external_process_command
+    from providers import get_provider_profile
+
+    profile = get_provider_profile("antigravity-oauth")
+    if profile is None or profile.name != "antigravity-oauth" or profile.auth_type != "external_process":
+        return None
+    command = external_process_command(profile)
+    executable = resolve_external_process_command(command)
+    if executable or os.name != "nt" or command not in ("agy", "agy.exe"):
+        return executable
+
+    # The Windows installer adds this directory to PATH for new processes.
+    # A gateway already running when agy was installed may not see the update.
+    app_data = os.getenv("LOCALAPPDATA", "")
+    installed = Path(app_data) / "agy" / "bin" / "agy.exe"
+    return str(installed) if installed.is_absolute() and installed.is_file() else None
+
+
+def _parse_antigravity_catalog(output: str) -> list[dict[str, str]]:
+    if len(output) > _ANTIGRAVITY_MODELS_OUTPUT_LIMIT:
+        return []
+    labels: dict[str, str] = {}
+    for line in output.splitlines():
+        model_id, separator, label = line.partition("\t")
+        label = label.strip()
+        if separator and _ANTIGRAVITY_MODEL_ID.fullmatch(model_id) and 0 < len(label) <= 200 and label.isprintable():
+            labels.setdefault(model_id, label)
+    return [{"id": model_id, "label": label} for model_id, label in labels.items()]
+
+
+@router.get("/antigravity/models")
+def antigravity_models() -> dict[str, list[dict[str, str]]]:
+    """Read the CLI catalog before the provider collapses its effort variants."""
+    models = []
+    try:
+        command = _antigravity_catalog_command()
+        if command:
+            result = subprocess.run(
+                [command, "models"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace",
+                timeout=_ANTIGRAVITY_MODELS_TIMEOUT,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+            if result.returncode == 0:
+                models = _parse_antigravity_catalog(result.stdout)
+    except (ImportError, OSError, subprocess.TimeoutExpired):
+        pass
+    if not models:
+        raise HTTPException(status_code=503, detail="Каталог Google Antigravity недоступен")
+    return {"models": models}
 
 
 @router.get("/overview")

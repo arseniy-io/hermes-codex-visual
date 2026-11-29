@@ -107,7 +107,7 @@ export async function verifyStyleScope({ page, expect, navigation, openThemeSett
   const has = marker => page.locator('head style[' + marker + ']')
   const scoped = [
     'data-hcv-settings-providers', 'data-hcv-settings-special', 'data-hcv-interface-catalog',
-    'data-hcv-interface-popups', 'data-hcv-turn-styles',
+    'data-hcv-turn-styles',
   ]
   await navigation('new-session').click()
   for (const marker of scoped) await expect(has(marker)).toHaveCount(0)
@@ -133,7 +133,9 @@ export async function verifyStyleScope({ page, expect, navigation, openThemeSett
   await expect(actions).toHaveAttribute('aria-expanded', 'true')
   await expect(has('data-hcv-interface-popups')).toHaveCount(1)
   await page.keyboard.press('Escape')
-  await expect(has('data-hcv-interface-popups')).toHaveCount(0)
+  await expect(actions).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator('[data-slot="dropdown-menu-content"]:visible')).toHaveCount(0)
+  await expect(has('data-hcv-interface-popups')).toHaveCount(1)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await row.hover()
   await expect(row).toHaveCSS('transition-property', 'none')
@@ -160,6 +162,7 @@ export async function verifyStyleScope({ page, expect, navigation, openThemeSett
   await openThemeSettings()
   await themeCard('Nous').click()
   await expect(has('data-hermes-codex-visual')).toHaveCount(0)
+  await expect(has('data-hcv-interface-popups')).toHaveCount(0)
   await expect(page.locator('head style[data-hcv-interface], head style[data-hcv-settings], head style[data-hcv-composer]')).toHaveCount(0)
   await themeCard('Codex').click()
   await expect(has('data-hcv-settings')).toHaveCount(1)

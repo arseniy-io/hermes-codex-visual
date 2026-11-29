@@ -27,8 +27,17 @@ export async function verifyChatTransitions({ page, expect, sidebar, navigation,
       await viewport.hover({ position: { x: 90, y: 170 } })
       await page.mouse.wheel(0, 10000)
     }
-    await expect.poll(bottomDistance).toBeLessThanOrEqual(2)
-    await expect(viewport).toHaveAttribute('data-following', 'true')
+    await expect.poll(() => viewport.evaluate(async node => {
+      let previous
+      for (let frame = 0; frame < 4; frame++) {
+        await new Promise(requestAnimationFrame)
+        const { scrollHeight, clientHeight, scrollTop } = node
+        if (scrollHeight - clientHeight - scrollTop > 2 || node.dataset.following !== 'true') return false
+        if (previous && (previous.scrollHeight !== scrollHeight || previous.clientHeight !== clientHeight)) return false
+        previous = { scrollHeight, clientHeight }
+      }
+      return true
+    })).toBe(true)
   }
 
   async function readUp(amount) {
@@ -42,7 +51,9 @@ export async function verifyChatTransitions({ page, expect, sidebar, navigation,
   async function measure(name, action, { relativeToBottom = false, settledOnly = false } = {}) {
     await expect(viewport).toHaveCSS('opacity', '1')
     await settle()
-    await viewport.evaluate((node, { viewportSelector, overlaySelector, longReply }) => {
+    const pinned = name.endsWith('/bottom')
+    if (pinned) await goToBottom()
+    await viewport.evaluate((node, { viewportSelector, overlaySelector, longReply, pinned }) => {
       const box = node.getBoundingClientRect()
       const visibleParagraphs = [...node.querySelectorAll('p')].filter(p => {
         const rect = p.getBoundingClientRect()
@@ -81,13 +92,18 @@ export async function verifyChatTransitions({ page, expect, sidebar, navigation,
         request = requestAnimationFrame(sample)
       }
       sample()
+      if (pinned && (!frames[0] || frames[0].distance > 2 || frames[0].following !== 'true')) {
+        cancelAnimationFrame(request)
+        document.removeEventListener('click', noteClick, true)
+        throw new Error('Chat moved before the action: ' + JSON.stringify(frames[0]))
+      }
       window.hcvChatReturnMeasurement = () => {
         cancelAnimationFrame(request)
         document.removeEventListener('click', noteClick, true)
         delete window.hcvChatReturnMeasurement
         return { frames, closeAt }
       }
-    }, { viewportSelector, overlaySelector, longReply })
+    }, { viewportSelector, overlaySelector, longReply, pinned })
 
     let sample
     try {
@@ -109,7 +125,6 @@ export async function verifyChatTransitions({ page, expect, sidebar, navigation,
     assert(frames.length >= 4, `${name}: the visible message must be measured before and after the action`)
     const first = frames[0]
     const last = frames.at(-1)
-    const pinned = name.endsWith('/bottom')
     const coordinate = pinned ? 'fromEditor' : relativeToBottom ? 'fromBottom' : 'y'
     const compared = settledOnly ? [last] : frames
     const distance = frame => Math.abs(frame[coordinate] - first[coordinate])
@@ -156,9 +171,7 @@ export async function verifyChatTransitions({ page, expect, sidebar, navigation,
     assert.equal(await page.evaluate(() => location.hash), routeBefore, name)
   }
 
-  await goToBottom()
   await closeCase('sessions/backdrop/bottom')
-  await goToBottom()
   await closeCase('sessions/repeat/bottom')
   await readUp(600)
   await closeCase('sessions/backdrop/reading')

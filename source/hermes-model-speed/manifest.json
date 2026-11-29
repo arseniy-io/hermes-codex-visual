@@ -16,7 +16,11 @@
     },
     "agent/codex_runtime.py": {
       "baseline": "50721ff3c0634a8825dd5396b3ed8aee4fd92b04cfc09a105a94420d61c3748f",
-      "candidate": "882cb24c591f7b1050a22a09f36142150766902720b7db62e46716ebdf82311e"
+      "candidate": "f560ef8fc4e7e8ea3cdfd03ac3b53c015616af5edb5585da89979ef2f564e98e",
+      "upgrade": {
+        "from": "882cb24c591f7b1050a22a09f36142150766902720b7db62e46716ebdf82311e",
+        "patch": "--- a/agent/codex_runtime.py\n+++ b/agent/codex_runtime.py\n@@ -775,7 +775,9 @@\n             turn = agent._codex_session.run_turn(\n                 user_input=user_message,\n                 model=wire_model, reasoning_effort=_codex_turn_effort(agent, wire_model),\n-                service_tier=wire_tier)\n+                service_tier=wire_tier,\n+                quiet_commentary=getattr(agent, \"_hcv_quiet_commentary\", False) is True,\n+            )\n     except Exception as exc:\n         logger.exception(\"codex app-server turn failed\")\n         _close_codex_session(agent)\n@@ -1397,7 +1399,11 @@\n                 agent._abort_request_openai_client(active_client, reason=\"codex_stream_close_failed\")\n     show_commentary = getattr(agent, \"show_commentary\", True)\n     wants_commentary = getattr(agent, \"interim_assistant_callback\", None) is not None and show_commentary\n-    on_commentary_message = _live(agent._fire_streamed_codex_commentary) if wants_commentary else None\n+    if getattr(agent, \"_hcv_quiet_commentary\", False) is True:\n+        # A missing callback would route commentary onto the reasoning stream.\n+        on_commentary_message = lambda _text: None\n+    else:\n+        on_commentary_message = _live(agent._fire_streamed_codex_commentary) if wants_commentary else None\n     call_role = (\"delegated\" if getattr(agent, \"is_subagent\", False)\n                  else \"fallback\" if int(getattr(agent, \"_fallback_index\", 0) or 0) > 0 else \"primary\")\n     for attempt in range(max_stream_retries + 1):\n"
+      }
     },
     "hermes_cli/models.py": {
       "baseline": "7d4fdab6ba6f16f7803539a787416467961473d3a07d8dac639eba4f369093b1",
@@ -48,7 +52,35 @@
     },
     "gateway/session_mutations.py": {
       "baseline": "457b503c9a4615de4c60ff81eb1db4eab1fae1b124ae2a1cac63f3d48f548caa",
-      "candidate": "bf33d1ead5b0a41cf7c5e32534fb688dfad75eea2986ced3455eeac108645cf8"
+      "candidate": "4067db896033d2c420493f44b73c3d7edf3b6e161d90b84a85c59dc299d5aeea",
+      "predecessor": {
+        "sha256": "bf33d1ead5b0a41cf7c5e32534fb688dfad75eea2986ced3455eeac108645cf8",
+        "leading_hunks": 2
+      }
+    },
+    "agent/conversation_loop.py": {
+      "baseline": "2230c0d6f50d85ac27739f7205c11a4c5538bc7796b89c7de960c494328560da",
+      "candidate": "290490859ce5d2066cff3c5c6d4d5b94875c479bb6cac99e649803a1c9b21b55"
+    },
+    "agent/turn_tool_round.py": {
+      "baseline": "57d3ba42d3ca3cf53b49b195edb85e194f534ec3027f4480866cc59876639ccd",
+      "candidate": "d937cb68b1280737a7081c4a71905377633620371d8708c6141a568b1b64c6a6"
+    },
+    "agent/transports/codex_app_server_session.py": {
+      "baseline": "7812247d7137add99530920892333ac3bd95555ed3dd9a8e719661cf1c83d43f",
+      "candidate": "ae17037905d1319ada5a60c29b6ec694f3a48bdd8e02436a6e273db2f3e06701"
+    },
+    "agent/codex_responses_adapter.py": {
+      "baseline": "32f9899f4451b7965ceebb3919e503fedf61173a47078c8b8335872e42d1610f",
+      "candidate": "9fc32518e060e8cf302fef25efdcaf1f61cde3a17851ea0e3d97837ccdbe51a3"
+    },
+    "agent/transports/codex.py": {
+      "baseline": "c1b27f589d0021c60448721a82d8e9ec86b389730fc1673616509f25db026b09",
+      "candidate": "a5d2f82368fde25f87cae19140dbdc6b149bda311e0dc29f311ae3785d6423ca"
+    },
+    "agent/turn_truncation.py": {
+      "baseline": "4a09ac9d3721d709b70913c8c4fecf482c54552760b9a130f9610125fa2c49d7",
+      "candidate": "e799b8da8321cd8b7946936507701b94e365c68138ce09e4974a1fe2cf9ebc9d"
     }
   },
   "helper": {

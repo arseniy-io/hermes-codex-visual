@@ -14,6 +14,20 @@ export function isAntigravityProvider(slug) {
   return antigravityProviders.has(slug)
 }
 
+// Only the Coding Plan IDs. Moonshot's pay-as-you-go IDs and aggregators
+// have their own rules for thinking.
+const kimiCodeModels = new Set(['k3', 'k3-256k', 'k3.1-pro', 'k3.1-pro-highspeed', 'kimi-for-coding'])
+export const kimiCodeEfforts = new Set(['low', 'high', 'max'])
+
+export function kimiCodeReasoning(provider, model) {
+  if (provider !== 'kimi-coding') return ''
+  if (model === 'kimi-for-coding-highspeed') return 'fixed'
+  // K2.8 can answer without thinking. On K3 that would change the served
+  // model; K3.1 Pro rejects the request instead.
+  if (model === 'kimi-for-coding') return 'toggle'
+  return kimiCodeModels.has(model) ? 'required' : ''
+}
+
 export function providerName(value) {
   if (typeof value !== 'string') return value
   if (/^(?:chatgpt or codex subscription|openai-codex)$/i.test(value.trim())) return 'GPT'

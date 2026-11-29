@@ -12,7 +12,24 @@ const maxHoldMs = 1200
 
 export function registerComposerSendClearance(ctx, { enabled, viewportSelector, promptSelector }) {
   const held = new Map()
+  const responseHeights = new Map()
   const view = document.defaultView
+
+  function latestPrompt(viewport) {
+    return viewport && [...viewport.querySelectorAll(promptSelector)].at(-1)
+  }
+
+  function responseFor(prompt) {
+    return prompt?.closest(turnPair)?.querySelector(':scope > ' + responseGroup)
+  }
+
+  function resize(entries) {
+    for (const { target, borderBoxSize } of entries) {
+      if (!responseHeights.has(target) || target.style.minBlockSize) continue
+      const height = borderBoxSize[0]?.blockSize
+      responseHeights.set(target, height > 0 ? Math.round(height) : null)
+    }
+  }
 
   function onSend(event) {
     if (!event.isTrusted || event.defaultPrevented || !enabled() || !(event.target instanceof Element)) return
@@ -35,8 +52,7 @@ export function registerComposerSendClearance(ctx, { enabled, viewportSelector, 
     if (viewport?.dataset.following !== 'true' || !spacer || !height) return
     const session = nativeSessionView(surface)?.view
     if (session?.$busy?.get() !== false || !session.$storedId.get()) return
-    const latestPrompt = () => [...viewport.querySelectorAll(promptSelector)].at(-1)
-    const priorPrompt = latestPrompt()
+    const priorPrompt = latestPrompt(viewport)
     if (!priorPrompt) return
     const priorId = priorPrompt.dataset.messageId
 
@@ -45,11 +61,15 @@ export function registerComposerSendClearance(ctx, { enabled, viewportSelector, 
     // The draft and the previous response can lose height before the new
     // prompt mounts. Hold their current space while native scroll follow owns
     // the viewport. chat-display.js adds 32px to the measured composer.
-    const lastResponse = priorPrompt.closest(turnPair)?.querySelector(`:scope > ${responseGroup}`)
-    const responseHeight = lastResponse?.offsetHeight
+    const lastResponse = responseFor(priorPrompt)
+    // A painted response already has a border-box measurement. A send
+    // before the first resize notification keeps the original measurement.
+    const responseHeight = lastResponse && !lastResponse.style.minBlockSize
+      ? responseHeights.get(lastResponse) ?? lastResponse.offsetHeight
+      : 0
     spacer.style.minBlockSize = `calc(${height} + 32px)`
     const applied = [[spacer, spacer.style.minBlockSize]]
-    if (responseHeight && !lastResponse.style.minBlockSize) {
+    if (responseHeight) {
       lastResponse.style.minBlockSize = `${responseHeight}px`
       applied.push([lastResponse, lastResponse.style.minBlockSize])
     }
@@ -68,7 +88,7 @@ export function registerComposerSendClearance(ctx, { enabled, viewportSelector, 
         [...record.addedNodes].some(node => node instanceof Element &&
           (node.matches(promptSelector) || node.querySelector(promptSelector))))
       if (!newPrompt) return
-      const id = latestPrompt()?.dataset.messageId
+      const id = latestPrompt(viewport)?.dataset.messageId
       if (id !== priorId && id?.startsWith('user-')) release()
     })
     const timeout = view.setTimeout(release, maxHoldMs)
@@ -81,9 +101,27 @@ export function registerComposerSendClearance(ctx, { enabled, viewportSelector, 
   ctx.addEventListener(document, 'keydown', onSend, true)
   ctx.addEventListener(document, 'submit', onSend, true)
   ctx.onDispose(() => { for (const { release } of held.values()) release() })
-  return () => {
+  function sync(surfaces, sizes) {
     for (const [surface, { release, spacer }] of held) {
       if (!enabled() || !spacer.isConnected || surface.closest(hiddenSurface)) release()
     }
+
+    const seen = new Set()
+    for (const surface of surfaces) {
+      if (surface.closest(hiddenSurface) || !surface.querySelector(dockedComposer)) continue
+      const response = responseFor(latestPrompt(surface.querySelector(viewportSelector)))
+      if (!response) continue
+      seen.add(response)
+      if (responseHeights.has(response)) continue
+      responseHeights.set(response, null)
+      sizes.observe(response, { box: 'border-box' })
+    }
+    for (const response of responseHeights.keys()) {
+      if (seen.has(response)) continue
+      sizes.unobserve(response)
+      responseHeights.delete(response)
+    }
   }
+
+  return { sync, resize }
 }

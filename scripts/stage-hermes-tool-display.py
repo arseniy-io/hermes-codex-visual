@@ -66,12 +66,12 @@ def patches(text):
     return output
 
 
-def apply(raw, hunks, name):
+def apply(raw, hunks, name, *, source_offset=0):
     text = raw.decode("utf-8")
     newline = "\r\n" if "\r\n" in text else "\n"
     original, result, cursor = text.replace("\r\n", "\n").splitlines(keepends=True), [], 0
     for start, removed, added_start, body in hunks:
-        offset = start - 1 if start else 0
+        offset = (start - 1 if start else 0) + source_offset
         if offset < cursor:
             raise RuntimeError("Overlapping patch hunks: " + name)
         result.extend(original[cursor:offset])
@@ -105,6 +105,20 @@ def candidates(core=CORE, *, helper_baselines=()):
             candidate = raw
         elif actual == hashes["baseline"]:
             candidate = apply(raw, transformations[name], name)
+        elif isinstance(upgrade := hashes.get("upgrade"), dict) and actual == upgrade.get("from"):
+            transition = patches(upgrade["patch"])
+            if set(transition) != {name}:
+                raise RuntimeError("Invalid pinned upgrade: " + name)
+            candidate = apply(raw, transition[name], name)
+        elif actual == hashes.get("predecessor", {}).get("sha256"):
+            # The exact previous installation already contains the leading hunks.
+            hunks = transformations[name]
+            leading = hashes["predecessor"]["leading_hunks"]
+            if type(leading) is not int or not 0 < leading < len(hunks):
+                raise RuntimeError("Invalid predecessor patch boundary: " + name)
+            remaining = hunks[leading:]
+            start, _, destination, _ = remaining[0]
+            candidate = apply(raw, remaining, name, source_offset=destination - start)
         else:
             raise RuntimeError("Installed Hermes changed; refusing unverified source: " + name)
         if digest(candidate) != expected:
