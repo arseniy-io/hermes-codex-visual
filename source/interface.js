@@ -1,13 +1,13 @@
 import { mountCSS, mountStyle } from './style-scope.js'
 import { host } from '@hermes/plugin-sdk'
 import { codexIconRules, codexMask, codexReference as codex } from './codex-reference.js'
-import { movedElementMatches } from './dom-changes.js'
 import { committedFiber } from './sidebar-recents.js'
 import { isAntigravityProvider } from './model-speed-data.js'
 import { commandPaletteStyles, commandRoot } from './command-palette.js'
 
 const menus = ':is([data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"], [data-slot="select-content"]):not([data-hcv-window-menu-content])'
-const modelCatalog = '[data-slot="dropdown-menu-content"]:has(> [data-slot="dropdown-menu-search"]):has(> [data-slot="dropdown-menu-item"] > .codicon-settings-gear)'
+const modelCatalogSelector = '[data-slot="dropdown-menu-content"]:has(> [data-slot="dropdown-menu-search"]):has(> [data-slot="dropdown-menu-item"] > .codicon-settings-gear)'
+const modelCatalog = '[data-hcv-model-catalog]'
 const modelRow = '[data-slot="dropdown-menu-sub-trigger"]'
 const modelMeta = `${modelRow} > span > span.uppercase.tracking-wide, ${modelRow} > [data-slot="badge"].uppercase.tracking-wide`
 const sidebarMenu = '[data-hcv-sidebar-menu]'
@@ -75,26 +75,48 @@ function markModelBadge(badge) {
   const label = badge.textContent.trim()
   const levels = label.split('→')
   badge.toggleAttribute(effortBadge, levels.every(level => effortLabels.has(level)))
-  badge.toggleAttribute(hiddenVariantBadge, hideAntigravityVariant(badge, label))
+  // Only a direct settings chip describes the selected tier. A nested
+  // "Fast" can be part of a different model's identity.
+  const speed = badge.parentElement.matches(modelRow) && /^(?:быстрая|ультрабыстрая|fast|ultrafast)$/iu.test(label)
+  badge.toggleAttribute(hiddenVariantBadge, speed || hideAntigravityVariant(badge, label))
 }
 
 function watchModelBadges(ctx) {
-  let catalogs = []
-  const refresh = () => {
-    observer.disconnect()
-    // Radix mounts each open catalog in a portal directly under body.
-    observer.observe(document.body, { childList: true })
-    catalogs = [...document.querySelectorAll(modelCatalog)]
-    for (const menu of catalogs) {
-      for (const badge of menu.querySelectorAll(modelMeta)) markModelBadge(badge)
-      observer.observe(menu, { childList: true, subtree: true, characterData: true })
-    }
+  const catalogs = new Set()
+  const menuChanges = { childList: true, subtree: true, characterData: true }
+  function attach(menu) {
+    if (catalogs.has(menu)) return
+    catalogs.add(menu)
+    menu.toggleAttribute('data-hcv-model-catalog', true)
+    for (const badge of menu.querySelectorAll(modelMeta)) markModelBadge(badge)
+    observer.observe(menu, menuChanges)
+  }
+
+  // The host mounts the menu in a portal directly under body. A working
+  // transcript can contain thousands of nodes outside that portal.
+  function discover(branch) {
+    if (branch.matches(modelCatalogSelector)) attach(branch)
+    if (!branch.firstElementChild) return
+    for (const menu of branch.querySelectorAll(modelCatalogSelector)) attach(menu)
   }
   const observer = new MutationObserver(records => {
-    if (catalogs.some(menu => !menu.isConnected) ||
-        records.some(record => record.target === document.body && movedElementMatches(record, modelCatalog))) {
-      refresh()
-      return
+    let removed = false
+    for (const menu of catalogs) {
+      if (menu.isConnected) continue
+      menu.removeAttribute('data-hcv-model-catalog')
+      catalogs.delete(menu)
+      removed = true
+    }
+    if (removed) {
+      observer.disconnect()
+      observer.observe(document.body, { childList: true })
+      for (const menu of catalogs) observer.observe(menu, menuChanges)
+    }
+    for (const record of records) {
+      if (record.target !== document.body) continue
+      for (const node of record.addedNodes) {
+        if (node.nodeType === 1 && node.isConnected) discover(node)
+      }
     }
     // Search and model changes affect only the replaced rows and badges.
     const badges = new Set()
@@ -111,9 +133,12 @@ function watchModelBadges(ctx) {
     }
     for (const badge of badges) if (badge.isConnected) markModelBadge(badge)
   })
-  refresh()
+  observer.observe(document.body, { childList: true })
+  discover(document.body)
   ctx.onDispose(() => {
     observer.disconnect()
+    for (const menu of catalogs) menu.removeAttribute('data-hcv-model-catalog')
+    catalogs.clear()
     for (const badge of document.querySelectorAll(`[${effortBadge}], [${hiddenVariantBadge}]`)) {
       badge.removeAttribute(effortBadge)
       badge.removeAttribute(hiddenVariantBadge)
@@ -179,8 +204,9 @@ export function registerInterface(ctx, active) {
       const params = new URLSearchParams(location.hash.split('?')[1])
       const tab = params.get('tab') || 'config:model'
       const view = settingsViews.get(tab)
-      root.dataset.hcvSettingsTab = tab
-      root.dataset.hcvSettingsPage = view ? params.get(view[0]) || view[1] : params.get('page') || ''
+      const page = view ? params.get(view[0]) || view[1] : params.get('page') || ''
+      if (root.dataset.hcvSettingsTab !== tab) root.dataset.hcvSettingsTab = tab
+      if (root.dataset.hcvSettingsPage !== page) root.dataset.hcvSettingsPage = page
     } else {
       root.removeAttribute('data-hcv-settings-tab')
       root.removeAttribute('data-hcv-settings-page')
@@ -217,7 +243,9 @@ export function registerInterface(ctx, active) {
   const pages = `${active}:is([data-hcv-screen="capabilities"],[data-hcv-screen="messaging"],[data-hcv-screen="artifacts"]) ${pageShell}`
   const animatedPages = `${active}:is([data-hcv-screen="messaging"],[data-hcv-screen="artifacts"]) ${pageShell}`
   const capabilities = `${active}[data-hcv-screen="capabilities"] ${pageShell}`
-  const shown = `${active} ${overlays}`
+  // Tables and review cards borrow the overlay marker to keep composer focus
+  // away. Page padding would move their buttons between pointerdown and click.
+  const shown = `${active} ${overlays}:not(:where([data-hcv-table-scroll], [data-hcv-proposal-part="card"]))`
   const sessions = `${active}[data-hcv-screen="command-center"] ${overlays} main`
   const pageSearch = 'div:has(> svg.tabler-icon-search + input[placeholder])'
   const capabilitySearch = `${capabilities} div:has(> svg.tabler-icon-search):has(> input[placeholder])`
@@ -242,13 +270,12 @@ export function registerInterface(ctx, active) {
   const nav = `${shown} [data-tour="overlay-nav"]`
   const notice = `${active} ${notification}`
   const noticeDetails = `${notice} details > summary`
-  const popupButtons = `${active} :is(
-    ${dialog} [data-slot="dialog-close-button"],
-    ${dialog} :is([data-slot="dialog-footer"], footer) button[data-slot="button"],
-    ${popover} button[data-slot="button"],
-    ${notification} button[data-slot="button"]
-  )`
-  const quietPopupButtons = `${popupButtons}:is([data-variant="ghost"], [data-variant="outline"], [data-variant="secondary"], [data-slot="dialog-close-button"])`
+  const dialogButtons = `${active} :is(${dialog} [data-slot="dialog-close-button"], ${dialog} :is([data-slot="dialog-footer"], footer) button[data-slot="button"])`
+  const quietDialogButtons = `${dialogButtons}:is([data-variant="ghost"], [data-variant="outline"], [data-variant="secondary"], [data-slot="dialog-close-button"])`
+  const popoverButtons = `${active} ${popover} button[data-slot="button"]`
+  const quietPopoverButtons = `${popoverButtons}:is([data-variant="ghost"], [data-variant="outline"], [data-variant="secondary"])`
+  const noticeButtons = `${active} ${notification} button[data-slot="button"]`
+  const quietNoticeButtons = `${noticeButtons}:is([data-variant="ghost"], [data-variant="outline"], [data-variant="secondary"])`
   const switchThumb = codex.switch.height - codex.switch.offset * 2
   const switchTravel = codex.switch.width - codex.switch.height
   const sheet = document.createElement('style')
@@ -300,90 +327,6 @@ export function registerInterface(ctx, active) {
   ${active} :is(${button}, ${button} :where(.underline, [class*=':underline'])) {
     text-decoration-line: none;
   }
-    ${active} ${notificationStack} :is([data-slot="card-stack-surface"], [data-slot="card-stack-edge"]) {
-    border-color: var(--hcv-hairline);
-    border-radius: var(--hcv-menu-radius);
-    background-color: var(--hcv-menu);
-    box-shadow: var(--hcv-menu-shadow);
-  }
-  ${notice} {
-    column-gap: 10px;
-    font-family: var(--hcv-ui-font);
-  }
-  ${notice} [data-slot="alert-title"] {
-    font-size: 14px;
-    font-weight: 600;
-    line-height: 1.4;
-    letter-spacing: -.01em;
-  }
-  ${notice} [data-slot="alert-description"] {
-    color: var(--hcv-muted);
-    font-size: 13px;
-    line-height: 1.5;
-  }
-  ${notice} [data-slot="alert-description"] > p:first-child { line-height: inherit; }
-  ${noticeDetails} {
-    inline-size: fit-content;
-    margin-inline-start: -6px;
-    padding: 2px 6px;
-    border-radius: 7px;
-    cursor: pointer;
-  }
-  ${notice} details > div { border-radius: var(--hcv-popup-button-radius); }
-  ${popupButtons} {
-    border-radius: var(--hcv-popup-button-radius);
-    font-family: var(--hcv-ui-font);
-    transition: none;
-  }
-  /* Native checkbox and checkbox-mark need different selectors: the mark
-     renders a child icon only when selected and is itself decorative. */
-  ${active} ${checks} {
-    inline-size: 16px;
-    block-size: 16px;
-    flex: 0 0 16px;
-    border: 1px solid color-mix(in srgb, var(--hcv-text) 28%, transparent);
-    border-radius: 4px;
-  }
-  ${active} ${checks}:is([data-state="checked"], [data-state="indeterminate"], :has(> ${checkIcon})) {
-    border-color: transparent;
-    background-color: var(--hcv-action);
-    color: var(--hcv-ink);
-  }
-  ${codexIconRules(`${active} ${checks} ${checkIcon}`, 'check')}
-  ${active} ${fields} {
-    border-radius: 8px;
-    min-inline-size: 0;
-    font-family: var(--hcv-ui-font);
-  }
-  ${codexIconRules(`${active} ${selectTriggers} > .codicon-chevron-down`, 'down')}
-  ${codexIconRules(`${active} ${selectTriggers} > .codicon-chevron-up`, 'down')}
-  ${active} ${selectTriggers} > .codicon-chevron-up { rotate: 180deg; }
-  ${active} ${toggle} {
-    box-sizing: border-box;
-    inline-size: ${codex.switch.width}px;
-    min-inline-size: ${codex.switch.width}px;
-    block-size: ${codex.switch.height}px;
-    padding-inline: ${codex.switch.offset - 1}px;
-    justify-content: flex-start;
-    border: 1px solid var(--hcv-stroke);
-    border-radius: 999px;
-    background-color: var(--hcv-selected);
-    box-shadow: none;
-  }
-  ${active} ${toggle}[data-state="checked"] { background-color: var(--hcv-action); border-color: transparent; }
-  ${active} ${toggle} > ${thumb} {
-    inline-size: ${switchThumb}px;
-    block-size: ${switchThumb}px;
-    translate: 0 0;
-    transform: none;
-    background-color: var(--hcv-text);
-  }
-  ${active} ${toggle}[data-state="checked"] > ${thumb} {
-    translate: ${switchTravel}px 0;
-    background-color: var(--hcv-ink);
-  }
-  ${active} ${toggle}[data-state="checked"]:dir(rtl) > ${thumb} { translate: -${switchTravel}px 0; }
-  ${active} ${toggle}:is(:disabled, [aria-disabled="true"]) { opacity: .5; }
 
   /* Compact controls: the hover target includes the whole row, with a
      stable trailing slot so titles don't jump when the actions appear. */
@@ -449,9 +392,7 @@ export function registerInterface(ctx, active) {
   ${codexIconRules(`${active} [data-tour="sessions-sidebar"] [data-row-actions] .codicon-kebab-vertical`, 'more')}
   ${codexIconRules(`${active} [data-tour="sessions-sidebar"] .codicon-list-filter`, 'filter')}
 
-  ${active} :is(${fields}, ${toggle}, [data-slot="checkbox"], [data-hcv-context-card] button, ${dialog} button):focus-visible,
-  ${popupButtons}:focus-visible,
-  ${noticeDetails}:focus-visible,
+  ${active} [data-hcv-context-card] button:focus-visible,
   ${shown} :is(button, a, input, textarea, select):focus-visible,
   ${projectRow} :is(button, a):focus-visible {
     outline: 2px solid var(--hcv-focus);
@@ -459,46 +400,12 @@ export function registerInterface(ctx, active) {
   }
   :is(${pages}, ${shown}) ${pageSearch} > input:focus-visible { outline: none; }
 
-  /* Codex Desktop bf55123332b3.css: menu item focus is a fill, with
-     native outline behavior in forced colors. */
-  ${active} ${menuButtons}:focus-visible:not(:disabled, [aria-disabled="true"]) {
-    background-color: var(--hcv-dropdown-hover);
-    color: var(--hcv-text);
-  }
-  ${active} ${menuButtons}:focus {
-    outline: none;
-    box-shadow: none;
-  }
-
   @media (hover: hover) and (pointer: fine) {
-    ${active} ${menuButtons}:hover:not(:disabled, [aria-disabled="true"]) {
-      background-color: var(--hcv-dropdown-hover);
-    }
-    ${noticeDetails}:hover,
-    ${quietPopupButtons}:hover:not(:disabled, [aria-disabled="true"]) {
-      background-color: var(--hcv-hover-menu);
-      color: var(--hcv-text);
-    }
-    ${active} ${toggle}[data-state="unchecked"]:not(:disabled, [aria-disabled="true"]):hover {
-      background-color: color-mix(in srgb, var(--hcv-selected) 88%, var(--hcv-text));
-    }
     ${tabs}:not([data-active="true"], [data-selected]):hover { background-color: var(--hcv-hover); }
     ${projectRow}:hover { background-color: var(--hcv-sidebar-highlight); }
     ${paneAdd}:hover { background-color: var(--hcv-hover); }
   }
   @media (prefers-reduced-motion: no-preference) {
-    ${active} ${toggle} {
-      transition: background-color ${codex.switch.trackTime} linear ${codex.switch.trackDelay},
-        border-color var(--hcv-enter-time) var(--hcv-ease);
-    }
-    ${active} ${toggle} > ${thumb} {
-      transition: translate ${codex.switch.thumbTime} var(--hcv-move),
-        background-color var(--hcv-enter-time) var(--hcv-ease);
-    }
-    ${popupButtons}, ${noticeDetails} {
-      transition: background-color var(--hcv-enter-time) var(--hcv-ease),
-        color var(--hcv-enter-time) var(--hcv-ease);
-    }
     ${tabs}, ${paneAdd}, ${card} button {
       transition: background-color var(--hcv-enter-time) var(--hcv-ease),
         color var(--hcv-enter-time) var(--hcv-ease),
@@ -527,8 +434,285 @@ export function registerInterface(ctx, active) {
 }
 `
   mountStyle(ctx, sheet)
+  mountCSS(ctx, 'data-hcv-interface-notices', `
+@media (forced-colors: none) {
+  ${active} ${notificationStack} :is([data-slot="card-stack-surface"], [data-slot="card-stack-edge"]) {
+    border-color: var(--hcv-hairline);
+    border-radius: var(--hcv-menu-radius);
+    background-color: var(--hcv-menu);
+    box-shadow: var(--hcv-menu-shadow);
+  }
+  ${notice} {
+    column-gap: 10px;
+    font-family: var(--hcv-ui-font);
+  }
+  ${notice} [data-slot="alert-title"] {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -.01em;
+  }
+  ${notice} [data-slot="alert-description"] {
+    color: var(--hcv-muted);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  ${notice} [data-slot="alert-description"] > p:first-child { line-height: inherit; }
+  ${noticeDetails} {
+    inline-size: fit-content;
+    margin-inline-start: -6px;
+    padding: 2px 6px;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  ${notice} details > div { border-radius: var(--hcv-popup-button-radius); }
+  ${noticeButtons} {
+    border-radius: var(--hcv-popup-button-radius);
+    font-family: var(--hcv-ui-font);
+    transition: none;
+  }
+  ${noticeButtons}:focus-visible,
+  ${noticeDetails}:focus-visible {
+    outline: 2px solid var(--hcv-focus);
+    outline-offset: -2px;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    ${noticeDetails}:hover,
+    ${quietNoticeButtons}:hover:not(:disabled, [aria-disabled="true"]) {
+      background-color: var(--hcv-hover-menu);
+      color: var(--hcv-text);
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    ${noticeButtons}, ${noticeDetails} {
+      transition: background-color var(--hcv-enter-time) var(--hcv-ease),
+        color var(--hcv-enter-time) var(--hcv-ease);
+    }
+  }
+}
+`, { surface: '[data-slot="card-stack-surface"], [data-slot="alert"][aria-live]', retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-interface-controls', `
+@media (forced-colors: none) {
+  /* Native checkbox and checkbox-mark need different selectors: the mark
+     renders a child icon only when selected and is itself decorative. */
+  ${active} ${checks} {
+    inline-size: 16px;
+    block-size: 16px;
+    flex: 0 0 16px;
+    border: 1px solid color-mix(in srgb, var(--hcv-text) 28%, transparent);
+    border-radius: 4px;
+  }
+  ${active} ${checks}:is([data-state="checked"], [data-state="indeterminate"], :has(> ${checkIcon})) {
+    border-color: transparent;
+    background-color: var(--hcv-action);
+    color: var(--hcv-ink);
+  }
+  ${codexIconRules(`${active} ${checks} ${checkIcon}`, 'check')}
+  ${active} ${fields} {
+    border-radius: 8px;
+    min-inline-size: 0;
+    font-family: var(--hcv-ui-font);
+  }
+  ${codexIconRules(`${active} ${selectTriggers} > .codicon-chevron-down`, 'down')}
+  ${codexIconRules(`${active} ${selectTriggers} > .codicon-chevron-up`, 'down')}
+  ${active} ${selectTriggers} > .codicon-chevron-up { rotate: 180deg; }
+  ${active} :is(${fields}, [data-slot="checkbox"]):focus-visible {
+    outline: 2px solid var(--hcv-focus);
+    outline-offset: -2px;
+  }
+}
+`, {
+    surface: '[data-slot="checkbox"], [data-slot="checkbox-mark"], [data-slot="select-trigger"], [data-slot="searchable-select-trigger"], [data-slot="compact-select-trigger"], [data-slot="textarea"], [data-overlay-surface] [data-slot="input"], [data-slot="dialog-content"] [data-slot="input"], [data-hcv-search-open] [data-slot="input"]',
+    retainAfterFirstUse: true,
+  })
+  mountCSS(ctx, 'data-hcv-interface-switches', `
+@media (forced-colors: none) {
+  ${active} ${toggle} {
+    box-sizing: border-box;
+    inline-size: ${codex.switch.width}px;
+    min-inline-size: ${codex.switch.width}px;
+    block-size: ${codex.switch.height}px;
+    padding-inline: ${codex.switch.offset - 1}px;
+    justify-content: flex-start;
+    border: 1px solid var(--hcv-stroke);
+    border-radius: 999px;
+    background-color: var(--hcv-selected);
+    box-shadow: none;
+  }
+  ${active} ${toggle}[data-state="checked"] { background-color: var(--hcv-action); border-color: transparent; }
+  ${active} ${toggle} > ${thumb} {
+    inline-size: ${switchThumb}px;
+    block-size: ${switchThumb}px;
+    translate: 0 0;
+    transform: none;
+    background-color: var(--hcv-text);
+  }
+  ${active} ${toggle}[data-state="checked"] > ${thumb} {
+    translate: ${switchTravel}px 0;
+    background-color: var(--hcv-ink);
+  }
+  ${active} ${toggle}[data-state="checked"]:dir(rtl) > ${thumb} { translate: -${switchTravel}px 0; }
+  ${active} ${toggle}:is(:disabled, [aria-disabled="true"]) { opacity: .5; }
+  ${active} ${toggle}:focus-visible {
+    outline: 2px solid var(--hcv-focus);
+    outline-offset: -2px;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    ${active} ${toggle}[data-state="unchecked"]:not(:disabled, [aria-disabled="true"]):hover {
+      background-color: color-mix(in srgb, var(--hcv-selected) 88%, var(--hcv-text));
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    ${active} ${toggle} {
+      transition: background-color ${codex.switch.trackTime} linear ${codex.switch.trackDelay},
+        border-color var(--hcv-enter-time) var(--hcv-ease);
+    }
+    ${active} ${toggle} > ${thumb} {
+      transition: translate ${codex.switch.thumbTime} var(--hcv-move),
+        background-color var(--hcv-enter-time) var(--hcv-ease);
+    }
+  }
+}
+`, { surface: '[data-slot="switch"][role="switch"]', retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-interface-menu-buttons', `
+@media (forced-colors: none) {
+  /* Codex Desktop bf55123332b3.css: menu item focus is a fill, with
+     native outline behavior in forced colors. */
+  ${active} ${menuButtons}:focus-visible:not(:disabled, [aria-disabled="true"]) {
+    background-color: var(--hcv-dropdown-hover);
+    color: var(--hcv-text);
+  }
+  ${active} ${menuButtons}:focus {
+    outline: none;
+    box-shadow: none;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    ${active} ${menuButtons}:hover:not(:disabled, [aria-disabled="true"]) {
+      background-color: var(--hcv-dropdown-hover);
+    }
+  }
+}
+`, { surface: '[data-hcv-draft-menu-open], [data-hcv-queue-menu], [data-hcv-message-menu], [data-hcv-recents-menu]', retainAfterFirstUse: true })
   mountCSS(ctx, 'data-hcv-interface-popups', `
-${active} ${modelCatalog} :is([${effortBadge}], [${hiddenVariantBadge}]) { display: none; }
+@media (forced-colors: none) {
+  /* Native Radix menus retain focus, arrow keys, radio semantics and placement. */
+  ${active} :is(${menus}, ${popover}) {
+    border: 0;
+    border-radius: var(--hcv-dropdown-radius);
+    background-color: var(--hcv-dropdown-background);
+    color: var(--hcv-dropdown-text);
+    box-shadow: var(--hcv-dropdown-shadow);
+    backdrop-filter: none;
+    font-family: var(--hcv-ui-font);
+    --tw-enter-blur: 0px;
+    --tw-exit-blur: 0px;
+    animation: none;
+  }
+  ${active} :is([data-slot="context-menu-content"], [data-slot="context-menu-sub-content"], ${popover}) {
+    box-shadow: var(--hcv-popover-shadow);
+  }
+  @supports (corner-shape: superellipse(1.5)) {
+    ${active} :is(${menus}, ${popover}), ${active} ${menuRows} { corner-shape: superellipse(1.5); }
+  }
+  ${popoverButtons} {
+    border-radius: var(--hcv-popup-button-radius);
+    font-family: var(--hcv-ui-font);
+    transition: none;
+  }
+  ${popoverButtons}:focus-visible {
+    outline: 2px solid var(--hcv-focus);
+    outline-offset: -2px;
+  }
+  ${active} ${menus} { padding: 4px; font-size: 13px; line-height: calc(1.25 / .875); }
+  ${active} [data-slot="dropdown-menu-content"]${sidebarMenu} {
+    inline-size: max-content;
+    min-inline-size: min(160px, var(--radix-dropdown-menu-content-available-width, 100vw));
+    max-inline-size: min(calc(100vw - 16px), var(--radix-dropdown-menu-content-available-width, 100vw));
+  }
+  ${active} [data-hcv-sidebar-menu] { translate: var(--hcv-sidebar-menu-shift, 0px) 0; }
+  ${active} ${menuRows} {
+    position: relative;
+    min-block-size: 28px;
+    border-radius: var(--hcv-dropdown-row-radius);
+    gap: 6px;
+    padding-block: 4px;
+    padding-inline: 8px;
+    font-size: 13px;
+    font-weight: 430;
+    line-height: calc(1.25 / .875);
+  }
+  ${active} ${menuRows}:not([data-variant="destructive"]) { color: var(--hcv-dropdown-text); }
+  ${active} ${highlightedItem} {
+    background-color: var(--hcv-dropdown-hover);
+  }
+  ${active} ${menus} :is([data-slot="dropdown-menu-separator"], [data-slot="context-menu-separator"], [data-slot="select-separator"]) {
+    margin: 4px 8px;
+    background: var(--hcv-dropdown-outline);
+  }
+  ${codexIconRules(`${active} ${items} ${checkIcon}`, 'check')}
+  ${active} ${items}:focus {
+    outline: none;
+    box-shadow: none;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    ${active} ${enabledItem}:hover { background-color: var(--hcv-dropdown-hover); }
+    ${quietPopoverButtons}:hover:not(:disabled, [aria-disabled="true"]) {
+      background-color: var(--hcv-hover-menu);
+      color: var(--hcv-text);
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    ${popoverButtons} {
+      transition: background-color var(--hcv-enter-time) var(--hcv-ease),
+        color var(--hcv-enter-time) var(--hcv-ease);
+    }
+    ${active} :is(${menus}, ${popover}) {
+      transform-origin: var(--hcv-sidebar-menu-origin, var(--radix-dropdown-menu-content-transform-origin,
+        var(--radix-context-menu-content-transform-origin,
+        var(--radix-popover-content-transform-origin,
+        var(--radix-select-content-transform-origin, center top)))));
+    }
+    ${active} :is(${menus}, ${popover})[data-state="open"] {
+      animation: hcv-menu-in var(--hcv-enter-time) var(--hcv-enter) both;
+    }
+    ${active} :is(${menus}, ${popover})[data-state="closed"] {
+      animation: hcv-menu-out var(--hcv-exit-time) var(--hcv-exit) both;
+      pointer-events: none;
+    }
+  }
+}
+`, { screens: ['capabilities'], surface: `:is(${menus}, ${popover}, ${items})`, retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-interface-menu-glyphs', `
+@media (forced-colors: none) {
+  ${Object.entries(menuGlyphs).filter(([native]) => native !== 'check').map(([native, name]) => codexIconRules(`${active} ${items} .codicon-${native}`, name)).join('')}
+}
+`, {
+    surface: '[data-slot="dropdown-menu-content"] .codicon:not(.codicon-check), [data-slot="dropdown-menu-sub-content"] .codicon:not(.codicon-check), [data-slot="context-menu-content"] .codicon:not(.codicon-check), [data-slot="context-menu-sub-content"] .codicon:not(.codicon-check), [data-slot="select-content"] .codicon:not(.codicon-check)',
+    retainAfterFirstUse: true,
+  })
+  mountCSS(ctx, 'data-hcv-interface-model-catalog', `
+${active} ${modelCatalog} :is([${effortBadge}], [${hiddenVariantBadge}]),
+${active} ${modelCatalog} [class~="group/label"] > .tabular-nums:is([data-slot="badge"], [data-slot="tooltip-trigger"]),
+${active} ${modelCatalog} ${modelRow} > button[aria-pressed] { display: none !important; }
+/* The host already delays submenu handoff. A second entrance/exit keeps
+   the previous model painted over the next one during quick switches. */
+${active} ${modelCatalog},
+${active} [data-hcv-model-options] { animation: none !important; }
+${active} [data-hcv-model-list] {
+  inline-size: min(224px, calc(100vw - 16px));
+  min-inline-size: 0;
+  max-inline-size: calc(100vw - 16px);
+}
+${active} [data-hcv-model-list] ${modelRow}:not([aria-haspopup]) > .codicon-chevron-right { display: none !important; }
+${active} [data-hcv-model-list] ${modelRow} > span > span.min-w-0.truncate {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (forced-colors: none) {
+  ${active} [data-hcv-model-list] ${modelRow}[role="menuitem"]:hover:not(:has(> .codicon-check)) {
+    background-color: var(--hcv-dropdown-hover);
+  }
+}
 ${active} ${modelCatalog} :is([data-slot="dropdown-menu-item"][class~="group/label"], [data-slot="dropdown-menu-label"]) {
   text-transform: lowercase;
   letter-spacing: normal;
@@ -584,34 +768,22 @@ ${active} ${modelCatalog} :is([data-slot="dropdown-menu-item"][class~="group/lab
     margin: 4px 8px;
     background: var(--hcv-dropdown-outline);
   }
-
-  /* Native Radix menus retain focus, arrow keys, radio semantics and placement. */
-  ${active} :is(${menus}, ${popover}) {
-    border: 0;
-    border-radius: var(--hcv-dropdown-radius);
-    background-color: var(--hcv-dropdown-background);
-    color: var(--hcv-dropdown-text);
-    box-shadow: var(--hcv-dropdown-shadow);
-    backdrop-filter: none;
-    font-family: var(--hcv-ui-font);
-    --tw-enter-blur: 0px;
-    --tw-exit-blur: 0px;
-    animation: none;
+  /* Match the general menu highlight's specificity so the selected model
+     keeps only its checkmark as the selection indicator. */
+  ${active} ${menus}${modelCatalog} ${modelRow}[role="menuitem"]:has(> .codicon-check) {
+    background-color: transparent;
   }
-  ${active} :is([data-slot="context-menu-content"], [data-slot="context-menu-sub-content"], ${popover}) {
-    box-shadow: var(--hcv-popover-shadow);
-  }
-  @supports (corner-shape: superellipse(1.5)) {
-    ${active} :is(${menus}, ${popover}), ${active} ${menuRows} { corner-shape: superellipse(1.5); }
-  }
+}
+`, { surface: '[data-slot="dropdown-menu-search"], [data-slot="command-input-wrapper"]', retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-interface-dialogs', `
+@media (forced-colors: none) {
   ${active} :is(${dialog}, ${dialogOverlay}) { animation: none; }
   /* A dialog on a route overlay already has a blurred layer behind it.
      Use Codex's solid scrim here to avoid sampling that layer a second time. */
-  ${active}:has(${overlays}) ${dialogOverlay} {
+  ${active}[data-hcv-screen] ${dialogOverlay} {
     backdrop-filter: none;
     background-color: light-dark(#0000004d, #00000080);
   }
-  ${active}:has(${overlays}) ${dialog} { background-color: var(--hcv-menu); }
   ${active} ${dialog} {
     background-color: var(--hcv-menu);
     backdrop-filter: none;
@@ -633,75 +805,49 @@ ${active} ${modelCatalog} :is([data-slot="dropdown-menu-item"][class~="group/lab
     letter-spacing: normal;
   }
   ${active} :is(${dialog}, ${dialogOverlay})[data-state="closed"] { pointer-events: none; }
-  ${active} ${menus} { padding: 4px; font-size: 13px; line-height: calc(1.25 / .875); }
-  ${active} [data-slot="dropdown-menu-content"]${sidebarMenu} {
-    inline-size: max-content;
-    min-inline-size: min(160px, var(--radix-dropdown-menu-content-available-width, 100vw));
-    max-inline-size: min(calc(100vw - 16px), var(--radix-dropdown-menu-content-available-width, 100vw));
+  ${dialogButtons} {
+    border-radius: var(--hcv-popup-button-radius);
+    font-family: var(--hcv-ui-font);
+    transition: none;
   }
-  ${active} [data-hcv-sidebar-menu] { translate: var(--hcv-sidebar-menu-shift, 0px) 0; }
-  ${active} ${menuRows} {
-    position: relative;
-    min-block-size: 28px;
-    border-radius: var(--hcv-dropdown-row-radius);
-    gap: 6px;
-    padding-block: 4px;
-    padding-inline: 8px;
-    font-size: 13px;
-    font-weight: 430;
-    line-height: calc(1.25 / .875);
+  ${active} ${dialog} button:focus-visible,
+  ${dialogButtons}:focus-visible {
+    outline: 2px solid var(--hcv-focus);
+    outline-offset: -2px;
   }
-  ${active} ${menuRows}:not([data-variant="destructive"]) { color: var(--hcv-dropdown-text); }
-  ${active} ${highlightedItem} {
-    background-color: var(--hcv-dropdown-hover);
+  @media (hover: hover) and (pointer: fine) {
+    ${quietDialogButtons}:hover:not(:disabled, [aria-disabled="true"]) {
+      background-color: var(--hcv-hover-menu);
+      color: var(--hcv-text);
+    }
   }
-  ${active} ${menus} :is([data-slot="dropdown-menu-separator"], [data-slot="context-menu-separator"], [data-slot="select-separator"]) {
-    margin: 4px 8px;
-    background: var(--hcv-dropdown-outline);
+  @media (prefers-reduced-motion: no-preference) {
+    ${dialogButtons} {
+      transition: background-color var(--hcv-enter-time) var(--hcv-ease),
+        color var(--hcv-enter-time) var(--hcv-ease);
+    }
+    ${active} ${dialog}[data-state="open"] { animation: hcv-menu-in var(--hcv-enter-time) var(--hcv-enter) both; }
+    ${active} ${dialog}[data-state="closed"] { animation: hcv-menu-out var(--hcv-exit-time) var(--hcv-exit) both; }
+    ${active} ${dialogOverlay}[data-state="open"] { animation: hcv-surface-in var(--hcv-enter-time) var(--hcv-enter) both; }
+    ${active} ${dialogOverlay}[data-state="closed"] { animation: hcv-surface-out var(--hcv-exit-time) var(--hcv-exit) both; }
   }
-  ${Object.entries(menuGlyphs).map(([native, name]) => codexIconRules(`${active} ${items} .codicon-${native}`, name)).join('')}
-  ${codexIconRules(`${active} ${items} ${checkIcon}`, 'check')}
+}
+`, { surface: `${dialog}, ${dialogOverlay}`, retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-interface-command-palette', `
+@media (forced-colors: none) {
   ${active} ${commandItems} { border-radius: 8px; }
   ${active} ${commandItems}:is(:focus, [data-selected="true"]):not([data-disabled="true"], [aria-disabled="true"]) {
     background-color: var(--hcv-dropdown-hover);
     color: var(--hcv-text);
   }
   ${codexIconRules(`${active} ${commandItems} ${checkIcon}`, 'check')}
-
-  ${active} :is(${items}, ${commandItems}):focus {
+  ${active} ${commandItems}:focus {
     outline: none;
     box-shadow: none;
   }
-  @media (hover: hover) and (pointer: fine) {
-    ${active} ${enabledItem}:hover { background-color: var(--hcv-dropdown-hover); }
-  }
-  /* The catalog starts keyboard navigation on the current model. Keep its
-     checkmark as the selection indicator while retaining the menu state. */
-  ${active} ${modelCatalog} ${modelRow}:has(> .codicon-check) {
-    background-color: transparent;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    ${active} ${dialog}[data-state="open"] { animation: hcv-menu-in var(--hcv-enter-time) var(--hcv-enter) both; }
-    ${active} ${dialog}[data-state="closed"] { animation: hcv-menu-out var(--hcv-exit-time) var(--hcv-exit) both; }
-    ${active} ${dialogOverlay}[data-state="open"] { animation: hcv-surface-in var(--hcv-enter-time) var(--hcv-enter) both; }
-    ${active} ${dialogOverlay}[data-state="closed"] { animation: hcv-surface-out var(--hcv-exit-time) var(--hcv-exit) both; }
-    ${active} :is(${menus}, ${popover}) {
-      transform-origin: var(--hcv-sidebar-menu-origin, var(--radix-dropdown-menu-content-transform-origin,
-        var(--radix-context-menu-content-transform-origin,
-        var(--radix-popover-content-transform-origin,
-        var(--radix-select-content-transform-origin, center top)))));
-    }
-    ${active} :is(${menus}, ${popover})[data-state="open"] {
-      animation: hcv-menu-in var(--hcv-enter-time) var(--hcv-enter) both;
-    }
-    ${active} :is(${menus}, ${popover})[data-state="closed"] {
-      animation: hcv-menu-out var(--hcv-exit-time) var(--hcv-exit) both;
-      pointer-events: none;
-    }
-  }
   ${commandPaletteStyles(active)}
 }
-`, { screens: ['capabilities'], surface: `:is(${menus}, ${popover}, ${dialog}, ${dialogOverlay}, ${items}, ${commandRoot})`, retainAfterFirstUse: true })
+`, { surface: `${commandRoot}, ${commandItems}`, retainAfterFirstUse: true })
   mountCSS(ctx, 'data-hcv-interface-pages', `
 @media (forced-colors: none) {
   /* Shells share spacing but keep their own controls, labels and content. */
@@ -999,5 +1145,5 @@ ${active} ${modelCatalog} :is([data-slot="dropdown-menu-item"][class~="group/lab
     ${sessions} > header:has(input) > :last-child > div { max-inline-size: none; }
   }
 }
-`, { surface: overlays, retainAfterFirstUse: true })
+`, { screens: ['settings', 'command-center'], surface: overlays, retainAfterFirstUse: true })
 }

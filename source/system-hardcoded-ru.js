@@ -1,3 +1,5 @@
+import { restoreTextEdits } from './dom-changes.js'
+
 // The desktop process supplies these built-in uninstall instructions outside
 // the locale catalog. Match exact messages only; never translate paths or data
 // received from plugins, servers, chats or the user.
@@ -48,13 +50,12 @@ export function registerSystemStaticRussian(ctx) {
         for (const node of record.addedNodes) visit(node)
       }
     }
-    if (removed) for (const node of changes.keys()) if (!node.isConnected) changes.delete(node)
+    if (removed) restoreTextEdits(changes, true)
   })
 
   function stop() {
     content.disconnect()
-    for (const [node, { original, shown }] of changes) if (node.data === shown) node.data = original
-    changes.clear()
+    restoreTextEdits(changes)
   }
 
   function sync() {

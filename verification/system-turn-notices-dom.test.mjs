@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
 import test from 'node:test'
 import { canonicalAgentReceipt } from '../source/agent-receipt-matching.js'
 
@@ -10,6 +12,81 @@ const load = new Function('nativeRenderedMessageRecord', 'nativeRenderedTextPart
   'requestAnimationFrame', 'cancelAnimationFrame', 'NodeFilter', 'Node', body + ';return registerSystemTurnNotices')
 const failed = 'Your request was not processed. Send it again if you still want me to carry it out.'
 const waiting = 'Operation interrupted: waiting for model response (402.4s elapsed).'
+
+for (const lang of ['en', 'ru']) {
+  test('a reused ' + lang + ' diagnostic releases only its own message, without a rescan or observer loop', async t => {
+    const { JSDOM } = createRequire(path.join(process.env.LOCALAPPDATA, 'hermes/source-archive/hermes-agent-main/package.json'))('jsdom')
+    const bubble = '<section data-slot="aui_assistant-message-root" data-role="assistant"><div class="aui-md"><p>' +
+      waiting + '</p></div></section>'
+    const { window } = new JSDOM('<html lang="' + lang + '"><body><main data-chat-surface>' + bubble.repeat(2) + '</main></body></html>')
+    t.after(() => window.close())
+    const { document, MutationObserver, NodeFilter, Node } = window
+    const [first, other] = document.querySelectorAll('section')
+    const [block, untouched] = document.querySelectorAll('.aui-md')
+    const marker = 'data-hcv-stop-diagnostic'
+    const p = block.firstChild
+    const message = () => ({ role: 'assistant', interrupted: true, parts: [{ type: 'text', text: waiting }] })
+    const live = message()
+    const frames = new Map(), reads = []
+    let dispose, id = 0
+    const register = load(element => {
+      reads.push(element)
+      return { message: element === first ? live : message() }
+    }, () => null, () => null, canonicalAgentReceipt, document, MutationObserver,
+    callback => { frames.set(++id, callback); return id }, key => frames.delete(key), NodeFilter, Node)
+    const flush = async () => {
+      await new Promise(resolve => setImmediate(resolve))
+      const callbacks = [...frames.values()]
+      frames.clear()
+      callbacks.forEach(callback => callback())
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(frames.size, 0, 'translation must not schedule itself')
+    }
+    register({ onEvent() {}, onDispose: fn => { dispose = fn } }, 'html', null)
+    await flush()
+    const initial = p.textContent
+    if (lang === 'ru') assert.match(initial, /402,4 с/)
+    else assert.equal(initial, waiting)
+    reads.length = 0
+    const query = document.querySelectorAll.bind(document)
+    let scans = 0
+    document.querySelectorAll = selector => { scans++; return query(selector) }
+    for (const replace of [value => { p.firstChild.data = value }, value => { p.textContent = value }]) {
+      assert(block.hasAttribute(marker))
+      // React can replace the visible text before the message record catches up.
+      replace('Actual reply')
+      await flush()
+      assert.equal(block.hasAttribute(marker), false)
+      assert.equal(p.textContent, 'Actual reply')
+      assert(untouched.hasAttribute(marker))
+      assert.equal(untouched.textContent, initial)
+      replace(waiting)
+      await flush()
+      assert(block.hasAttribute(marker))
+      assert.equal(p.textContent, initial)
+    }
+    document.body.append(block)
+    await flush()
+    assert.equal(block.isConnected, true)
+    assert.equal(block.hasAttribute(marker), false)
+    assert.equal(p.textContent, waiting)
+    first.append(block)
+    await flush()
+    assert(block.hasAttribute(marker))
+    assert.equal(p.textContent, initial)
+    first.remove()
+    await flush()
+    assert.equal(block.hasAttribute(marker), false)
+    assert.equal(p.textContent, waiting)
+    assert(untouched.hasAttribute(marker))
+    dispose()
+    await flush()
+    assert.equal(untouched.hasAttribute(marker), false)
+    assert.equal(untouched.textContent, waiting)
+    assert.equal(scans, 0)
+    assert(!reads.includes(other))
+  })
+}
 
 function harness() {
   const messages = [], records = new Map(), observers = [], frames = new Map(), historyListeners = new Set(), disposers = []

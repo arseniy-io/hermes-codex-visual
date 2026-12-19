@@ -25,9 +25,10 @@ const mic = `[data-slot="composer-surface"] ${hubSelector}`
 
 export function registerTooltips(ctx, active) {
   registerThreadTimeline(ctx, active)
+  const surfaces = tooltipSurfaces.split(', ').map(s => `${active} ${s}`).join(',\n  ')
   mountCSS(ctx, 'data-hcv-tooltip-style', `
 @media (forced-colors: none) {
-  ${active} :is(${tooltipSurfaces}),
+  ${surfaces},
   ${active} ${videoHint} {
     box-sizing: border-box;
     max-inline-size: min(320px, calc(100vw - 20px), var(--radix-tooltip-content-available-width, 320px));
@@ -48,11 +49,12 @@ export function registerTooltips(ctx, active) {
     transition: none;
   }
   @supports (corner-shape: superellipse(1.5)) {
-    ${active} :is(${tooltipSurfaces}),
+    ${surfaces},
     ${active} ${videoHint} { border-radius: 20px; corner-shape: superellipse(1.5); }
   }
-  ${active} ${radix} :is([data-slot="tooltip-arrow"], span:has(> [data-slot="tooltip-arrow"])) { display: none; }
-  ${active} ${radix} [data-slot="tooltip-label"] > ${hint},
+  ${active} ${radix} [data-slot="tooltip-arrow"] { display: none; }
+  ${active} ${radix} [data-slot="tooltip-label"] > kbd,
+  ${active} ${radix} [data-slot="tooltip-label"] > span.ms-2.opacity-55:last-child,
   ${active} ${nativeTip} > kbd {
     display: inline-flex;
     align-items: center;
@@ -78,7 +80,7 @@ export function registerTooltips(ctx, active) {
     user-select: none;
   }
 }
-`)
+`, { surface: `${tooltipSurfaces}, [data-hcv-video]`, retainAfterFirstUse: true })
 
   const root = document.documentElement
   const colors = matchMedia('(forced-colors: active)')

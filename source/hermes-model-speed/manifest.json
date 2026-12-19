@@ -8,7 +8,11 @@
     },
     "agent/codex_service_tiers.py": {
       "baseline": "da72518acd3a89f7fa28c06344d2dc4811ce546040783be825ca7de29d4c2637",
-      "candidate": "0952d372c72039d88b3bfd2a2bde9551b6b09f26eed6fd095091b15f8d1c9ffd"
+      "candidate": "aa6ef67d1fa68130535cf94bafb69cdaa5668959c043d7a67781cab4c23a68ca",
+      "upgrade": {
+        "from": "0952d372c72039d88b3bfd2a2bde9551b6b09f26eed6fd095091b15f8d1c9ffd",
+        "patch": "--- a/agent/codex_service_tiers.py\n+++ b/agent/codex_service_tiers.py\n@@ -13,9 +13,9 @@\n logger = logging.getLogger(__name__)\n # Token fingerprints include the origin; token refresh/account changes cannot reuse\n # an old entitlement. No raw credentials or identities are retained in this cache.\n-# Value: (speed tiers per model, fetched-at, ``available_access_programs.cyber`` per model). One\n-# record, published by one assignment, so a reader never pairs a fresh timestamp with stale programs.\n-_catalogs: dict[str, tuple[dict[str, frozenset[str]], float, dict[str, frozenset[str]]]] = {}\n+# Publish tiers, time, access programs and the public picker details as\n+# one account snapshot. No token, profile path or identity is retained.\n+_catalogs: dict[str, tuple[dict[str, frozenset[str]], float, dict[str, frozenset[str]], dict]] = {}\n _TTL = 3600\n _MAX_CATALOGS = 128\n DAYBREAK_PROGRAM = \"daybreak_blue\"\n@@ -43,7 +43,7 @@\n \n \n def remember_catalog(cache_key: str, entries: list[Any]) -> None:\n-    \"\"\"Retain only speed and access-program metadata, even when a model omits its context window.\"\"\"\n+    \"\"\"Keep public model choices, speed and access-program metadata, even when a model omits its context window.\"\"\"\n     models, programs = {}, {}\n     for entry in entries:\n         if not isinstance(entry, dict) or not isinstance(entry.get(\"slug\"), str):\n@@ -57,7 +57,9 @@\n             programs[slug] = cyber\n     if cache_key not in _catalogs and len(_catalogs) >= _MAX_CATALOGS:\n         del _catalogs[min(_catalogs, key=lambda key: _catalogs[key][1])]\n-    _catalogs[cache_key] = (models, time.time(), programs)\n+    from agent.hcv_model_speed import responses_picker_models\n+    picker = responses_picker_models(entries, models)\n+    _catalogs[cache_key] = (models, time.time(), programs, picker)\n \n \n def _fresh_catalog(access_token: str, base_url: str) -> tuple | None:\n"
+      }
     },
     "agent/transports/codex_app_server.py": {
       "baseline": "6417884d48b0ceb2dcf7d25cff54538a0b2768466a7c387661885df68f4e6bcf",
@@ -32,7 +36,11 @@
     },
     "gateway/session_config.py": {
       "baseline": "67844b969799b1ce03267da7d03635a439b96bf0c60e3370820e3fa427f16cb7",
-      "candidate": "a66a3746df205cc0bb711be22f29fe11f30c75d4e417a621e68b25e61209657f"
+      "candidate": "36cc3a350a2648b77551558c5cb8e84fc37c78de59679cafe853e480872b9afa",
+      "upgrade": {
+        "from": "a66a3746df205cc0bb711be22f29fe11f30c75d4e417a621e68b25e61209657f",
+        "patch": "--- a/gateway/session_config.py\n+++ b/gateway/session_config.py\n@@ -251,6 +251,19 @@\n             route_agent = None if follows else agent\n             model_cfg = config.get('model') if isinstance(config.get('model'), dict) else {}\n             route_provider = (model_cfg.get('provider') if follows else None) or selected or ctx.current_provider\n+            route_policy = policy\n+            # A different chat model must not supply its credentials to the\n+            # Codex list. Use the profile route only for an unambiguous draft.\n+            if route_provider != 'openai-codex' and not uses_codex_app_server(route_agent, config, route_provider):\n+                if not any(row.get('slug') == 'openai-codex' for row in payload.get('providers', [])):\n+                    return payload\n+                config = load_config()\n+                home = config.get('model') if isinstance(config.get('model'), dict) else {}\n+                if home.get('provider') != 'openai-codex':\n+                    config = {**config, 'model': {'provider': 'openai-codex',\n+                                                 'openai_runtime': home.get('openai_runtime')}}\n+                route_agent = route_policy = None\n+                route_provider = 'openai-codex'\n             if uses_codex_app_server(route_agent, config, route_provider):\n                 session = getattr(route_agent, '_codex_session', None)\n                 try:\n@@ -262,8 +275,8 @@\n             elif route_provider == 'openai-codex':\n                 from agent.hcv_model_speed import responses_route_credential, responses_catalog\n                 try:\n-                    credential = responses_route_credential(connection.authority, ref, policy, route_agent, config)\n-                    catalog = responses_catalog(credential)\n+                    credential = responses_route_credential(connection.authority, ref, route_policy, route_agent, config)\n+                    catalog = responses_catalog(credential, force=True) if params.get('refresh') else responses_catalog(credential)\n                 except Exception:\n                     catalog = {}\n                 # Profile-level inventory may have used another login; expose\n"
+      }
     },
     "gateway/session_tui_config.py": {
       "baseline": "1f35c899a8c719baa9777921c31dec9dcbc2ea39b8c03c44464f59d14f6970fd",
@@ -86,8 +94,8 @@
   "helper": {
     "source": "hcv_model_speed.py",
     "target": "agent/hcv_model_speed.py",
-    "baseline": "036ffde58410df2b430b182e388eac65f42b0417cb241e1ccfc9029a35da206f",
-    "candidate": "40c5f551da916d2ef956a3a1d056d50bb82dfc81344b83e96f49f5dac5e02b22"
+    "baseline": "40c5f551da916d2ef956a3a1d056d50bb82dfc81344b83e96f49f5dac5e02b22",
+    "candidate": "fee1051416aa14b864c08f6869e978c8e7536d929874d285e8e07c4c388379e6"
   },
   "additional_helpers": [
     {

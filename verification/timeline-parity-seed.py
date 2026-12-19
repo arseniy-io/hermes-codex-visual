@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import copy
 import difflib
+import hashlib
 import json
 from pathlib import Path
 
@@ -83,9 +84,13 @@ def with_child_timeline(messages, *, worker, child, project_folder, now):
             fromfile="/dev/null" if old is None else "a/" + name, tofile="b/" + name))
         patches.append(patch)
         calls.append({"id": call_id, "type": "function", "function": {"name": tool, "arguments": json.dumps(args)}})
+        proof = {"path": (cwd / name).as_posix(), "operation": "add" if old is None else "update",
+                 "beforeSha256": None if old is None else hashlib.sha256(old.encode()).hexdigest(),
+                 "afterSha256": hashlib.sha256(changed.encode()).hexdigest()}
+        captured = {"version": 1, "cwd": str(cwd), "cwdBackend": "local", "diff": patch, "files": [proof]}
         tools.append({"role": "tool", "name": tool, "tool_name": tool, "tool_call_id": call_id,
             "_tool_call_uid": uid, "message_uid": worker + "-timeline2-result-" + str(index),
-            "timestamp": started + 2 + index, "display_metadata": metadata("tool"),
+            "timestamp": started + 2 + index, "display_metadata": {**metadata("tool"), "hcv_file_changes": captured},
             "content": json.dumps({"success": True, "diff": patch, "operation": "create" if old is None else "edit"})})
     new.append({"role": "assistant", "content": None, "tool_calls": calls, "_tool_call_uids": uids,
         "message_uid": worker + "-timeline2-calls", "timestamp": started + 1, "display_metadata": metadata("work")})

@@ -37,6 +37,19 @@
  
 --- a/agent/codex_service_tiers.py
 +++ b/agent/codex_service_tiers.py
+@@ -13,9 +13,9 @@
+ logger = logging.getLogger(__name__)
+ # Token fingerprints include the origin; token refresh/account changes cannot reuse
+ # an old entitlement. No raw credentials or identities are retained in this cache.
+-# Value: (speed tiers per model, fetched-at, ``available_access_programs.cyber`` per model). One
+-# record, published by one assignment, so a reader never pairs a fresh timestamp with stale programs.
+-_catalogs: dict[str, tuple[dict[str, frozenset[str]], float, dict[str, frozenset[str]]]] = {}
++# Publish tiers, time, access programs and the public picker details as
++# one account snapshot. No token, profile path or identity is retained.
++_catalogs: dict[str, tuple[dict[str, frozenset[str]], float, dict[str, frozenset[str]], dict]] = {}
+ _TTL = 3600
+ _MAX_CATALOGS = 128
+ DAYBREAK_PROGRAM = "daybreak_blue"
 @@ -27,7 +27,7 @@
          if any(not isinstance(item, dict) or not isinstance(item.get("id"), str) for item in tiers):
              return None
@@ -46,6 +59,26 @@
      speeds = entry.get("additional_speed_tiers")
      if isinstance(speeds, list) and all(isinstance(item, str) for item in speeds):
          return frozenset({"fast": "priority"}.get(item, item) for item in speeds)
+@@ -43,7 +43,7 @@
+ 
+ 
+ def remember_catalog(cache_key: str, entries: list[Any]) -> None:
+-    """Retain only speed and access-program metadata, even when a model omits its context window."""
++    """Keep public model choices, speed and access-program metadata, even when a model omits its context window."""
+     models, programs = {}, {}
+     for entry in entries:
+         if not isinstance(entry, dict) or not isinstance(entry.get("slug"), str):
+@@ -57,7 +57,9 @@
+             programs[slug] = cyber
+     if cache_key not in _catalogs and len(_catalogs) >= _MAX_CATALOGS:
+         del _catalogs[min(_catalogs, key=lambda key: _catalogs[key][1])]
+-    _catalogs[cache_key] = (models, time.time(), programs)
++    from agent.hcv_model_speed import responses_picker_models
++    picker = responses_picker_models(entries, models)
++    _catalogs[cache_key] = (models, time.time(), programs, picker)
+ 
+ 
+ def _fresh_catalog(access_token: str, base_url: str) -> tuple | None:
 --- a/agent/transports/codex_app_server.py
 +++ b/agent/transports/codex_app_server.py
 @@ -148,6 +148,8 @@
@@ -187,7 +220,7 @@
              if not _app_server and daybreak_offered(model, provider=slug, base_url=row.get("api_url")):
 --- a/gateway/session_config.py
 +++ b/gateway/session_config.py
-@@ -242,6 +242,32 @@
+@@ -242,6 +242,45 @@
                  from hermes_cli.runtime_provider import canonical_custom_identity
                  selected = canonical_custom_identity(base_url=base_url, config_provider=ctx.current_provider, model=model,
                                                       requested=getattr(agent, 'requested_provider', None)) or selected
@@ -201,6 +234,19 @@
 +            route_agent = None if follows else agent
 +            model_cfg = config.get('model') if isinstance(config.get('model'), dict) else {}
 +            route_provider = (model_cfg.get('provider') if follows else None) or selected or ctx.current_provider
++            route_policy = policy
++            # A different chat model must not supply its credentials to the
++            # Codex list. Use the profile route only for an unambiguous draft.
++            if route_provider != 'openai-codex' and not uses_codex_app_server(route_agent, config, route_provider):
++                if not any(row.get('slug') == 'openai-codex' for row in payload.get('providers', [])):
++                    return payload
++                config = load_config()
++                home = config.get('model') if isinstance(config.get('model'), dict) else {}
++                if home.get('provider') != 'openai-codex':
++                    config = {**config, 'model': {'provider': 'openai-codex',
++                                                 'openai_runtime': home.get('openai_runtime')}}
++                route_agent = route_policy = None
++                route_provider = 'openai-codex'
 +            if uses_codex_app_server(route_agent, config, route_provider):
 +                session = getattr(route_agent, '_codex_session', None)
 +                try:
@@ -212,8 +258,8 @@
 +            elif route_provider == 'openai-codex':
 +                from agent.hcv_model_speed import responses_route_credential, responses_catalog
 +                try:
-+                    credential = responses_route_credential(connection.authority, ref, policy, route_agent, config)
-+                    catalog = responses_catalog(credential)
++                    credential = responses_route_credential(connection.authority, ref, route_policy, route_agent, config)
++                    catalog = responses_catalog(credential, force=True) if params.get('refresh') else responses_catalog(credential)
 +                except Exception:
 +                    catalog = {}
 +                # Profile-level inventory may have used another login; expose

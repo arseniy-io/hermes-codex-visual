@@ -301,5 +301,5 @@ export function registerTurnFilePreviewStyle(ctx, active) {
       ${card} [data-hcv-file-row-actions] { visibility: visible; pointer-events: auto; }
       ${card} [data-hcv-file-preview-row] { padding-inline-end: 52px; }
     }
-  `, chatStyles)
+  `, { surface: '[data-hcv-merged-preview-wrapper], [data-slot="aui_changed-files"]', retainAfterFirstUse: true })
 }

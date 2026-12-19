@@ -1,3 +1,5 @@
+import { restoreTextEdits } from './dom-changes.js'
+
 // Exact built-in gateway messages that Hermes also shows as a raw toast.
 // Other server errors and all diagnostic details remain untouched.
 const messages = new Map([
@@ -45,6 +47,7 @@ export function registerSystemToastRussian(ctx) {
     const found = new Set([...document.body.children].filter(element =>
       element.matches('[role="region"][aria-label="Уведомления"], [role="region"][aria-label="Notifications"]')))
     for (const [region, observer] of regions) if (!found.has(region)) { observer.disconnect(); regions.delete(region) }
+    restoreTextEdits(changes, true)
     for (const region of found) {
       if (regions.has(region)) continue
       const observer = new MutationObserver(records => {
@@ -56,7 +59,7 @@ export function registerSystemToastRussian(ctx) {
             for (const node of record.addedNodes) visit(node)
           }
         }
-        if (removed) for (const node of changes.keys()) if (!node.isConnected) changes.delete(node)
+        if (removed) restoreTextEdits(changes, true)
       })
       regions.set(region, observer)
       visit(region)
@@ -69,8 +72,7 @@ export function registerSystemToastRussian(ctx) {
     body.disconnect()
     for (const observer of regions.values()) observer.disconnect()
     regions.clear()
-    for (const [node, { original, shown }] of changes) if (node.data === shown) node.data = original
-    changes.clear()
+    restoreTextEdits(changes)
   }
   function sync() {
     const enabled = /^ru(?:-|$)/i.test(root.lang)

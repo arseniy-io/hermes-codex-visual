@@ -66,14 +66,18 @@ def install(core, candidate, backup_root):
         for name, data in output.items():
             if stage.checked_path(core, name).read_bytes() != data:
                 raise RuntimeError("Installed content did not verify: " + name)
-    except Exception:
+    except Exception as error:
         for name in reversed(written):
-            target = stage.checked_path(core, name)
-            if target.read_bytes() == output[name]:
-                if name in originals:
+            try:
+                target = stage.checked_path(core, name)
+                if target.read_bytes() != output[name]:
+                    error.add_note(f"Changed during rollback, left untouched: {name}. Backup: {backup}")
+                elif name in originals:
                     publish(target, originals[name])
                 else:
                     target.unlink()
+            except (OSError, RuntimeError) as failure:
+                error.add_note(f"Could not restore {name}: {failure}. Backup: {backup}")
         raise
     return backup, output
 

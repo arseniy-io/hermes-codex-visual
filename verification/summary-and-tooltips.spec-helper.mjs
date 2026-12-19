@@ -9,10 +9,13 @@ async function verifyWorkspaceOverlays({ page, expect, screenshot, toggle }) {
       const sidebarBar = sidebar?.querySelector('[data-hcv-sidebar-bar]')
       const main = document.querySelector('[data-tree-group="grp-main"]:not([data-pane-host])')
       const composer = document.querySelector('[data-chat-surface]:not([data-pane-hidden] *) [data-slot="composer-surface"]')
+      const card = document.querySelector('[data-hcv-context-card][aria-hidden="false"]')
+      const cardStyle = card && getComputedStyle(card)
       return { sidebarTop: sidebar?.getBoundingClientRect().top, sidebarWidth: sidebar?.getBoundingClientRect().width,
         barWidth: sidebarBar?.getBoundingClientRect().width, barDisplay: sidebarBar && getComputedStyle(sidebarBar).display,
         mainTop: main?.getBoundingClientRect().top, composerLeft: composer?.getBoundingClientRect().left,
-        summary: getComputedStyle(document.documentElement).getPropertyValue('--hcv-summary-progress').trim() }
+        summaryReserved: Boolean(document.querySelector('[data-hcv-summary-layout]')),
+        cardOpacity: cardStyle?.visibility === 'visible' ? Number(cardStyle.opacity) : undefined }
     }
     if (action === 'during') return measure()
     if (action === 'watch') {
@@ -46,7 +49,7 @@ async function verifyWorkspaceOverlays({ page, expect, screenshot, toggle }) {
   await page.mouse.click(700, 160)
   await page.keyboard.press('Escape')
   await expect(summary).toBeVisible()
-  await expect.poll(async () => (await read('during')).summary).toBe('1')
+  await expect.poll(async () => (await read('during')).cardOpacity).toBe(1)
   const before = await read('during')
   const routes = {}
   const chrome = ({ sidebarTop, sidebarWidth, barWidth, barDisplay, mainTop }) =>
@@ -56,7 +59,7 @@ async function verifyWorkspaceOverlays({ page, expect, screenshot, toggle }) {
     await open(route)
     const during = await read('during')
     expect(chrome(during), route).toEqual(chrome(before))
-    expect(during.summary, route).toBe('1')
+    expect(during.summaryReserved, route).toBe(true)
     if (route === 'profiles' || route === 'settings') await screenshot('overlay-' + route + '.png')
     await read('watch')
     await close()
@@ -67,8 +70,10 @@ async function verifyWorkspaceOverlays({ page, expect, screenshot, toggle }) {
     expect(composer.length, route).toBeGreaterThan(0)
     for (const frame of frames) {
       expect(chrome(frame), route).toEqual(chrome(before))
-      expect(frame.summary, route).toBe('1')
+      expect(frame.summaryReserved, route).toBe(true)
     }
+    const visibleCard = frames.find(frame => frame.cardOpacity !== undefined)
+    expect(visibleCard?.cardOpacity, route).toBe(1)
     const drift = Math.max(...composer.map(x => Math.abs(x - before.composerLeft)))
     expect(drift, route).toBeLessThan(1)
     routes[route] = { sidebarTop: during.sidebarTop, composerDrift: drift, frames: frames.length }
@@ -187,7 +192,9 @@ export async function verifySummaryTooltipsAndCopy({ page, expect, screenshot, p
   await expect(input).toHaveText('Проверка формата \u2014 после отправки.')
   await input.press('Enter')
   await expect(toggle).toHaveAttribute('aria-expanded', 'true', { timeout: 20000 })
-  await expect(page.getByText('Проверка формата - после отправки.', { exact: true })).toBeVisible()
+  const formattedMessage = page.getByText('Проверка формата - после отправки.', { exact: true })
+  await expect(formattedMessage).toHaveCount(1, { timeout: 20000 })
+  await expect(formattedMessage.and(page.locator('[data-slot="aui_directive-text"]'))).toBeVisible()
 
   // A new text node and incremental text updates follow the same rule. Code
   // samples and editable values retain their original characters.

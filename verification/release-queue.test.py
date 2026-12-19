@@ -23,6 +23,16 @@ def write(path, data):
     path.write_bytes(data)
 
 
+class CoordinationPathsTest(unittest.TestCase):
+    def test_release_coordinator_modules_are_not_plugin_changes(self):
+        for module in Path(queue.__file__).parent.glob("release*.py"):
+            path = "scripts/" + module.name
+            expected = queue.batches.BatchError if path in queue.batches.RESTRICTED else QueueError
+            with self.subTest(module=module.name), self.assertRaises(expected):
+                queue.input_path(path)
+        self.assertEqual(queue.input_path("scripts/package.py"), "scripts/package.py")
+
+
 class IsolatedMaintenance:
     proven = True
 
@@ -73,6 +83,13 @@ class QueueWorkflowTest(unittest.TestCase):
         self.store = QueueStore(self.state / "registry.sqlite3")
         self.store.set_base(builds.snapshot(self.project, self.state / "bases", self.base_id))
         self.candidate_calls = []
+        launcher = patch.object(queue, "launch_worker", return_value={"worker": "notified"})
+        self.launcher = launcher.start()
+        self.addCleanup(launcher.stop)
+        # Hermes has no window in this integration fixture.
+        proof = patch.object(queue, "check_ready_performance", return_value=None)
+        proof.start()
+        self.addCleanup(proof.stop)
 
     def write_project(self):
         project = self.project
@@ -155,6 +172,97 @@ class QueueWorkflowTest(unittest.TestCase):
 
         return desktop, server, maintenance, targets
 
+    def commit_fixture(self):
+        key = self.store.selection()["key"]
+        candidate = self.store.candidate(key)["details"]
+        _, _, maintenance, plan = self.plan(candidate)
+        self.assertEqual(queue.request_install(self.project, self.state, self.store,
+                                               maintenance=maintenance, plan=plan)["status"], "committed")
+
+    def test_shared_paths_and_lines_follow_the_last_installed_owner(self):
+        self.shared_revisions(False)
+
+    def test_simultaneous_replacements_keep_the_peer_contribution(self):
+        self.shared_revisions(True)
+
+    def shared_revisions(self, simultaneous):
+        from base64 import b64encode
+        original = b"off\n"
+        common = b"common\n"
+        shared = "source/both.js"
+
+        def submit(number, revision, keep):
+            task = "share-" + str(number)
+            queue.begin_task(self.store, self.state, task, task, [])
+            def delta(path, before, after):
+                enc = lambda x: None if x is None else b64encode(x).decode("ascii")
+                return dict(path=path, before=enc(before), after=enc(after))
+            files = [delta(self.feature(number), original, str(revision).encode())]
+            if keep:
+                files.extend([delta(shared, None, common),
+                              delta(self.feature(4), original, common)])
+            if revision == 1 and number == 1:
+                files.append(delta("source/unique.js", None, b"private"))
+            payload = {"files": files}
+            self.store.submit(task, revision, self.base_id, queue.digest_value(payload), payload,
+                              ["sidebar-activity" if number == 1 else "zoom-banner"])
+
+        submit(1, 1, True)
+        submit(2, 1, True)
+        self.prepare()
+        self.commit_fixture()
+        submit(1, 2, False)
+        if simultaneous:
+            submit(2, 2, True)
+        selected = self.store.selection()
+        self.assertEqual(self.store.freeze()["selection"], selected)
+        if not simultaneous:
+            self.assertEqual(selected["owners"][0]["task_id"], "share-2")
+        self.prepare()
+        candidate = self.store.candidate(selected["key"])["details"]
+        workspace = Path(candidate["workspace"])
+        self.assertIn("zoom-banner", candidate["checks"])
+        self.assertEqual((workspace / shared).read_bytes(), common)
+        self.assertEqual((workspace / self.feature(4)).read_bytes(), common)
+        self.assertFalse((workspace / "source/unique.js").exists())
+        self.commit_fixture()
+        submit(2, 3 if simultaneous else 2, False)
+        self.prepare()
+        final = Path(self.store.candidate(self.store.selection()["key"])["details"]["workspace"])
+        self.assertFalse((final / shared).exists())
+        self.assertEqual((final / self.feature(4)).read_bytes(), original)
+
+    def test_changed_js_or_scenario_retires_ready_and_rebuilds_the_exact_zip(self):
+        self.handoff(1)
+        self.prepare()
+        selected = self.store.selection()
+        key = selected["key"]
+        for path in ("source/new.js", "verification/new.test.mjs"):
+            ready = self.store.candidate(key)
+            details = ready["details"]
+            write(Path(details["workspace"]) / path, b"stale")
+            self.assertIn("frozen candidate inputs", queue.readiness_issue(self.state, ready, selected, {}))
+            self.assertEqual(self.prepare(retry=True, selection_key=key)["processed"][0]["status"], "ready")
+            repaired = self.store.candidate(key)["details"]
+            self.assertNotEqual(repaired["workspace"], details["workspace"])
+            self.assertEqual(repaired["archive_sha256"], details["archive_sha256"])
+
+    def test_worker_stopped_after_building_late_selection_is_notified_again(self):
+        self.handoff(1)
+        self.prepare()
+        intent = self.store.freeze()
+        first = self.store.candidate(intent["selection"]["key"])["details"]
+        self.handoff(2)
+        self.prepare()
+        _, _, maintenance, plan = self.plan(first)
+        self.launcher.side_effect = lambda *_: dict(worker="notified", **self.prepare())
+        result = queue.request_install(self.project, self.state, self.store, maintenance=maintenance, plan=plan)
+        self.launcher.assert_called_once()
+        selection = self.store.selection()
+        self.assertEqual(result["processed"][0]["key"], selection["key"])
+        self.assertEqual(self.store.candidate(selection["key"])["state"], "ready")
+        self.assertEqual(len(selection["items"]), 1)
+
     def test_two_waves_exact_zip_once_and_late_revision_kept(self):
         for number in range(1, 6):
             self.handoff(number)
@@ -216,6 +324,15 @@ class QueueWorkflowTest(unittest.TestCase):
         self.assertEqual(result["status"], "committed")
         progress = {task["task_id"]: task["installed_revision"] for task in self.store.status()["tasks"]}
         self.assertEqual(progress, {"task-01": 1, "task-02": None})
+
+    def test_ready_archive_retires_if_its_performance_proof_differs(self):
+        self.handoff(1)
+        self.prepare()
+        with patch.object(queue, "check_ready_performance", return_value={"candidate_sha256": "a" * 64}), \
+                patch.object(queue, "launch_worker", return_value={"worker": "notified"}):
+            result = queue.request_install(self.project, self.state, self.store)
+        self.assertEqual(result["status"], "preparing")
+        self.assertIn("different chat performance proof", result["reason"])
 
     def test_freeze_during_preparation_does_not_use_old_zip(self):
         self.handoff(1)
@@ -334,6 +451,27 @@ class QueueWorkflowTest(unittest.TestCase):
         with self.assertRaisesRegex(QueueError, "registered result.*composer"):
             self.handoff(1, focus="composer")
         self.assertEqual(self.store.selection()["items"], [])
+
+    def test_long_comparison_requires_explicit_request_and_exact_selection(self):
+        self.handoff(1)
+        self.prepare()
+        key = self.store.selection()["key"]
+        previous = self.store.candidate(key)["details"]
+        with self.assertRaisesRegex(QueueError, "exact --selection"):
+            self.prepare(full_performance=True)
+        self.assertEqual(self.candidate_calls, [key])
+        # A receipt without timing cannot satisfy an explicit full request.
+        outcome = self.prepare(full_performance=True, selection_key=key)
+        self.assertEqual(outcome["processed"][0]["status"], "blocked")
+        self.assertIn("lacks its timing proof", outcome["processed"][0]["reason"])
+        self.assertEqual(self.candidate_calls, [key, key])
+        request = self.store.candidate(key)["details"]["build_request"]
+        self.assertTrue(request["full_performance"])
+        self.assertEqual(request["expected_archive_sha256"], previous["archive_sha256"])
+        # A worker or ordinary retry cannot open foreground windows or downgrade the request.
+        result = self.prepare(retry=True, selection_key=key)
+        self.assertIn("--full-performance", result["processed"][0]["reason"])
+        self.assertEqual(self.candidate_calls, [key, key])
 
     def test_requesting_additional_focus_revalidates_the_same_zip(self):
         self.handoff(1)

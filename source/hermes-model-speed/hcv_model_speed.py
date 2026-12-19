@@ -110,6 +110,40 @@ def uses_codex_app_server(agent, config, provider):
             and str(model_cfg.get('openai_runtime') or '').strip().lower() == 'codex_app_server')
 
 
+def _picker_model(model, row, tiers, *, app_server=False):
+    """Keep only public picker fields. A tier and an effort are separate capabilities."""
+    from agent.reasoning_effort import route_supported_efforts
+    levels = row.get('supportedReasoningEfforts' if app_server else 'supported_reasoning_levels')
+    default = row.get('defaultReasoningEffort' if app_server else 'default_reasoning_level')
+    mode = 'codex_app_server' if app_server else 'codex_responses'
+    allowed = route_supported_efforts('openai-codex', model, mode)
+    offered = {item['effort'] for item in (levels if isinstance(levels, list) else ())
+               if isinstance(item, dict) and isinstance(item.get('effort'), str)}
+    efforts = [level for level in allowed if level in offered and level != 'none']
+    return {
+        'catalog_model': model,
+        'visible': row.get('hidden', False) is False if app_server else row.get('visibility', 'list') == 'list',
+        'fast': bool(tiers & {'priority', 'fast'}), 'ultrafast': 'ultrafast' in tiers,
+        'efforts': efforts, 'default': default if default in efforts else ('medium' if 'medium' in efforts else next(iter(efforts), '')),
+        'can_disable': 'none' in offered and 'none' in allowed,
+    }
+
+
+def responses_picker_models(entries, tiers):
+    """Retain entries without service tiers too. They can still be valid standard models."""
+    from agent import codex_service_tiers
+    catalog = {}
+    for entry in entries:
+        slug = entry.get('slug') if isinstance(entry, dict) else None
+        if not isinstance(slug, str) or not slug or slug.strip() != slug:
+            continue
+        item = _picker_model(slug, entry, tiers.get(slug, frozenset()))
+        programs = codex_service_tiers._advertised_cyber_programs(entry)
+        item['daybreak'] = codex_service_tiers.DAYBREAK_PROGRAM in (programs or ())
+        catalog[slug] = item
+    return catalog
+
+
 def app_server_catalog(*, session=None, config=None, model_provider=None):
     """Read the active app-server catalog, or a matching short-lived client, without inference."""
     import time
@@ -147,7 +181,10 @@ def app_server_catalog(*, session=None, config=None, model_provider=None):
                 tiers = row.get('serviceTiers')
                 ids = {item.get('id') for item in tiers
                        if isinstance(item, dict) and isinstance(item.get('id'), str)} if isinstance(tiers, list) else set()
-                capability = {'fast': bool(ids & {'priority', 'fast'}), 'ultrafast': 'ultrafast' in ids}
+                canonical = row.get('model') or row.get('id')
+                if not isinstance(canonical, str) or not canonical:
+                    continue
+                capability = _picker_model(canonical, row, ids, app_server=True)
                 for model in (row.get('model'), row.get('id')):
                     if isinstance(model, str) and model:
                         catalog[model] = capability
@@ -275,6 +312,11 @@ import threading
 
 _responses_refresh_lock = threading.Lock()
 _responses_refreshes = {}
+_PICKER_TTL = 120
+
+
+class _PendingCatalog(dict):
+    """An account lookup is still running. No capability has been confirmed yet."""
 
 
 def _responses_fresh_catalog(credential):
@@ -286,8 +328,10 @@ def _responses_fresh_catalog(credential):
     token, base = credential
     key = model_metadata._codex_oauth_token_fingerprint(token, base)
     cached = tiers._catalogs.get(key)
-    if cached is None or time.time() - cached[1] >= tiers._TTL:
+    if cached is None or time.time() - cached[1] >= min(tiers._TTL, _PICKER_TTL):
         return None
+    if len(cached) > 3:
+        return cached[3]
     return {model: {'fast': 'priority' in values, 'ultrafast': 'ultrafast' in values}
             for model, values in cached[0].items()}
 
@@ -297,7 +341,7 @@ def responses_cached_catalog(credential):
     return _responses_fresh_catalog(credential) or {}
 
 
-def responses_catalog(credential, *, wait=1.5):
+def responses_catalog(credential, *, wait=1.5, force=False):
     """Warm this route's own catalog; bound the caller even if the service stalls.
 
     An inflight lookup is shared for that credential fingerprint, with a hard
@@ -307,15 +351,25 @@ def responses_catalog(credential, *, wait=1.5):
     if credential is None:
         return {}
     ready = _responses_fresh_catalog(credential)
-    if ready is not None:
+    if ready is not None and not force:
         return ready
     lock = _responses_refresh_lock
     key = model_metadata._codex_oauth_token_fingerprint(*credential)
     with lock:
         event = _responses_refreshes.get(key)
         if event is None:
+            # Another caller may have completed the read while we waited.
+            ready = _responses_fresh_catalog(credential)
+            if ready is not None and not force:
+                return ready
             if len(_responses_refreshes) >= 8:
                 return {}
+            # The host also has an hour-long context cache. Refresh these
+            # two records together and only for this account and origin.
+            if force or key in tiers._catalogs:
+                tiers._catalogs.pop(key, None)
+                with model_metadata.MEMO_LOCK:
+                    model_metadata._codex_oauth_context_cache.pop(key, None)
             event = threading.Event()
             _responses_refreshes[key] = event
             def refresh():
@@ -328,19 +382,63 @@ def responses_catalog(credential, *, wait=1.5):
                         _responses_refreshes.pop(key, None)
                         event.set()
             threading.Thread(target=refresh, name='hcv-codex-speed-catalog', daemon=True).start()
-    event.wait(max(0.0, min(float(wait), 1.5)))
+    if not event.wait(max(0.0, min(float(wait), 1.5))):
+        return _PendingCatalog()
     return responses_cached_catalog(credential)
 
 
 def project_app_server_catalog(payload, selected_provider, catalog, *, app_server=True):
-    """Overlay only the selected Codex route; preserve other providers and model metadata."""
+    """Project the owning account's menu without changing the open chat's selected model."""
     for row in payload.get('providers', []):
         if not isinstance(row, dict) or selected_provider not in (row.get('slug'), *(row.get('aliases') or [])):
             continue
         caps = row.get('capabilities')
+        # A speed-only record from an older gateway cannot certify a model
+        # list. A full record is authoritative, including its hidden entries.
+        complete = any('catalog_model' in item for item in catalog.values())
+        row['hcv_catalog'] = ('ready' if complete else
+                              'pending' if isinstance(catalog, _PendingCatalog) else 'unavailable')
+        row['hcv_efforts'] = {}
+        if complete:
+            visible = [model for model, info in catalog.items()
+                       if info.get('visible') and info.get('catalog_model') == model]
+            row['models'] = visible
+            row['total_models'] = len(visible)
+            if isinstance(row.get('featured_models'), list):
+                row['featured_models'] = [key for key in row['featured_models'] if key in visible]
+            caps = caps if isinstance(caps, dict) else {}
+            row['capabilities'] = {}
+            for model in visible:
+                info = catalog[model]
+                previous = caps.get(model)
+                if not info['efforts'] and not (isinstance(previous, dict) and isinstance(previous.get('reasoning'), bool)):
+                    continue
+                current = row['capabilities'][model] = dict(previous) if isinstance(previous, dict) else {}
+                current.update(fast=info['fast'], ultrafast=info['ultrafast'],
+                               reasoning=bool(info['efforts']), can_disable_reasoning=info['can_disable'])
+                # Inventory may have been produced for another profile.
+                if not app_server and info.get('daybreak'):
+                    current['daybreak'] = True
+                else:
+                    current.pop('daybreak', None)
+                row['hcv_efforts'][model] = {'levels': info['efforts'], 'default': info['default']}
+            # A saved extended-context selection uses its base model on the
+            # wire. Keep its controls without adding a synthetic picker row.
+            selected = payload.get('model')
+            if isinstance(selected, str) and selected and selected not in catalog:
+                from agent.model_metadata import strip_codex_context_variant_suffix
+                base = strip_codex_context_variant_suffix(selected)
+                if base != selected and base in row['capabilities']:
+                    row['capabilities'][selected] = dict(row['capabilities'][base])
+                    row['hcv_efforts'][selected] = dict(row['hcv_efforts'][base])
+            continue
+        # Do not advertise inventory guesses (including synthetic long-context
+        # variants). The existing session selection is a separate payload field.
+        if not catalog:
+            row.update(models=[], total_models=0, featured_models=[])
         if not isinstance(caps, dict):
             continue
-        for model in row.get('models') or []:
+        for model in caps:
             if not isinstance(model, str):
                 continue
             current = caps.get(model)
@@ -349,6 +447,11 @@ def project_app_server_catalog(payload, selected_provider, catalog, *, app_serve
             if not isinstance(current, dict) or not isinstance(current.get('reasoning'), bool):
                 continue
             availability = app_server_model_capabilities(catalog, model)
+            if not catalog:
+                # The host also uses this control to reset an active speed.
+                # Preserve the trigger. No effort is offered until refresh.
+                current['can_disable_reasoning'] = False
+                current.pop('daybreak', None)
             current['fast'] = availability['fast']
             current['ultrafast'] = availability['ultrafast']
             if app_server:

@@ -1,12 +1,13 @@
 """Offline tests for usage backend. No provider credentials or network are used."""
 import importlib.util
+import os
 import sqlite3
 import sys
 import tempfile
 import time
 import types
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ class Router:
         return lambda fn: fn
 
     post = get
+    websocket = get
 
     def include_router(self, router):
         pass
@@ -30,6 +32,9 @@ class HTTPException(Exception):
 fastapi = types.ModuleType("fastapi")
 fastapi.APIRouter = Router
 fastapi.HTTPException = HTTPException
+fastapi.Request = object
+fastapi.WebSocket = object
+fastapi.WebSocketDisconnect = type("WebSocketDisconnect", (Exception,), {})
 fastapi.Query = lambda value: value
 constants = types.ModuleType("hermes_constants")
 constants.get_hermes_home = lambda: Path("profile-a")
@@ -41,8 +46,17 @@ with patch.dict(sys.modules, {"fastapi": fastapi, "hermes_constants": constants}
     spec.loader.exec_module(backend)
 
 
+NOW = datetime.fromisoformat(os.environ.get("HCV_USAGE_TEST_DATE", "2026-11-24")).replace(tzinfo=timezone.utc)
+
+
+class FixedDateTime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return NOW.astimezone(tz) if tz else NOW.astimezone().replace(tzinfo=None)
+
+
 def snapshot(identity="account-a", balance="61567.1397127500", used=17):
-    window = types.SimpleNamespace(label="Weekly", used_percent=used, reset_at=datetime(2026, 11, 25, tzinfo=timezone.utc),
+    window = types.SimpleNamespace(label="Weekly", used_percent=used, reset_at=NOW + timedelta(days=1),
                                    scope="account", detail=None)
     return types.SimpleNamespace(identity=identity, available=True, raw={"credits": {"balance": balance}},
                                  plan="Pro", windows=[window])
@@ -51,7 +65,7 @@ def snapshot(identity="account-a", balance="61567.1397127500", used=17):
 def inventory():
     return {"credits": [
         {"id": "credit-a", "status": "available", "is_supported_by_plan": True,
-         "title": "Full reset", "expires_at": "2026-12-01T00:00:00Z"},
+         "title": "Full reset", "expires_at": (NOW + timedelta(days=7)).isoformat()},
         {"id": "expired", "status": "expired", "is_supported_by_plan": True},
         {"id": "unsupported", "status": "available", "is_supported_by_plan": False},
     ]}
@@ -67,6 +81,10 @@ def confirm_body(prepared):
 
 class UsageBackendTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(backend.time, "time", return_value=NOW.timestamp()))
+        self.enterContext(patch.object(backend, "datetime", FixedDateTime))
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(constants, "get_hermes_home", return_value=Path(home)))
         backend._RESET_PENDING.clear()
         backend._RESET_INFLIGHT.clear()
         self.modules = patch.dict(sys.modules, {"hermes_constants": constants})
@@ -103,6 +121,34 @@ class UsageBackendTest(unittest.TestCase):
                 self.assertEqual(prepared["credit"]["reset_type"], item["reset_type"])
             self.assertTrue(all(call.args[0] == "GET" for call in signed.call_args_list))
 
+    def test_reset_ids_match_the_assistant_limit_from_inventory_to_review(self):
+        credit = inventory()["credits"][0]
+        accepted = "a" * backend.assistant._MAX_CREDIT_ID
+        rejected = accepted + "b"
+        credits = [{**credit, "id": value} for value in (accepted, rejected)]
+        with patch.object(backend, "_snapshot", return_value=snapshot()), \
+             patch.object(backend, "_signed", return_value={"credits": credits}) as signed:
+            overview = backend.overview()
+            self.assertEqual([x["id"] for x in overview["resets"]], [accepted])
+            self.assertEqual(backend.reset_prepare(prepare_body(accepted))["credit"]["id"], accepted)
+            with self.assertRaises(HTTPException):
+                backend.reset_prepare(prepare_body(rejected))
+            self.assertTrue(all(call.args[0] == "GET" for call in signed.call_args_list))
+
+    def test_profile_switch_during_request_rejects_data_even_on_same_account(self):
+        original = constants.get_hermes_home()
+        def switch(*args, **kwargs):
+            constants.get_hermes_home.return_value = original / "profile-b"
+            return inventory()
+        for request in (backend.overview, backend.history, backend.plan_history):
+            constants.get_hermes_home.return_value = original
+            with self.subTest(route=request.__name__), \
+                 patch.object(backend, "_snapshot", return_value=snapshot()), \
+                 patch.object(backend, "_signed", side_effect=switch):
+                with self.assertRaises(HTTPException) as error:
+                    request()
+                self.assertEqual(error.exception.status_code, 409)
+
     def test_unavailable_is_not_zero_and_valid_zero_is_preserved(self):
         self.assertIsNone(backend._balance(None))
         self.assertIsNone(backend._balance("NaN"))
@@ -124,6 +170,16 @@ class UsageBackendTest(unittest.TestCase):
         entry = {"credits": [{"id": "stale", "status": "available", "is_supported_by_plan": True,
                                "expires_at": "2001-01-01T00:00:00Z"}]}
         self.assertEqual(backend._resets(entry), [])
+
+    def test_reset_expiry_boundary_and_unlimited_credit(self):
+        credit = {**inventory()["credits"][0], "expires_at": "2026-12-01T00:00:00Z"}
+        unlimited = {**credit, "id": "unlimited"}
+        del unlimited["expires_at"]
+        deadline = datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp()
+        for delta, ids in [(-1, ["credit-a", "unlimited"]), (0, ["unlimited"]), (1, ["unlimited"])]:
+            with self.subTest(delta=delta), patch.object(backend.time, "time", return_value=deadline + delta):
+                result = backend._resets({"credits": [credit, unlimited]})
+                self.assertEqual([row["id"] for row in result], ids)
 
     def test_history_refuses_changed_account_and_bad_dates(self):
         with patch.object(backend, "_snapshot", side_effect=[snapshot("a"), snapshot("b")]), \
@@ -319,6 +375,57 @@ class UsageBackendTest(unittest.TestCase):
             with self.assertRaises(HTTPException) as error:
                 backend.reset_prepare(prepare_body())
             self.assertEqual(error.exception.status_code, 409)
+
+    def test_chat_group_limits_preserve_the_neighbor_and_charge_once(self):
+        for size in (999, 1000, 1001):
+            with self.subTest(size=size), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "state.db"
+                db = sqlite3.connect(path)
+                try:
+                    db.executescript("""
+                        CREATE TABLE sessions (id TEXT, parent_session_id TEXT, source TEXT, billing_provider TEXT);
+                        CREATE TABLE session_model_usage (session_id TEXT, billing_provider TEXT);
+                        INSERT INTO sessions VALUES ('root',NULL,'local','openai-codex');
+                        INSERT INTO sessions VALUES ('neighbor',NULL,'local','openai-codex');
+                    """)
+                    db.executemany("INSERT INTO sessions VALUES (?,'root','subagent','openai-codex')",
+                                   ((str(i),) for i in range(size - 1)))
+
+                    class FakeDB:
+                        def __init__(self, db_path, read_only=False):
+                            assert read_only and db_path == path
+                        def __enter__(self): return self
+                        def __exit__(self, *args): return False
+                        def list_sessions_rich(self, **kw):
+                            return [{"id": "root"}, {"id": "neighbor"}, {"id": "alias", "_lineage_ids": ["neighbor"]}]
+                        def _read_all(self, query, args):
+                            return db.execute(query, args).fetchall()
+
+                    queried = []
+                    def signed(method, uri, *, body):
+                        self.assertEqual(method, "POST")
+                        ids = [sid for item in body["threads"]
+                               for sid in [item["thread_id"], *item["descendant_thread_ids"]]]
+                        self.assertLessEqual(len(ids), 1000)
+                        queried.extend(ids)
+                        return {"threads": [{"thread_id": item["thread_id"], "weekly_limit_percent": 42}
+                                            for item in body["threads"]]}
+
+                    with patch.dict(sys.modules, {"hermes_state": types.SimpleNamespace(SessionDB=FakeDB)}), \
+                         patch.object(constants, "get_hermes_home", return_value=Path(temp)), \
+                         patch.object(backend, "_snapshot", return_value=snapshot()), \
+                         patch.object(backend, "_signed", side_effect=signed):
+                        result = backend.chats()
+                    self.assertEqual(result["truncated"], size > 1000)
+                    self.assertEqual(result["omissions"], ["group_too_large"] if size > 1000 else [])
+                    self.assertEqual(result["group_limit"], 1000)
+                    self.assertEqual([row["id"] for row in result["rows"]],
+                                     ["neighbor"] if size > 1000 else ["root", "neighbor"])
+                    self.assertEqual(result["rows"][-1]["usage"]["weekly_limit_percent"], 42)
+                    self.assertEqual(len(queried), 1 if size > 1000 else size + 1)
+                    self.assertEqual(len(set(queried)), len(queried))
+                finally:
+                    db.close()
 
     def test_chats_joins_only_profile_sessions_and_explicit_codex_subagents(self):
         with tempfile.TemporaryDirectory() as temp:

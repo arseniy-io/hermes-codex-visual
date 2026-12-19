@@ -67,7 +67,7 @@ export function registerThreadTimeline(ctx, active) {
   }
   ${wrapper} > ${card} { --radix-tooltip-content-available-width: 100% !important; }
 }
-`, chatStyles)
+`, { surface: '[data-slot="thread-timeline"]', retainAfterFirstUse: true })
 
   let trigger, openTip
   const description = new MutationObserver(syncTip)

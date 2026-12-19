@@ -31,11 +31,24 @@ export function registerUsageNavigation(ctx, active) {
   let queued = false
   let observer
   let observed = null
+  // The host can replace the whole panel without changing the route.
+  // Watch direct children along its mount path, not the entire workspace.
+  const mounts = new MutationObserver(records => {
+    if (observed?.isConnected && !records.some(record =>
+      Array.from(record.removedNodes).some(node => node.contains(observed)))) return
+    observe(null)
+    schedule()
+  })
   function observe(target) {
     if (observed === target) return
     observer.disconnect()
+    mounts.disconnect()
     observed = target
-    if (target) observer.observe(target, { subtree: true, childList: true })
+    if (!target) return
+    observer.observe(target, { subtree: true, childList: true })
+    for (let parent = target.parentElement; parent && parent !== root; parent = parent.parentElement) {
+      mounts.observe(parent, { childList: true })
+    }
   }
   function sync() {
     queued = false
@@ -80,7 +93,7 @@ export function registerUsageNavigation(ctx, active) {
   if (window.navigation) ctx.addEventListener(window.navigation, 'currententrychange', schedule)
   ctx.onDispose(() => {
     disposed = true
-    observer.disconnect()
+    observe(null)
     themeObserver.disconnect()
     root.removeAttribute('data-hcv-usage-active')
     document.querySelectorAll('[data-hcv-usage-nav]').forEach(node => node.remove())

@@ -12,18 +12,19 @@ function makeRun(settings = {}) {
   const end = source.indexOf('\n  }\n})', start)
   assert(start > 0 && end > start)
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
-  const names = ['firstToken', 'voiceRequests', 'chatFixture', 'queueFixture', 'composerFixture', 'mock', 'app',
-    'closeTestGateway', 'spawnSync', 'pythonPath', 'path', 'feature', 'sandbox', 'mcp', 'console',
-    'cleanupVisualTest', 'hasMainError', 'mainError', 'electronLaunchAttempted', 'fs', 'assert',
-    'sandboxRealPath', 'captureDirectoryIdentity', 'sandboxIdentity']
-  const run = new AsyncFunction(...names, source.slice(start + startMarker.length, end))
   const calls = []
   let removed = false
   const root = 'synthetic-profile'
-  const fakeSandbox = { root, hermesHome: 'synthetic-home', cleanup: () => { calls.push('remove'); removed = !settings.leaveRoot } }
+  let attempts = 0
+  const fakeSandbox = { root, hermesHome: 'synthetic-home', cleanup: () => {
+    calls.push('remove')
+    attempts++
+    removed = !settings.leaveRoot && attempts > (settings.locked ?? 0)
+  } }
   const sandboxIdentity = { dev: 11n, ino: 22n, birthtimeNs: 33n }
   const fakeFs = {
-    realpathSync: () => settings.changedTarget ? 'foreign-target' : root,
+    existsSync: () => !removed,
+    realpathSync: () => settings.changedTarget || (attempts && settings.swapOnRetry) ? 'foreign-target' : root,
     lstatSync: () => {
       if (removed) { const error = new Error('not found'); error.code = 'ENOENT'; throw error }
       return { ...sandboxIdentity, ino: settings.replacedTarget ? 999n : sandboxIdentity.ino,
@@ -38,11 +39,19 @@ function makeRun(settings = {}) {
   const fakeSpawn = () => { calls.push('gateway'); return settings.gatewayResult || { status: 0, stdout: 'Stopped finished isolated gateway' } }
   const app = settings.appAbsent ? undefined : fakeApp
   const launchAttempted = settings.launchAttempted !== false
-  const args = [undefined, [], undefined, undefined, undefined, fakeMock, app, undefined, fakeSpawn, 'fake-python', path,
-    'fake-feature', fakeSandbox, fakeMcp, { log() {}, error() {} }, cleanupVisualTest,
-    Boolean(settings.originalError), settings.originalError, launchAttempted, fakeFs, assert, root,
-    captureDirectoryIdentity, sandboxIdentity]
-  return { execute: () => run(...args), calls, get removed() { return removed } }
+  const resources = {
+    firstToken: undefined, voiceRequests: [], chatFixture: undefined, queueFixture: undefined,
+    composerFixture: undefined, commentaryFixture: settings.commentary && {
+      release() { calls.push('commentary'); if (settings.releaseError) throw settings.releaseError },
+    },
+    mock: fakeMock, app, closeTestGateway: undefined, spawnSync: fakeSpawn, pythonPath: 'fake-python', path,
+    feature: 'fake-feature', sandbox: fakeSandbox, mcp: fakeMcp, console: { log() {}, error() {} },
+    cleanupVisualTest, hasMainError: Boolean(settings.originalError), mainError: settings.originalError,
+    electronLaunchAttempted: launchAttempted, fs: fakeFs, assert, sandboxRealPath: root,
+    captureDirectoryIdentity, sandboxIdentity, setTimeout: resolve => resolve(),
+  }
+  const run = new AsyncFunction(`{ ${Object.keys(resources).join(', ')} }`, source.slice(start + startMarker.length, end))
+  return { execute: () => run(resources), calls, get removed() { return removed } }
 }
 
 test('actual finally block fails and retains sandbox on gateway helper exit 1', async () => {
@@ -140,4 +149,28 @@ test('actual finally block checks that swallowed removal errors left no profile'
   await assert.rejects(f.execute(), /Isolated test profile was not fully removed/)
   assert(f.calls.includes('remove'))
   assert.equal(f.removed, false)
+})
+
+test('commentary fixture is released before closing the profile', async () => {
+  const f = makeRun({ commentary: true })
+  await f.execute()
+  assert.deepEqual(f.calls, ['commentary', 'release', 'app', 'gateway', 'mock', 'mcp', 'remove'])
+})
+
+test('commentary fixture failure retains the profile and still closes other resources', async () => {
+  const f = makeRun({ commentary: true, releaseError: new Error('commentary failed') })
+  await assert.rejects(f.execute(), /commentary failed/)
+  assert.deepEqual(f.calls, ['commentary', 'release', 'app', 'gateway', 'mock', 'mcp'])
+  assert.equal(f.removed, false)
+})
+
+test('a late unlock is retried, but a directory replaced between attempts is never removed', async () => {
+  const locked = makeRun({ locked: 6 })
+  await locked.execute()
+  assert.equal(locked.removed, true)
+  assert.equal(locked.calls.filter(step => step === 'remove').length, 7)
+  const swapped = makeRun({ locked: 1, swapOnRetry: true })
+  await assert.rejects(swapped.execute(), /foreign-target/)
+  assert.equal(swapped.calls.filter(step => step === 'remove').length, 1)
+  assert.equal(swapped.removed, false)
 })

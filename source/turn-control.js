@@ -1,6 +1,6 @@
 import { host } from '@hermes/plugin-sdk'
 import { mountCSS, chatStyles } from './style-scope.js'
-import { nativeSessionView } from './sidebar-session-state.js'
+import { nativeSessionView, sessionAncestors } from './sidebar-session-state.js'
 import { createTurnControl, turnControlKey } from './turn-control-state.js'
 import { committedFiber } from './sidebar-recents.js'
 import { nativeBubbleStop } from './turn-control-native.js'
@@ -25,11 +25,17 @@ const actionPaths = {
 const copy = {
   ru: { pause: 'Приостановить', resume: 'Возобновить',
     stopping: 'Приостанавливаю…', resuming: 'Возобновляю…', unknown: 'Остановка ещё не подтверждена',
+    resolve: 'Подтвердите завершение прерванной задачи в Hermes, затем проверьте состояние.',
+    recovery: 'Предыдущий запуск прерван. Проверьте историю. Для продолжения отправьте новое сообщение.',
     resumeUnknown: 'Продолжение ещё не подтверждено', checkState: 'Проверить состояние',
+    volatile: 'Эта версия Desktop может отправить сообщения из очереди после перезапуска. Уберите их из очереди перед выходом.',
     failed: 'Не удалось подтвердить действие. Проверьте состояние перед продолжением.' },
   en: { pause: 'Pause', resume: 'Resume', stopping: 'Pausing…', resuming: 'Resuming…',
     unknown: 'Stop has not been confirmed',
+    resolve: 'Resolve the interrupted task in Hermes, then check its state.',
+    recovery: 'The previous run was interrupted. Check the history and send a new message to continue.',
     resumeUnknown: 'Continuation has not been confirmed', checkState: 'Check state',
+    volatile: 'This Desktop version may send queued messages on restart. Remove them from the queue before quitting.',
     failed: 'The action was not confirmed. Check the state before continuing.' },
 }
 
@@ -78,6 +84,135 @@ export function registerTurnControl(ctx, active, turnTimeline) {
       profile: target.profile, targetProfile: target.profile }, method, params, 75000) })
   const fail = () => host.notify({ id: 'hcv-turn-control', kind: 'error', message: words().failed })
 
+  // The host's haltRun parks locally queued prompts before onCancel. We
+  // replace only the latter with the tree interrupt. A different Desktop
+  // build cannot use these private exports without a new byte-level check.
+  // Keep opaque local IDs only. The native store is the sole owner of
+  // message content, attachments, submission IDs and explicit release.
+  const queueNote = 'turn-held-local-v1'
+  let queueModule, stopQueueWatch
+  const getQueue = () => queueModule ??= queueBridge().catch(error => { queueModule = null; throw error })
+  const readHeld = () => {
+    try {
+      const pairs = ctx.storage?.get(queueNote)
+      return new Map(Array.isArray(pairs) ? pairs.filter(pair => Array.isArray(pair) &&
+        typeof pair[0] === 'string' && Array.isArray(pair[1]) && pair[1].length &&
+        pair[1].every(id => typeof id === 'string' && id)) : [])
+    } catch { return new Map() }
+  }
+  // Start restoring on plugin registration, before waiting for a visible
+  // composer. Background sessions share the same native store.
+  if (readHeld().size) void getQueue().catch(fail)
+
+  function linkQueue(park, entries, queues, parked) {
+    const held = readHeld()
+    const ids = key => entries(key).filter(item => !item.serverStatus).map(item => item.id)
+    const save = () => {
+      try {
+        if (held.size) ctx.storage?.set(queueNote, [...held])
+        else ctx.storage?.remove?.(queueNote)
+      } catch { /* Availability of the live native queue is independent of disk quota. */ }
+    }
+    const remember = key => {
+      if (!park(key)) return false
+      held.set(key, ids(key))
+      save()
+      return true
+    }
+    if (disposed || !queues?.listen || !parked?.listen) return remember
+    if (held.size) {
+      for (const [key, saved] of held) {
+        const current = ids(key)
+        // A newly queued prompt is fresh user intent. Never hold a new
+        // queue just because a session key was reused.
+        if (!current.length || current.some(id => !saved.includes(id)) || !park(key)) held.delete(key)
+      }
+      save()
+    }
+    let pending = false
+    const refresh = () => {
+      if (!held.size || pending) return
+      pending = true
+      // The store rekeys the queue and its parked flag in the same stack.
+      queueMicrotask(() => {
+        pending = false
+        if (disposed) return
+        const local = new Set([...held.values()].flat())
+        held.clear()
+        for (const key of Object.keys(parked.get())) {
+          const current = ids(key)
+          if (current.length && current.every(id => local.has(id))) held.set(key, current)
+        }
+        save()
+      })
+    }
+    const off = [queues.listen(refresh), parked.listen(refresh)]
+    stopQueueWatch = () => off.forEach(unsubscribe => unsubscribe())
+    return remember
+  }
+  async function queueBridge() {
+    // Only the rebuilt host restores parks before its first drain. Select
+    // the actual entry, then authenticate its queue chunk before import.
+    const durable = !!document.querySelector('script[type="module"][src$="/assets/index-CLq3AQVv.js"]')
+    const asset = durable ? 'connections-CwmASyGk.js' : 'connections-gJYeTOKX.js'
+    const expected = durable ? '46e276b820cf4034bc6b95127cd91aec2499b3a604077da48802308ecd675416'
+      : 'c4174e985d70e144e192b25280fbf53bac6209210b5454e5ff0064e0bdd067a6'
+    const url = new URL('./assets/' + asset, document.baseURI).href
+    const response = await fetch(url)
+    if (!response.ok) throw new Error('Queue module unavailable')
+    const digest = await crypto.subtle.digest('SHA-256', await response.arrayBuffer())
+    const hash = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('')
+    if (hash !== expected) {
+      throw new Error('Unknown Desktop queue module')
+    }
+    const store = await import(/* @vite-ignore */ url)
+    const { Mi: park, Oi: entries } = store
+    if (typeof park !== 'function' || typeof entries !== 'function') throw new Error('Missing native queue')
+    if (durable) {
+      // The native row is now authoritative, including after a manual
+      // release in another window. Never replay a stale legacy ID list.
+      try { ctx.storage?.remove?.(queueNote) } catch { /* The host owns the durable state. */ }
+      return { durable, entries, park: key => park(key) &&
+        entries(key).every(row => row.serverStatus || row.parkedByUser === true) }
+    }
+    return { durable, park: linkQueue(park, entries, store?.wi, store?.Ci), entries }
+  }
+  function queueKeys(target) {
+    const keys = new Set([target.storedId, target.runtimeId])
+    const form = formFor(target.surface)
+    for (const node of sessionAncestors(form)) {
+      const props = node.memoizedProps
+      if (props?.sessionId === target.runtimeId && typeof props.queueSessionKey === 'string') {
+        keys.add(props.queueSessionKey)
+        break
+      }
+    }
+    return keys
+  }
+  async function pause(target, attempt) {
+    // A cold import can span two turns in the same live session. Capture
+    // both signals, since an automated turn may have no visible prompt.
+    const { view } = target
+    const startedAt = view.$turnStartedAt?.get()
+    const latestPromptId = () => captureStopAttempt(view.$messages?.get())?.promptId
+    const promptId = latestPromptId()
+    // The host keeps an in-memory queue if persistent storage is full.
+    // Always use its live store, including when there is no storage key.
+    const bridge = await getQueue()
+    const current = targetFor(target.surface)
+    if (!enabled() || !target.surface.isConnected || turnControlKey(current) !== turnControlKey(target) ||
+        current.view !== target.view) throw new Error('Local queue owner changed')
+    if (startedAt !== view.$turnStartedAt?.get() || promptId !== latestPromptId()) {
+      throw new Error('Active turn changed')
+    }
+    const keys = [...queueKeys(current)].filter(key => bridge.entries(key).some(entry => !entry.serverStatus))
+    if (keys.length > 1 || (keys.length && !bridge.park(keys[0]))) throw new Error('Could not hold local queue')
+    if (keys.length && !bridge.durable) {
+      host.notify({ id: 'hcv-turn-volatile-queue', kind: 'warning', message: words().volatile })
+    }
+    return control.stop(target, attempt)
+  }
+
   function stop(event, surface) {
     event.preventDefault()
     event.stopImmediatePropagation()
@@ -88,7 +223,7 @@ export function registerTurnControl(ctx, active, turnTimeline) {
     const promptId = promptNode?.dataset.messageId
     const attempt = captureStopAttempt(target.view.$messages?.get(), promptId,
       target.view.$turnStartedAt?.get(), Date.now())
-    void control.stop(target, attempt).catch(fail)
+    void pause(target, attempt).catch(fail)
   }
   ctx.addEventListener(document, 'click', event => {
     if (!enabled() || !(event.target instanceof Element)) return
@@ -111,7 +246,7 @@ export function registerTurnControl(ctx, active, turnTimeline) {
     if (state?.pending) {
       event.preventDefault()
       event.stopImmediatePropagation()
-    } else if (state) control.invalidate(target)
+    } else if (state && state.phase !== 'recovery') control.invalidate(target)
   }, true)
   ctx.addEventListener(document, 'keydown', event => {
     if (!enabled() || event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
@@ -150,17 +285,20 @@ export function registerTurnControl(ctx, active, turnTimeline) {
     const { action, path } = entry
     const pending = phase === 'stopping' || phase === 'resuming'
     const title = words()[pending ? phase : mode]
-    action.dataset.hcvTurnComposerAction = mode
-    action.title = title
-    action.setAttribute('aria-label', title)
-    if (pending) action.setAttribute('aria-busy', 'true')
-    else action.removeAttribute('aria-busy')
-    action.disabled = pending
+    if (action.dataset.hcvTurnComposerAction !== mode) action.dataset.hcvTurnComposerAction = mode
+    if (action.title !== title) action.title = title
+    if (action.getAttribute('aria-label') !== title) action.setAttribute('aria-label', title)
+    if (action.hasAttribute('aria-busy') !== pending) {
+      if (pending) action.setAttribute('aria-busy', 'true')
+      else action.removeAttribute('aria-busy')
+    }
+    if (action.disabled !== pending) action.disabled = pending
     if (path.getAttribute('d') !== actionPaths[mode]) path.setAttribute('d', actionPaths[mode])
     if (anchor.nextElementSibling !== action) anchor.after(action)
   }
 
   function clear(surface, entry) {
+    for (const stop of entry.viewStops) stop()
     clearAction(entry)
     entry.panel.remove()
     surface.removeAttribute('data-hcv-turn-control')
@@ -175,7 +313,7 @@ export function registerTurnControl(ctx, active, turnTimeline) {
       seen.add(surface)
       let entry = entries.get(surface)
       const key = turnControlKey(target)
-      if (entry && (entry.form !== form || entry.key !== key || entry.target.runtimeId !== target.runtimeId)) {
+      if (entry && (entry.form !== form || entry.key !== key || entry.target.view !== target.view)) {
         clear(surface, entry)
         entry = null
       }
@@ -196,7 +334,9 @@ export function registerTurnControl(ctx, active, turnTimeline) {
         const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
         icon.append(path)
         action.append(icon)
-        entry = { form, target, key, panel, label, button, action, path }
+        const viewStops = [target.view.$runtimeId, target.view.$storedId, target.view.$busy]
+          .filter(atom => typeof atom?.listen === 'function').map(atom => atom.listen(schedule))
+        entry = { form, target, key, panel, label, button, action, path, viewStops }
         entries.set(surface, entry)
         action.addEventListener('click', event => {
           const current = targetFor(surface)
@@ -218,18 +358,21 @@ export function registerTurnControl(ctx, active, turnTimeline) {
       let state = control.get(target)
       const nativeButton = form.querySelector(composerStopButton)
       const running = Boolean(nativeButton)
-      if (state?.phase === 'stopped' && !running) entry.stoppedSeenIdle = true
-      if (state?.phase === 'stopped' && running && entry.stoppedSeenIdle) {
+      // The native button can outlive a new Stop receipt. Only discard a
+      // checkpoint that was itself seen idle before the button returned.
+      if (state?.phase === 'stopped' && running && state.checkpoint && entry.idleCheckpoint === state.checkpoint) {
         control.invalidate(target)
         state = undefined
-        entry.stoppedSeenIdle = false
       }
+      entry.idleCheckpoint = state?.phase === 'stopped' && !running ? state.checkpoint : null
       const phase = state?.phase || 'idle'
       const labels = words()
       syncAction(entry, phase, nativeButton)
-      const hidden = phase !== 'unknown'
+      const hidden = phase !== 'unknown' && phase !== 'recovery'
       const pending = Boolean(state?.pending)
-      const label = hidden ? '' : state?.lastAction === 'resume' ? labels.resumeUnknown : labels.unknown
+      const resolve = state?.receipt?.remaining?.some(item => item.kind === 'resolve_unknown')
+      const label = hidden ? '' : resolve ? labels.resolve : phase === 'recovery' ? labels.recovery
+        : state?.lastAction === 'resume' ? labels.resumeUnknown : labels.unknown
       // Ordinary typing can update the native send controls with no turn
       // state change. Keep the existing nodes and attributes in that case.
       if (entry.panel.hidden !== hidden) entry.panel.hidden = hidden
@@ -250,14 +393,17 @@ export function registerTurnControl(ctx, active, turnTimeline) {
   const mounts = new MutationObserver(records => {
     if (records.some(record => {
       const target = record.target
-      if (target instanceof Element && target.closest(controls) && !target.closest(composerAction)) return true
+      if (!(target instanceof Element) || target.closest('[data-slot="aui_thread-content"]')) return false
+      if (target.closest(controls) && !target.closest(composerAction)) return true
       return record.type === 'childList' && [...record.addedNodes, ...record.removedNodes].some(node =>
         node instanceof Element && (node.matches(watched) || node.querySelector(watched)))
     })) schedule()
   })
   mounts.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] })
+  // The native button and confirmed control state determine the action. The
+  // SDK's busy map also publishes when a token changes unrelated session data.
   const stops = ['focusedSessionId', 'focusedStoredSessionId', 'focusedSessionOwner', 'activeSessionId',
-    'busyBySession', 'connectionId', 'profile', 'gateway'].map(key => host.state[key]?.listen(schedule)).filter(Boolean)
+    'connectionId', 'profile', 'gateway'].map(key => host.state[key]?.listen(schedule)).filter(Boolean)
   ctx.onEvent('message.complete', event => {
     if (event.replayed || event.payload?.status !== 'interrupted') return
     for (const { target } of entries.values()) {
@@ -276,7 +422,12 @@ export function registerTurnControl(ctx, active, turnTimeline) {
       const state = control.get(entry.target)
       if (entry.target.runtimeId === event.session_id && entry.target.connectionId === event.connectionId &&
           entry.target.profile.toLowerCase() === event.profile?.trim().toLowerCase() && !state?.pending &&
-          ['stopped', 'unknown'].includes(state?.phase)) control.invalidate(entry.target)
+          (!state || ['stopped', 'unknown', 'recovery'].includes(state.phase))) {
+        // A live start also supersedes an initial status read in flight.
+        // Reconnecting may replay the start of the already stopped turn.
+        if (event.replayed) continue
+        control.invalidate(entry.target)
+      }
     }
     schedule()
   })
@@ -306,6 +457,7 @@ export function registerTurnControl(ctx, active, turnTimeline) {
     disposed = true
     if (frame) cancelAnimationFrame(frame)
     rootObserver.disconnect(); mounts.disconnect(); stops.forEach(stop => stop())
+    stopQueueWatch?.()
     control.dispose()
     history.dispose()
     for (const [surface, entry] of entries) clear(surface, entry)

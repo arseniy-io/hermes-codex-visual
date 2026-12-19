@@ -48,6 +48,16 @@ test('legacy completion timestamps never impersonate answer-start dates',()=>{
 test('legacy first input retains its known timestamp',()=>{
  assert.equal(agentTranscriptTurns([{role:'user',content:'task',timestamp:100}],{nowMs:2*hour})[0].timestampSeparatorAtMs,100000)
 })
+test('a clock tick updates the first separator without regrouping or crossing compacted history',()=>{
+ const rows=[{id:1,role:'user',content:'task',display_metadata:stamp('a','input',1000)},
+  {id:2,role:'assistant',content:'done',display_metadata:stamp('a','final',1000,{finalAssistantStartedAtMs:2000})},
+  {id:3,row_kind:'compaction',role:'system',content:'summary'},
+  {id:4,role:'user',content:'next',display_metadata:stamp('b','input',3*hour)}]
+ const prepared=agentTranscriptTurns(rows,{deferClock:true})
+ assert.deepEqual(prepared.times(hour+1000),[null,null,null])
+ assert.deepEqual(prepared.times(hour+1001),[1000,null,null])
+ assert.deepEqual(prepared.times(5*hour),agentTranscriptTurns(rows,{nowMs:5*hour}).map(group=>group.timestampSeparatorAtMs))
+})
 test('pagination partial history and compaction introduce explicit breaks',()=>{
  const input={id:1,role:'user',content:'task',timestamp:100}
  assert.equal(agentTranscriptTurns([input],{nowMs:2*hour,historyComplete:false})[1].timestampSeparatorAtMs,null)

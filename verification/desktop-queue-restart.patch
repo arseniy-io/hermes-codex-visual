@@ -1,0 +1,198 @@
+--- a/apps/desktop/src/store/composer-queue.ts
++++ b/apps/desktop/src/store/composer-queue.ts
+@@ -41,6 +41,8 @@
+ export interface QueuedPromptEntry {
+   id: string
+   serverStatus?: string
++  /** Explicit Stop/Escape. Only local entries can carry this, never server receipts. */
++  parkedByUser?: true
+   /** The queued-row verbs the owner serves for a server row (`steer`, `replace`); none from an
+    *  owner that predates them. Projected from the pending snapshot, never set locally. */
+   serverControls?: string[]
+@@ -185,7 +187,7 @@
+ 
+ const STORAGE_KEY = 'hermes.desktop.composerQueue.v1'
+ 
+-const load = (): QueueState => {
++const readQueue = (): null | QueueState => {
+   if (typeof window === 'undefined') {
+     return {}
+   }
+@@ -194,11 +196,17 @@
+     const raw = window.localStorage.getItem(STORAGE_KEY)
+     const parsed = raw ? JSON.parse(raw) : null
+ 
+-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as QueueState) : {}
++    if (raw === null) {
++      return {}
++    }
++
++    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as QueueState) : null
+   } catch {
+-    return {}
+-  }
+-}
++    return null
++  }
++}
++
++const load = (): QueueState => readQueue() ?? {}
+ 
+ // Cleared when a save throws (quota, unavailable storage): storage then lags
+ // the atom, so mutations build on the atom instead and the queue keeps working
+@@ -238,17 +246,51 @@
+ /** Drop runtime payloads and rehydrate the atom from localStorage (renderer restart). */
+ export const simulateComposerQueueReloadForTests = (): void => {
+   frozenQueuedTransportById.clear()
+-  $queuedPromptsBySession.set(load())
++  restoreQueue()
+ }
+ 
+ /**
+  * Sessions whose queue the user explicitly halted (Stop button / Esc). A parked
+  * queue is skipped by both auto-drain paths until the user acts on it again —
+  * resume, send-now, a manual drain, queueing a fresh prompt, or emptying the
+- * queue all unpark. Deliberately in-memory only: a fresh app process starts
+- * unparked, so restored-entry semantics stay a separate concern.
++ * queue all unpark. Restore before either drain hook can mount. Keep the bit
++ * on the entries so it follows re-keying without storing another copy of text.
+  */
+-export const $parkedQueueSessions = atom<Record<string, true>>({})
++const restoredParks = (state: QueueState): Record<string, true> => {
++  const held: Record<string, true> = {}
++
++  for (const [sid, entries] of Object.entries(state)) {
++    if (Array.isArray(entries) && entries.some(e => e?.parkedByUser === true && !e.serverStatus)) {
++      held[sid] = true
++    }
++  }
++
++  return held
++}
++
++export const $parkedQueueSessions = atom(restoredParks($queuedPromptsBySession.get()))
++
++function restoreQueue(): void {
++  const state = readQueue()
++
++  if (!state) {
++    return
++  }
++
++  $parkedQueueSessions.set(restoredParks(state))
++  $queuedPromptsBySession.set(state)
++}
++
++const releasedEntry = (entry: QueuedPromptEntry): QueuedPromptEntry => {
++  if (!entry.parkedByUser) {
++    return entry
++  }
++
++  const next = { ...entry }
++  delete next.parkedByUser
++
++  return next
++}
+ 
+ const setParked = (sid: string, parked: boolean) => {
+   const current = $parkedQueueSessions.get()
+@@ -308,7 +350,13 @@
+ /** Replace one session's queue wholesale (canonical receipt reconciliation),
+  *  through the same live-merge path as every other mutation. */
+ export const writeSessionQueue = (sid: string, queue: QueuedPromptEntry[]): boolean =>
+-  mutateSession(sid, () => queue)
++  mutateSession(sid, previous => {
++    // A receipt may replace a stale local projection. Never turn a receipt
++    // into a local row or infer a release from the projection alone.
++    const held = new Set(previous.filter(e => !e.serverStatus && e.parkedByUser).map(e => e.id))
++
++    return queue.map(e => e.serverStatus || !held.has(e.id) ? releasedEntry(e) : { ...e, parkedByUser: true as const })
++  })
+ 
+ if (typeof window !== 'undefined') {
+   // Cross-window sync (#46732): every desktop window boots the queue atom from
+@@ -322,7 +370,7 @@
+       return
+     }
+ 
+-    $queuedPromptsBySession.set(load())
++    restoreQueue()
+   })
+ }
+ 
+@@ -412,7 +460,10 @@
+   // against the live persisted queue (mutateSession), so a same-session
+   // write from another window that has not fired its storage event yet
+   // is merged, not clobbered (#123249).
+-  mutateSession(sid, queue => [...queue.map(e => (e.drainFailures ? { ...e, drainFailures: undefined } : e)), entry])
++  mutateSession(sid, queue => [
++    ...queue.map(e => releasedEntry(e.drainFailures ? { ...e, drainFailures: undefined } : e)),
++    entry
++  ])
+   // Queueing a new prompt is fresh intent to keep the conversation moving —
+   // a park from an earlier Stop must not hold this (or the entries ahead of
+   // it) back.
+@@ -651,7 +702,13 @@
+   // its one row on the target: same id, same submission (#138934).
+   const onTarget = new Set(target.map(entry => entry.id))
+   delete next[from]
+-  next[to] = [...target, ...pending.filter(entry => !onTarget.has(entry.id))]
++  // Re-mirroring can put the same local id on both sides. Retain the
++  // target's newer payload and the source's halt in that case.
++  const held = new Set(pending.filter(e => !e.serverStatus && e.parkedByUser).map(e => e.id))
++  next[to] = [
++    ...target.map(e => !e.serverStatus && held.has(e.id) ? { ...e, parkedByUser: true as const } : e),
++    ...pending.filter(entry => !onTarget.has(entry.id))
++  ]
+ 
+   $queuedPromptsBySession.set(next)
+   save(next)
+@@ -659,7 +716,7 @@
+   // The park is a property of the entries the user halted — it re-homes with
+   // them. Without this, a backend bounce right after Stop would shed the park
+   // and auto-send the exact prompts the user just held back.
+-  if ($parkedQueueSessions.get()[from]) {
++  if ($parkedQueueSessions.get()[from] || held.size) {
+     setParked(from, false)
+     setParked(to, true)
+   }
+@@ -681,8 +738,29 @@
+   }
+ 
+   setParked(sid, true)
+-
+-  return true
++  // Reading is distinct from finding an empty queue. Never claim a
++  // durable pause if an old saved copy cannot be checked.
++  const disk = readQueue()
++
++  if (!disk) {
++    return false
++  }
++
++  // Use the ordinary live-merge and serialization path. In particular this
++  // never copies frozen terminal payloads into persistent storage.
++  mutateSession(sid, queue => {
++    if (!queue.some(e => !e.serverStatus && (!e.parkedByUser || !storageCurrent))) {
++      return null
++    }
++
++    return queue.map(e => e.serverStatus ? e : { ...e, parkedByUser: true as const })
++  })
++
++  // A quota failure may leave an older, unheld copy on disk. Do not report
++  // success to callers in that case. Memory-only prompts still stay parked.
++  const saved = readQueue()
++
++  return saved !== null && !(saved[sid] ?? []).some(e => !e.serverStatus && !e.parkedByUser)
+ }
+ 
+ /** Lift a park (user resumed the queue). Safe to call for any session. */
+@@ -690,6 +768,7 @@
+   const sid = sidOf(key)
+ 
+   if (sid) {
++    mutateSession(sid, queue => queue.some(e => e.parkedByUser) ? queue.map(releasedEntry) : null)
+     setParked(sid, false)
+   }
+ }

@@ -1,0 +1,225 @@
+{
+  "schema": 1,
+  "builds": {
+    "0.15.141": {
+      "zipSha256": "23c1e9904f731f5a487d4aa07e972ed2b11ce5e0b101b172dfcfe49f6b45ee9b",
+      "pluginSha256": "b98e7616421ed5d203f6cc2b383c5c250300d34ad4549c81d05a7bb00d8803bf"
+    },
+    "0.15.144": {
+      "zipSha256": "ff671715b3a9d8fe9464f2a54b59da6f113a646963efb97bc034fd98172146fe",
+      "pluginSha256": "5ab67e352009d3a3de985d5d728c70dc304372ba6ec4f6ba168eb216eb0bfd68"
+    },
+    "0.15.145": {
+      "zipSha256": "e86924862dcbcbca28f34c341a7570b589f67e399c6343663fe3aa033702a3ac",
+      "pluginSha256": "4fcdbd49682e194e9eedfbc6d0a54b6e13ce487b2cb1c7d138d76a8b3fdcd399"
+    }
+  },
+  "series": [
+    {
+      "date": "2026-12-01",
+      "desktop": "0.23.1+2062",
+      "desktopHostSha256": "32644d04705d882e63411df231d6ba2aa006e8a18a37dd1e1f933a2d79f6bcb5",
+      "desktopRendererSha256": "8d618ec727e515dca8e11c08275a79cbffab6439c01e0eea21ade49f9a07bac3",
+      "fixtureSha256": "dc2d2da483cd8b382a1a88154f6bd39925dc0cac22f6ec650e3226a8d5fb136f",
+      "warmPerMode": 20,
+      "source": ".local/performance-screen-baseline-20261201/comparison.json",
+      "metrics": {
+        "long/ms": {
+          "stock": 124.95,
+          "0.15.141": 1407.95
+        },
+        "palette/ms": {
+          "stock": 39.4,
+          "0.15.141": 365.85
+        },
+        "settings/ms": {
+          "stock": 67.85,
+          "0.15.141": 488.7
+        },
+        "model/ms": {
+          "stock": 66.2,
+          "0.15.141": 324.85
+        },
+        "effort/ms": {
+          "stock": 44.3,
+          "0.15.141": 214.45
+        },
+        "esc/ms": {
+          "stock": 109.05,
+          "0.15.141": 721.9
+        },
+        "backdrop/ms": {
+          "stock": 99.25,
+          "0.15.141": 717.9
+        }
+      },
+      "p95": {
+        "long/ms": {
+          "stock": 166.5,
+          "0.15.141": 1882.4
+        },
+        "palette/ms": {
+          "stock": 53.4,
+          "0.15.141": 624.3
+        },
+        "settings/ms": {
+          "stock": 95.2,
+          "0.15.141": 547.4
+        },
+        "model/ms": {
+          "stock": 88.4,
+          "0.15.141": 354.8
+        },
+        "effort/ms": {
+          "stock": 55.7,
+          "0.15.141": 269.1
+        },
+        "esc/ms": {
+          "stock": 161.5,
+          "0.15.141": 1122.7
+        },
+        "backdrop/ms": {
+          "stock": 150.9,
+          "0.15.141": 875.3
+        }
+      }
+    },
+    {
+      "date": "2026-12-01",
+      "desktop": "0.23.1+2062",
+      "desktopHostSha256": "32644d04705d882e63411df231d6ba2aa006e8a18a37dd1e1f933a2d79f6bcb5",
+      "desktopRendererSha256": "8d618ec727e515dca8e11c08275a79cbffab6439c01e0eea21ade49f9a07bac3",
+      "fixtureSha256": "9dc8c8c38af2a766882cb7a131c08f07da2214d8e1a43b60776619be15b7c307",
+      "warmPerMode": 20,
+      "source": ".local/refresh-144-753b/stream-verified.json",
+      "note": "В 0.15.141 конец ответа остался виден в 15 из 20 отправок.",
+      "metrics": {
+        "enterToComposer": {
+          "stock": 25.9,
+          "0.15.141": 189.45
+        },
+        "enterToUser": {
+          "stock": 131.6,
+          "0.15.141": 607.45
+        },
+        "enterToFirstText": {
+          "stock": 431.4,
+          "0.15.141": 1455.85
+        }
+      },
+      "p95": {
+        "enterToComposer": {
+          "stock": 27.8,
+          "0.15.141": 356.4
+        },
+        "enterToUser": {
+          "stock": 166.6,
+          "0.15.141": 1127.3
+        },
+        "enterToFirstText": {
+          "stock": 532.3,
+          "0.15.141": 2682.7
+        }
+      }
+    },
+    {
+      "date": "2026-12-14",
+      "desktop": "0.23.1+2062",
+      "desktopHostSha256": "32644d04705d882e63411df231d6ba2aa006e8a18a37dd1e1f933a2d79f6bcb5",
+      "desktopRendererSha256": "aee17793efd5301cca7cda8ca683e0b29f300136d2a8c69caa54f2c08910f9e7",
+      "fixtureSha256": "d7ba5900c7f734789346b953311eb47dc2387ba4d72a3c76d36d425a58c3a16d",
+      "warmPerMode": 6,
+      "source": ".local/refresh-144-753b/REPORT.md",
+      "metrics": {
+        "long/ms": {
+          "stock": 154.2,
+          "0.15.141": 807.55,
+          "0.15.144": 451.45
+        },
+        "palette/ms": {
+          "stock": 44.85,
+          "0.15.141": 319.1,
+          "0.15.144": 115.55
+        },
+        "settings/ms": {
+          "stock": 79.3,
+          "0.15.141": 383.6,
+          "0.15.144": 272.7
+        },
+        "model/ms": {
+          "stock": 77.65,
+          "0.15.141": 276.4,
+          "0.15.144": 149.6
+        },
+        "effort/ms": {
+          "stock": 54.4,
+          "0.15.141": 180.0,
+          "0.15.144": 110.05
+        },
+        "esc/ms": {
+          "stock": 128.25,
+          "0.15.141": 649.9,
+          "0.15.144": 356.15
+        },
+        "backdrop/ms": {
+          "stock": 124.85,
+          "0.15.141": 608.05,
+          "0.15.144": 375.55
+        }
+      }
+    },
+    {
+      "date": "2026-12-14",
+      "desktop": "0.23.1+2062",
+      "desktopHostSha256": "32644d04705d882e63411df231d6ba2aa006e8a18a37dd1e1f933a2d79f6bcb5",
+      "desktopRendererSha256": "aee17793efd5301cca7cda8ca683e0b29f300136d2a8c69caa54f2c08910f9e7",
+      "fixtureSha256": "1a8107caa38e6ff86837138f5f1ce2d63197ca6b890766c6c3815c0899c1f7f4",
+      "warmPerMode": 80,
+      "source": ".local/install145-753b/combined-4.json",
+      "metrics": {
+        "enterToComposer": {
+          "stock": 17.6,
+          "0.15.144": 39.25,
+          "0.15.145": 37.35
+        },
+        "enterToUser": {
+          "stock": 90.45,
+          "0.15.144": 213.55,
+          "0.15.145": 208.15
+        },
+        "enterToFirstText": {
+          "stock": 332.7,
+          "0.15.144": 543.7,
+          "0.15.145": 550.85
+        },
+        "afterClear": {
+          "stock": 71.85,
+          "0.15.144": 174.4,
+          "0.15.145": 172.0
+        }
+      },
+      "p95": {
+        "enterToComposer": {
+          "stock": 34.2,
+          "0.15.144": 64.4,
+          "0.15.145": 64.7
+        },
+        "enterToUser": {
+          "stock": 130.3,
+          "0.15.144": 306.6,
+          "0.15.145": 299.2
+        },
+        "enterToFirstText": {
+          "stock": 583.6,
+          "0.15.144": 749.6,
+          "0.15.145": 716.3
+        },
+        "afterClear": {
+          "stock": 110.3,
+          "0.15.144": 249.6,
+          "0.15.145": 251.7
+        }
+      }
+    }
+  ]
+}

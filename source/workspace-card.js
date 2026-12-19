@@ -1,4 +1,4 @@
-import { mountStyle } from './style-scope.js'
+import { mountCSS, mountStyle } from './style-scope.js'
 import { useFocusedWorkspace, focusedWorkspaceSurface } from './workspace-focus.js'
 import { tileTurnHistoryTarget } from './chat-tile-turn-history.js'
 import {
@@ -28,7 +28,6 @@ import {
   registerWorkspaceActions, workspacePathKey, workspaceTreeFor,
 } from './workspace-actions.js'
 
-const primaryChat = '[data-chat-surface]'
 const connectionsRoute = '/capabilities?tab=connectors'
 const minimumWindowWidth = 1120
 const labels = {
@@ -91,81 +90,58 @@ function currentChat() {
   return focusedWorkspaceSurface()
 }
 
-function useRoomForCard(eligible) {
+const summaryMotionMarker = 'data-hcv-summary-motion'
+
+function useRoomForCard(surface, pane) {
   const [room, setRoom] = useState(null)
 
   useLayoutEffect(() => {
-    if (!eligible) {
+    if (!surface) {
       setRoom(null)
       return
     }
 
-    let chat = null
     let frame = 0
     const contrast = window.matchMedia('(forced-colors: active)')
     const resize = new ResizeObserver(queue)
-    const mutations = new MutationObserver((records) => {
-      if (
-        records.some((record) => record.type === 'attributes'
-          ? record.target instanceof Element &&
-            (record.target.matches(primaryChat) || record.target.querySelector(primaryChat))
-          : [...record.addedNodes, ...record.removedNodes].some(
-            (node) => node instanceof Element && (node.matches(primaryChat) || node.querySelector(primaryChat)),
-          ),
-        )
-      )
-        queue()
-    })
 
     function measure() {
-      frame = 0
-      const visibleChat = currentChat()
-      if (visibleChat !== chat) {
-        resize.disconnect()
-        chat = visibleChat
-        if (chat) resize.observe(chat)
+      let fits = false
+      if (surface.isConnected && !contrast.matches && window.innerWidth >= minimumWindowWidth && window.innerHeight >= 450) {
+        const bounds = surface.getBoundingClientRect()
+        const offset = parseFloat(document.documentElement.style.getPropertyValue('--hcv-sidebar-right-offset')) || 0
+        fits = bounds.width >= 750 && Math.abs(window.innerWidth - bounds.right - offset) < 36
       }
-      const bounds = chat?.getBoundingClientRect()
-      const offset = parseFloat(document.documentElement.style.getPropertyValue('--hcv-sidebar-right-offset')) || 0
-      setRoom(
-        Boolean(
-          bounds &&
-          !contrast.matches &&
-          window.innerWidth >= minimumWindowWidth &&
-          window.innerHeight >= 450 &&
-          bounds.width >= 750 &&
-          Math.abs(window.innerWidth - bounds.right - offset) < 36,
-        ),
-      )
+      setRoom(previous => previous?.surface === surface && previous.pane === pane && previous.fits === fits
+        ? previous : { surface, pane, fits })
     }
 
     function queue() {
-      if (!frame) frame = requestAnimationFrame(measure)
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; measure() })
     }
 
-    // Docking a right tab can replace the workspace host in the pane tree.
-    mutations.observe(document.body, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ['hidden', 'inert', 'data-pane-hidden'] })
+    // Focus tracks the native pane too, including a same-size move of the same chat.
+    resize.observe(surface)
+    if (pane !== surface) resize.observe(pane)
     window.addEventListener('resize', queue)
     window.addEventListener(toolbarOffsetEvent, queue)
     window.addEventListener('hashchange', queue)
     window.navigation?.addEventListener('currententrychange', queue)
-    contrast.addEventListener('change', queue)
+    contrast.addEventListener('change', measure)
     measure()
 
     return () => {
       if (frame) cancelAnimationFrame(frame)
       resize.disconnect()
-      mutations.disconnect()
       window.removeEventListener('resize', queue)
       window.removeEventListener(toolbarOffsetEvent, queue)
       window.removeEventListener('hashchange', queue)
       window.navigation?.removeEventListener('currententrychange', queue)
-      contrast.removeEventListener('change', queue)
+      contrast.removeEventListener('change', measure)
     }
-  }, [eligible])
+  }, [surface, pane])
 
-  return room
+  return surface && room?.surface === surface && room.pane === pane ? room.fits : null
 }
 
 function useWorkspaceData(draftCwd, enabled, isTile = false, nativeOwner = null, locationOnly = false) {
@@ -185,6 +161,7 @@ function useWorkspaceData(draftCwd, enabled, isTile = false, nativeOwner = null,
   const key = JSON.stringify([session, draftCwd, connectionId, profile, activeConnection, activeProfile, gateway])
   const [snapshot, setSnapshot] = useState(null)
   const [revision, setRevision] = useState(0)
+  const resolvedLocation = useRef(null)
 
   useEffect(() => {
     if (!enabled || !sameScope || gateway !== 'open') return
@@ -195,7 +172,11 @@ function useWorkspaceData(draftCwd, enabled, isTile = false, nativeOwner = null,
   }, [enabled, sameScope, gateway])
 
   useEffect(() => {
-    if (!enabled || !sameScope || gateway !== 'open') return
+    if (!enabled || !sameScope || gateway !== 'open') {
+      resolvedLocation.current = null
+      return
+    }
+    if (locationOnly && resolvedLocation.current?.key === key && resolvedLocation.current.revision === revision) return
     let current = true
 
     async function read() {
@@ -228,6 +209,7 @@ function useWorkspaceData(draftCwd, enabled, isTile = false, nativeOwner = null,
       }
       if (!current) return
       if (locationOnly) {
+        resolvedLocation.current = { key, revision }
         setSnapshot({ key, cwd })
         return
       }
@@ -250,6 +232,7 @@ function useWorkspaceData(draftCwd, enabled, isTile = false, nativeOwner = null,
           ? sources.value.servers.filter((row) => typeof row?.name === 'string' && row.name && !row.disabled)
           : null
       const tree = workspaceTreeFor(worktrees, cwd)
+      resolvedLocation.current = { key, revision }
       setSnapshot({
         key,
         cwd,
@@ -265,7 +248,10 @@ function useWorkspaceData(draftCwd, enabled, isTile = false, nativeOwner = null,
     }
 
     void read().catch(() => {
-      if (current) setSnapshot({ key, cwd: '', project: null, sources: null })
+      if (current) {
+        resolvedLocation.current = null
+        setSnapshot({ key, cwd: '', project: null, sources: null })
+      }
     })
     return () => {
       current = false
@@ -321,8 +307,8 @@ function useRelatedRepositories(scope, primaryRoot, key, rows, shown) {
   return snapshot?.key === key && snapshot.dirs === dirs ? snapshot.repos : []
 }
 
-function useSourcesView(data, enabled) {
-  const rows = useChatSources(currentChat, data.key, enabled)
+function useSourcesView(data, surface, enabled, sourceKey = data.key) {
+  const rows = useChatSources(surface, sourceKey, enabled)
   return {
     rows, connectors: data.snapshot?.sources, loading: Boolean(data.scope && !data.snapshot),
     getChat: currentChat,
@@ -337,12 +323,12 @@ function useExpandedWorkspace(locationOnly = false) {
   const focus = useFocusedWorkspace()
   const enabled = Boolean(focus)
   const data = useWorkspaceData(focus?.cwd || '', enabled, focus?.view.kind === 'tile', focus?.owner, locationOnly)
-  return { data, enabled }
+  return { data, enabled, surface: focus?.surface }
 }
 
 function ExpandedSources() {
-  const { data, enabled } = useExpandedWorkspace()
-  return h(SourcesPane, useSourcesView(enabled ? data : { key: data.key }, enabled))
+  const { data, enabled, surface } = useExpandedWorkspace()
+  return h(SourcesPane, useSourcesView(enabled ? data : { key: data.key }, surface, enabled))
 }
 
 function ExpandedChanges({ selection }) {
@@ -374,7 +360,7 @@ function DiffStats({ repo, copy }) {
     h('span', { className: 'hcv-context-removed' }, '-' + formatter.format(repo.removed)))
 }
 
-function useLiveWorkspaceRepository(data, shown, updates) {
+function useLiveWorkspaceRepository(data, shown, updates, runtime) {
   const cwd = data.snapshot?.cwd
   const connectionId = data.scope?.connectionId
   const profile = data.scope?.profile
@@ -382,7 +368,6 @@ function useLiveWorkspaceRepository(data, shown, updates) {
 
   useEffect(() => {
     if (!shown || !cwd || !connectionId || !profile) return
-    const runtime = host.state.focusedSessionId.get()
     let live = true
     let inFlight = false
     let queued = false
@@ -464,14 +449,16 @@ function useLiveWorkspaceRepository(data, shown, updates) {
       window.removeEventListener('focus', schedule)
       document.removeEventListener('visibilitychange', updateVisibility)
     }
-  }, [shown, cwd, connectionId, profile, key, updates])
+  }, [shown, cwd, connectionId, profile, key, updates, runtime])
 }
 
-function WorkspaceCard({ id, copy, shown, roster, panes, actions, localEnvironment, data,
+function WorkspaceCard({ id, copy, shown, animated, roster, panes, actions, localEnvironment, data,
   projectActions, disclosure, selection, updates, isTile, focus }) {
   const { scope, snapshot, refresh } = data
-  useLiveWorkspaceRepository(data, shown, updates)
-  const sources = useSourcesView(data, shown)
+  useLiveWorkspaceRepository(data, shown, updates, focus.runtimeId)
+  // A reused anchor may now point to a different file or URL. Refresh
+  // transcript actions independently of the card and the project metadata.
+  const sources = useSourcesView(data, focus.surface, shown, JSON.stringify([data.key, focus.runtimeId]))
   const runtime = useValue(host.state.focusedSessionId)
   const session = useValue(host.state.focusedStoredSessionId)
   const busy = useValue(host.state.busy)
@@ -549,7 +536,8 @@ function WorkspaceCard({ id, copy, shown, roster, panes, actions, localEnvironme
             }, snapshot.isWorktree ? copy.toMain : copy.toTree))))
 
   return h('aside',
-    { ref: card, id, 'data-hcv-context-card': '', 'aria-label': copy.card, 'aria-hidden': !shown, inert: !shown },
+    { ref: card, id, 'data-hcv-context-card': '', 'aria-label': copy.card, 'aria-hidden': !shown, inert: !shown,
+      [summaryMotionMarker]: animated ? '' : undefined },
     (snapshot?.repo || related.length > 0) ? h(SummarySection, {
       ...disclosure('changes'), kind: 'changes', title: copy.changes, action: projectMenu,
     }, snapshot?.repo && changeRow(snapshot, snapshot.root || cwd, true),
@@ -583,28 +571,49 @@ function CardSlot({ roster, panes, actions, localEnvironment, selection, updates
   const isTile = focus?.view.kind === 'tile'
   const files = useValue(host.paneVisibility('files'))
   const review = useValue(host.paneVisibility('review'))
-  const data = useWorkspaceData(focus?.cwd || '', Boolean(focus), isTile, focus?.owner)
-  const cwd = focus && !isTile && data.scope?.connectionId === 'local' ? data.snapshot?.cwd : ''
-  const actionRevision = useValue(localEnvironment.revision)
-  const [savedActions, setSavedActions] = useState(null)
-  const projectActions = savedActions && savedActions.cwd === cwd ? savedActions.entries : []
   const agents = useValue(panes.visibility.agents)
   const sources = useValue(panes.visibility.sources)
   const changes = useValue(panes.visibility.changes)
   const eligible = Boolean(focus) && !files && !review && !agents && !sources && !changes
-  const roomy = useRoomForCard(eligible)
-  const summaryKey = JSON.stringify([focus?.storedId, focus?.runtimeId, focus?.owner?.profile,
+  const surface = focus?.surface
+  const pane = focus?.pane
+  const roomy = useRoomForCard(eligible ? surface : null, eligible ? pane : null)
+  // A manual close during resume belongs to the same saved primary chat.
+  // This key is only for disclosure, never for looking up workspace data.
+  const disclosureRuntime = focus?.view.kind === 'primary' && focus.runtimeId === null
+    ? focus.storedId : focus?.runtimeId
+  const summaryKey = JSON.stringify([focus?.storedId, disclosureRuntime, focus?.owner?.profile,
     focus?.owner?.connectionId])
   const hiddenFor = useValue(hiddenSummary)
   const open = hiddenFor !== summaryKey
+  const layoutKnown = !eligible || !open || roomy !== null
+  // The titlebar still needs the folder while the card is hidden. Git and sources are only used by a visible card.
+  const data = useWorkspaceData(focus?.cwd || '', Boolean(focus) && layoutKnown, isTile, focus?.owner,
+    !(eligible && open && roomy))
+  const cwd = focus && !isTile && data.scope?.connectionId === 'local' ? data.snapshot?.cwd : ''
+  const actionRevision = useValue(localEnvironment.revision)
+  const [savedActions, setSavedActions] = useState(null)
+  const projectActions = savedActions && savedActions.cwd === cwd ? savedActions.entries : []
   const [closed, setClosed] = useState(null)
+  const lastToggle = useRef(null)
+  const motion = lastToggle.current
+  const animated = Boolean(motion?.key === summaryKey && motion.surface === surface && motion.pane === pane &&
+    motion.open === open && eligible && roomy)
   const cardId = useId()
 
   useLayoutEffect(() => {
-    if (focus?.surface && (!eligible || roomy !== null)) {
-      setLayout(focus.surface, eligible && roomy && open)
+    if (!animated) lastToggle.current = null
+  }, [animated])
+
+  useLayoutEffect(() => {
+    return () => pane?.removeAttribute(summaryMotionMarker)
+  }, [pane, surface])
+
+  useLayoutEffect(() => {
+    if (pane && (!eligible || roomy !== null)) {
+      setLayout(pane, eligible && roomy && open, animated)
     }
-  }, [focus?.surface, eligible, roomy, open, setLayout])
+  }, [pane, surface, eligible, roomy, open, animated, setLayout])
 
   useEffect(() => {
     if (!cwd) return
@@ -642,11 +651,14 @@ function CardSlot({ roster, panes, actions, localEnvironment, selection, updates
         'aria-expanded': open,
         'aria-controls': cardId,
         'aria-label': open ? copy.hide : copy.show,
-        onClick: () => hiddenSummary.set(open ? summaryKey : null),
+        onClick: () => {
+          lastToggle.current = { key: summaryKey, surface, pane, open: !open }
+          hiddenSummary.set(open ? summaryKey : null)
+        },
       },
       icon('panel'),
     )),
-    h(WorkspaceCard, { id: cardId, copy, shown: open,
+    h(WorkspaceCard, { id: cardId, copy, shown: open, animated,
       roster, panes, actions, localEnvironment, data, projectActions, disclosure, selection, updates, isTile, focus }),
   )
 }
@@ -665,15 +677,19 @@ export function registerWorkspaceCard(ctx, themeName, roster, localEnvironment) 
   const hiddenSummary = atom(null)
   const layoutMarker = 'data-hcv-summary-layout'
   let layoutPane = null
-  function setLayout(surface, shown) {
+  function clearLayout(pane) {
+    pane?.removeAttribute(layoutMarker)
+    pane?.removeAttribute(summaryMotionMarker)
+  }
+  function setLayout(pane, shown, animated) {
     // Route overlays unmount the chat and titlebar. The native pane keeps
     // the layout available for the first frame when the chat returns.
-    const pane = surface.closest('[data-pane-host], [data-tree-group]') || surface
-    if (pane !== layoutPane) layoutPane?.removeAttribute(layoutMarker)
+    if (pane !== layoutPane) clearLayout(layoutPane)
     layoutPane = pane
+    pane.toggleAttribute(summaryMotionMarker, animated)
     pane.toggleAttribute(layoutMarker, shown)
   }
-  ctx.onDispose(() => layoutPane?.removeAttribute(layoutMarker))
+  ctx.onDispose(() => clearLayout(layoutPane))
   const ownsEvent = event => !event.replayed && event.session_id === host.state.focusedSessionId.get() &&
     (!event.connectionId || event.connectionId === host.state.connectionId.get()) &&
     (!event.profile || event.profile === host.state.profile.get())
@@ -701,10 +717,36 @@ export function registerWorkspaceCard(ctx, themeName, roster, localEnvironment) 
   registerSummaryChanges(ctx, scope)
   const surfaces = `${scope} [data-hcv-context-card]`
   const layout = `[${layoutMarker}]`
-  const chat = `${scope} :is([data-chat-surface][data-hcv-summary-focused], ${layout} [data-chat-surface]:not(:is([data-pane-hidden], [hidden]) *))`
+  const motion = `[${summaryMotionMarker}]`
+  const laidOut = `:is(${layout}[data-chat-surface], ${layout} [data-chat-surface]):not([data-pane-hidden], [hidden], :is([data-pane-hidden], [hidden]) *)`
+  const chat = `${scope} :is([data-chat-surface][data-hcv-summary-focused], ${laidOut})`
+  const movingChat = `${chat}:is(${motion}[data-chat-surface], ${motion} [data-chat-surface])`
   const bounds = `${chat} > [data-slot="composer-bounds"]`
   const dock = `${chat} [data-slot="composer-dock"]:not([data-popped-out])`
   const fallback = `${chat} [data-slot="composer-root"]:has(> .composer-fallback-surface)`
+  mountCSS(ctx, 'data-hcv-project-actions-style', `
+${scope} :is([data-hcv-project-actions], [data-hcv-project-actions-menu]) [data-hcv-icon] {
+  display: inline-block;
+  inline-size: 16px;
+  block-size: 16px;
+  flex: 0 0 auto;
+}
+${scope} [data-hcv-project-actions] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding-inline: 6px;
+  border-radius: 8px;
+  color: var(--hcv-muted);
+}
+${scope} [data-hcv-project-actions] [data-hcv-icon="down"] { inline-size: 10px; block-size: 10px; }
+${scope} [data-hcv-project-actions]:is(:hover, [data-state="open"]) {
+  color: var(--hcv-text);
+  background: var(--hcv-hover);
+}
+${scope} [data-hcv-project-actions-menu] { z-index: calc(var(--z-modal-backdrop, 120) - 1); }
+`, { surface: '[data-hcv-project-actions], [data-hcv-project-actions-menu]', retainAfterFirstUse: true })
   const style = document.createElement('style')
   style.dataset.hcvWorkspaceCard = ''
   style.textContent = `
@@ -716,17 +758,22 @@ export function registerWorkspaceCard(ctx, themeName, roster, localEnvironment) 
 ${scope} {
   /* A 300px card in Codex at 90% covers the same screen width at the owner's Hermes zoom. */
   --hcv-summary-width: 280px;
-  --hcv-summary-layout-inset: calc((var(--hcv-summary-width) + 12px) * var(--hcv-summary-progress));
 }
-${scope}:has(${layout}) { --hcv-summary-progress: 1; }
+${scope} ${laidOut}, ${surfaces}[aria-hidden="false"] { --hcv-summary-progress: 1; }
 @media (forced-colors: none) {
   ${chat} {
+    --hcv-summary-layout-inset: calc((var(--hcv-summary-width) + 12px) * var(--hcv-summary-progress));
     --hcv-summary-composer-width: min(var(--composer-width), 100% - var(--hcv-summary-layout-inset) - 2rem);
   }
   /* Codex shifts the transcript inside the full-width scroll container. */
   ${bounds} [data-slot="aui_thread-viewport"] { padding-right: var(--hcv-summary-layout-inset); }
   ${bounds} > .thread-jump-button { left: calc(50% - var(--hcv-summary-layout-inset) / 2); }
   ${bounds} [data-slot="thread-timeline"] { margin-right: max(10px, var(--hcv-summary-layout-inset)); }
+  ${bounds} [data-slot="aui_thread-content"] {
+    --hcv-summary-progress: 0;
+    --hcv-summary-layout-inset: initial;
+    --hcv-summary-composer-width: initial;
+  }
   ${dock}, ${fallback} { left: calc(50% - var(--hcv-summary-layout-inset) / 2); }
   ${dock} { width: calc(var(--hcv-summary-composer-width) + 10px); }
   ${fallback} { width: var(--hcv-summary-composer-width); }
@@ -797,7 +844,7 @@ ${surfaces} .hcv-context-row {
   gap: 12px;
   text-align: start;
 }
-${scope} :is([data-hcv-context-card], [data-hcv-context-toggle], [data-hcv-summary-menu], [data-hcv-project-actions], [data-hcv-project-actions-menu]) [data-hcv-icon] {
+${scope} :is([data-hcv-context-card], [data-hcv-context-toggle], [data-hcv-summary-menu]) [data-hcv-icon] {
   display: inline-block;
   inline-size: 16px;
   block-size: 16px;
@@ -846,33 +893,19 @@ ${scope} [data-hcv-context-toggle] {
   color: var(--hcv-muted);
   flex: 0 0 auto;
 }
-${scope} [data-hcv-project-actions] {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding-inline: 6px;
-  border-radius: 8px;
-  color: var(--hcv-muted);
-}
-${scope} [data-hcv-project-actions] [data-hcv-icon="down"] { inline-size: 10px; block-size: 10px; }
-${scope} [data-hcv-project-actions]:is(:hover, [data-state="open"]) {
-  color: var(--hcv-text);
-  background: var(--hcv-hover);
-}
-${scope} [data-hcv-project-actions-menu] { z-index: calc(var(--z-modal-backdrop, 120) - 1); }
 @media (hover: hover) and (pointer: fine) {
   ${surfaces} button.hcv-context-row:hover:not(:disabled) { color: var(--hcv-text); }
   ${surfaces} button.hcv-context-icon:hover:not(:disabled) { background: var(--hcv-control-hover); color: var(--hcv-text); }
 }
-@media (prefers-reduced-motion: no-preference) {
-  /* The Codex panel travel and the chat inset share one interpolated value. */
-  ${scope} { transition: --hcv-summary-progress ${codex.summaryTime} var(--hcv-enter); }
-  ${scope} [data-hcv-context-card] { transition: visibility 0s; }
-  ${scope} [data-hcv-context-card][aria-hidden="true"] { transition-delay: ${codex.summaryTime}; }
+@media (forced-colors: none) and (prefers-reduced-motion: no-preference) {
+  /* Changing the card with its button animates the panel and its chat.
+     A restored pane already has its inset when the card mounts again. */
+  ${movingChat} { transition: --hcv-summary-progress ${codex.summaryTime} var(--hcv-enter); }
+  ${surfaces}${motion} { transition: --hcv-summary-progress ${codex.summaryTime} var(--hcv-enter), visibility 0s; }
+  ${surfaces}${motion}[aria-hidden="true"] { transition-delay: 0s, ${codex.summaryTime}; }
 }
 `
-  mountStyle(ctx, style, { surface: '[data-tree-group="grp-main"], [data-hcv-context-card], [data-hcv-context-toggle], [data-hcv-project-actions]', retainAcrossChatTabs: true })
+  mountStyle(ctx, style, { surface: '[data-hcv-summary-layout], [data-hcv-context-card], [data-hcv-context-toggle], [data-hcv-summary-menu]', retainAfterFirstUse: true })
   ctx.register({
     id: 'workspace-card',
     area: TITLEBAR_AREAS.right,

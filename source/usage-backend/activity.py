@@ -491,7 +491,12 @@ def _detail(kind, pending_id):
         preview, sources, changes = _skill_preview(rec, operations) if kind == "skills" else _memory_preview(rec, operations)
         if len(preview.encode("utf-8")) > _MAX_TOTAL:
             raise ReviewUnavailable("Предложение слишком большое для полного просмотра")
-        signature = _hash(_scope(), kind, pending_id, version, *[value for path in sorted(sources) for value in (path, sources[path] if sources[path] is not None else b"<missing>")])
+        # _read_source rejects NUL bytes, so a present file can never equal
+        # the absent marker, even if its entire text is literally "<missing>".
+        signature = _hash(_scope(), kind, pending_id, version, *[
+            part for path in sorted(sources)
+            for part in (path, sources[path] if sources[path] is not None else b"\0")
+        ])
         result.update(signature=signature, applicable=not submitted and "creation_issue" not in result,
                       reason=_SUBMITTED_REASON if submitted else None, preview=preview, changes=changes)
         return result, rec, sources

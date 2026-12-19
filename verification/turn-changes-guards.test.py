@@ -1,5 +1,6 @@
 from __future__ import annotations
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,7 +24,9 @@ sys.modules.setdefault('hermes_bootstrap', bootstrap)
 
 class NamespaceGuardTest(unittest.TestCase):
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp(prefix='fixture-', dir=BASE)).resolve()
+        fixture = tempfile.TemporaryDirectory(prefix='hcv-guard-')
+        self.addCleanup(fixture.cleanup)
+        self.root = Path(fixture.name).resolve()
         self.repo = self.root / 'repo'
         self.repo.mkdir()
         self.home = self.root / 'profile'
@@ -87,8 +90,24 @@ class NamespaceGuardTest(unittest.TestCase):
             turns = self.collect(rows)
         self.assertFalse(mod._public(turns[0], 'child', 'parent')['canApply'])
 
-    def test_local_occurrence_proof_allows_actual_saved_patch_undo(self):
+    def test_local_occurrence_without_fingerprints_is_display_only(self):
         turns = self.collect(self.rows(tool_meta=self.timeline()))
+        value = mod._public(turns[0], 'child', 'parent')
+        self.assertFalse(value['canApply'])
+        self.assertIn('-before\n+after\n', value['unifiedDiff'])
+        with patch.object(mod, '_read_turns', return_value=turns), self.assertRaises(mod.HTTPException) as error:
+            mod.apply_turn_changes({'scope': value['scope'], 'sessionId': 'child', 'parentId': 'parent',
+                'snapshotId': value['snapshotId'], 'revision': 0, 'action': 'undo'})
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(self.local_file.read_bytes(), b'after\n')
+
+    def test_local_occurrence_proof_allows_actual_saved_patch_undo(self):
+        metadata = self.timeline()
+        metadata["hcv_file_changes"] = {**metadata["hcv_timeline"], "diff": self.local_patch, "files": [{
+            "path": self.local_file.as_posix(), "operation": "update",
+            "beforeSha256": hashlib.sha256(b"before\n").hexdigest(),
+            "afterSha256": hashlib.sha256(b"after\n").hexdigest()}]}
+        turns = self.collect(self.rows(tool_meta=metadata))
         self.assertTrue(mod._public(turns[0], 'child', 'parent')['canApply'])
         with patch.object(mod, '_read_turns', return_value=turns):
             value = mod.turn_changes('child', 'parent')['turns'][0]

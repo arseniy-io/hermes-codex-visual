@@ -330,7 +330,11 @@ export function registerChatImages(ctx, active) {
         ${gallery}, ${body}, ${dialog}[data-state], ${active} ${scrim}:has(+ ${nativeDialog}${enhanced}) { animation: none; }
       }
     }
-  `, chatStyles)
+  `, {
+    surface: [attachments, imageList, '[data-slot="aui_markdown-image"]', '[data-slot="aui_generated-image"]',
+      enhanced, analysis, analysisGroup].join(', '),
+    retainAfterFirstUse: true,
+  })
 
   const marked = new Set()
   const pending = new Set()

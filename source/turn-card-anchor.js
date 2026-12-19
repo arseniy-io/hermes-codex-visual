@@ -33,3 +33,34 @@ export function placeSavedTurnCard(card, anchor) {
     if (card.nextSibling !== footer) anchor.insertBefore(card, footer)
   } else if (card.parentElement !== anchor) anchor.append(card)
 }
+
+// Keep one notice in the mounted transcript, outside message text and copy.
+export function savedHistoryNotice(surface, previous, reason, lang) {
+  const turn = reason && [...surface.querySelectorAll('[data-slot="aui_turn-pair"]')].at(-1)
+  if (!turn) { previous?.remove(); return null }
+  const node = previous || surface.ownerDocument.createElement('p')
+  if (!previous) {
+    node.setAttribute('role', 'status')
+    node.setAttribute('data-hcv-turn-history-generated', '')
+    node.setAttribute('data-hcv-saved-history-notice', '')
+    node.setAttribute('data-markdown-copy', 'exclude')
+    // Hermes restores the distance from the bottom. Keep a late notice in
+    // the existing 32px clearance below the last positioned turn. Adding a
+    // flex row here would shift the first visible frame on every return.
+    Object.assign(node.style, {
+      position: 'absolute', insetBlockStart: '100%', insetInline: '0',
+      margin: '4px 0 0', fontSize: '12px', lineHeight: '20px',
+      whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+    })
+  }
+  const ru = lang === 'ru'
+  const label = reason === 'limit'
+    ? ru ? 'История слишком большая. Сохранённые правки недоступны.' : 'History is too large. Saved changes are unavailable.'
+    : ru ? 'Не удалось загрузить все сведения о правках.' : 'Some saved changes could not be loaded.'
+  if (node.textContent !== label) {
+    node.textContent = label
+    node.title = label
+  }
+  if (node.parentElement !== turn) turn.append(node)
+  return node
+}

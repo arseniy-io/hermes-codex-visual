@@ -19,6 +19,10 @@ __pycache__/
 /verification/capture-*/
 /verification/synthetic-*/
 /verification/test-runtime-pin.json
+/verification/turn-control-core/manifest.json
+/verification/turn-control-core/frozen.json
+/verification/turn-control-core/REPORT.md
+/verification/turn-control-core/test-result.json
 /verification/*.py
 !/verification/isolated-chat-limit.py
 !/verification/isolated-chat-limit.test.py
@@ -27,6 +31,12 @@ __pycache__/
 !/verification/release-batch.test.py
 !/verification/release-workflow.test.py
 !/verification/focus-guard.test.py
+!/verification/performance_history.test.py
+!/verification/release-desktop.test.py
+!/verification/focus-routes.test.py
+!/verification/turn-changes-interruption.test.py
+!/verification/run-performance.test.py
+!/verification/stream-window.py
 !/verification/isolated-gateway-cleanup.test.py
 !/verification/test_runtime_diagnostic.py
 !/verification/audit_isolated_gateway.py
@@ -37,6 +47,7 @@ __pycache__/
 !/verification/activity-*.py
 /docs/*
 !/docs/development.md
+!/docs/performance-baselines.json
 !/docs/parallel-release-workflow.md
 !/docs/release-0.15.87.md
 !/docs/release-0.15.89.md

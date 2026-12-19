@@ -1,6 +1,18 @@
 import { useEffect, useState } from 'react'
 import { host, useValue } from '@hermes/plugin-sdk'
-import { readFocusedSession } from './sidebar-session-state.js'
+import { readFocusedSession, watchFocusedSession } from './sidebar-session-state.js'
+
+// A runtime confirmation may update the existing primary chat, but it
+// cannot transfer ownership to another pane, view, profile or connection.
+function readConfirmation(previous, runtime) {
+  const live = readFocusedSession({ state: host.state })
+  if (!live || live.view !== previous.view || live.view.kind !== 'primary' ||
+      live.surface !== previous.surface || live.storedId !== previous.storedId ||
+      live.runtimeId !== runtime || live.owner.connectionId !== previous.owner.connectionId ||
+      live.owner.profile !== previous.owner.profile ||
+      (live.surface.closest('[data-pane-host], [data-tree-group]') || live.surface) !== previous.pane) return null
+  return { ...live, pane: previous.pane }
+}
 
 // Only a single visible native SessionView with an established owner may drive
 // the card. A stale snapshot disappears as soon as the host changes focus.
@@ -10,28 +22,25 @@ export function useFocusedWorkspace(markSurface = false) {
   const sdkOwner = useValue(host.state.focusedSessionOwner)
   const [snapshot, setSnapshot] = useState(null)
   useEffect(() => {
-    let current = null, stops = [], frame = 0, alive = true
+    let frame = 0, alive = true
     const schedule = () => { if (alive && !frame) frame = requestAnimationFrame(sync) }
-    const detach = () => { for (const stop of stops) stop(); stops = [] }
+    const focus = watchFocusedSession({ state: host.state, schedule })
     function sync() {
       frame = 0
-      const next = readFocusedSession({ state: host.state })
+      const next = focus.read()
       const safe = next?.surface.closest('[inert]') ? null : next
-      if (safe?.view !== current?.view) {
-        detach()
-        if (safe) stops = [safe.view.$storedId, safe.view.$runtimeId, safe.view.$cwd, safe.view.$messagesEmpty]
-          .map(store => store.listen(schedule))
-      }
-      current = safe
-      setSnapshot(previous => previous?.view === safe?.view && previous?.surface === safe?.surface &&
+      const pane = safe?.surface.closest('[data-pane-host], [data-tree-group]') || safe?.surface
+      setSnapshot(previous => previous?.view === safe?.view && previous?.surface === safe?.surface && previous?.pane === pane &&
         previous?.storedId === safe?.storedId && previous?.runtimeId === safe?.runtimeId &&
         previous?.cwd === safe?.cwd && previous?.empty === safe?.empty &&
         previous?.owner?.connectionId === safe?.owner?.connectionId && previous?.owner?.profile === safe?.owner?.profile
-        ? previous : safe)
+        ? previous : safe && { ...safe, pane })
     }
     const observer = new MutationObserver(records => {
       if (records.some(record => {
         const target = record.target instanceof Element ? record.target : record.target.parentElement
+        // The text of a message cannot mount or reparent the native chat that owns it.
+        if (target?.closest('[data-slot="aui_thread-content"]')) return false
         if (record.type === 'attributes') return target && (target.matches('[data-chat-surface]') || target.querySelector('[data-chat-surface]'))
         return [...record.addedNodes, ...record.removedNodes].some(node => node instanceof Element &&
           (node.matches('[data-chat-surface]') || node.querySelector('[data-chat-surface]')))
@@ -39,15 +48,24 @@ export function useFocusedWorkspace(markSurface = false) {
     })
     observer.observe(document.body, { subtree: true, childList: true, attributes: true,
       attributeFilter: ['hidden', 'inert', 'data-pane-hidden'] })
-    const storeStops = [host.state.focusedStoredSessionId, host.state.focusedSessionId,
-      host.state.focusedSessionOwner, host.state.connectionId, host.state.profile]
-      .filter(store => typeof store?.listen === 'function').map(store => store.listen(schedule))
     schedule()
-    return () => { alive = false; if (frame) cancelAnimationFrame(frame); observer.disconnect(); detach(); storeStops.forEach(stop => stop()) }
+    return () => { alive = false; if (frame) cancelAnimationFrame(frame); observer.disconnect(); focus.dispose() }
   }, [])
-  const current = snapshot && snapshot.storedId === selected && snapshot.runtimeId === runtime &&
+  const sameSession = snapshot && snapshot.storedId === selected &&
     (!sdkOwner || sdkOwner.connectionId === snapshot.owner.connectionId && sdkOwner.profile === snapshot.owner.profile)
-    ? snapshot : null
+  const confirming = markSurface && sameSession && sdkOwner && selected && runtime === selected &&
+    snapshot.runtimeId === null && snapshot.view.kind === 'primary'
+  const current = confirming ? readConfirmation(snapshot, runtime)
+    : sameSession && snapshot.runtimeId === runtime ? snapshot : null
+
+  // The titlebar and chat may commit in separate React roots. Request a
+  // normal render for this handoff only, so readConfirmation also checks
+  // the host's pending view update. A microtask can run before that update.
+  const provisional = confirming && Boolean(current)
+  const [, recheck] = useState(0)
+  useEffect(() => {
+    if (provisional) recheck(value => value + 1)
+  }, [provisional, snapshot, runtime])
   useEffect(() => {
     if (!markSurface || !current?.surface) return
     const surface = current.surface

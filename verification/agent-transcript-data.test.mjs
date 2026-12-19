@@ -193,3 +193,13 @@ test('a skill invocation hides the embedded skill body using the native exact ma
   const [block] = agentTranscriptBlocks([{ role: 'user', content: '[IMPORTANT: The user has invoked the "work" skill. The full skill content is loaded below.]\nSECRET SKILL BODY\nThe user has provided the following instruction alongside the skill invocation: check files' }])
   assert.equal(block.text, '/work check files')
 })
+
+test('a malformed row or tool entry cannot hide the rest of a saved agent reply', () => {
+  const assistant = { role: 'assistant', content: 'Working', tool_calls: [null, 'bad', call('t', 'terminal')] }
+  const done = { role: 'assistant', content: 'Finished' }
+  const blocks = agentTranscriptBlocks([assistant, result('t', 'ok'), done])
+  assert.deepEqual(blocks.map(row => row.kind), ['assistant', 'tools', 'assistant'])
+  assert.deepEqual(blocks[1].parts.map(part => part.outputText), ['ok'])
+  assert.equal(blocks[2].text, 'Finished')
+  assert.deepEqual(mergeAgentTranscript([assistant], [null, done]), [assistant, done])
+})

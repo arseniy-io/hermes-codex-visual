@@ -85,7 +85,7 @@ export function registerChatFileLinks(ctx, active, candidate) {
       ${linkCSS} { color: LinkText; forced-color-adjust: none; }
       ${linkCSS}:focus-visible, ${secondaryCSS}:focus-visible { outline-color: Highlight; }
     }
-  `, chatStyles)
+  `, { surface: '[data-hcv-file-reference]', retainAfterFirstUse: true })
 
   const pending = new Set()
   let frame = 0

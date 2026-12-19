@@ -31,6 +31,36 @@ def change(path, before, after):
     return {'path': path, 'before': encode(before), 'after': encode(after)}
 
 
+class ProofCleanupTest(unittest.TestCase):
+    def test_brief_file_lock_preserves_the_original_build_failure(self):
+        cleanup = tempfile.TemporaryDirectory.cleanup
+        attempts = []
+
+        def unlock_after_one_attempt(directory):
+            attempts.append(directory.name)
+            if len(attempts) == 1:
+                raise PermissionError('esbuild.exe in use')
+            cleanup(directory)
+
+        with tempfile.TemporaryDirectory() as state:
+            with mock.patch.object(build.TemporaryDirectory, 'cleanup', unlock_after_one_attempt):
+                with self.assertRaisesRegex(build.BuildError, 'ZIP SHA-256 changed'):
+                    with build._proof_directory(state) as proof:
+                        raise build.BuildError('ZIP SHA-256 changed')
+            self.assertEqual(attempts, [str(proof), str(proof)])
+            self.assertFalse(proof.exists())
+
+    def test_permanent_file_lock_is_reported(self):
+        with mock.patch.object(build, 'TemporaryDirectory') as directory, \
+                mock.patch.object(build.time, 'sleep') as sleep:
+            directory.return_value.name = 'state/prove-test'
+            directory.return_value.cleanup.side_effect = PermissionError('locked')
+            with self.assertRaisesRegex(PermissionError, 'locked'):
+                with build._proof_directory('state'):
+                    pass
+            self.assertEqual(sleep.call_count, 4)
+
+
 class QueueBuildTest(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='hcv-queue-build-')
@@ -139,6 +169,23 @@ class QueueBuildTest(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, output, '')
         return subprocess.CompletedProcess(args, 0, '', '')
 
+    def test_queue_verifies_the_required_renderer_steps_from_the_selected_inputs(self):
+        for name in (*wf.RENDERER_UPDATE_TESTS, wf.STREAM_FOLLOW_SOURCE, wf.STREAM_FOLLOW_TEST):
+            self.put(name, b'// candidate fixture\n')
+        self.base = self.capture()
+        receipt = self.run_candidate(self.item('renderer', change(SOURCE, TEXT, TEXT + b'new\n')))
+        workspace = Path(receipt['workspace'])
+        path = Path(receipt['journal'])
+        report = wf.read_json(path)
+        self.assertIn(['fake-node', '--test', wf.STREAM_FOLLOW_TEST], self.calls)
+        self.assertEqual([step['name'] for step in report['steps']][4:8],
+                         ['renderer-updates', 'chat-stream-follow', 'visual-assets', 'package'])
+        report['steps'] = [step for step in report['steps'] if step['name'] != 'chat-stream-follow']
+        wf.write_json(path, report)
+        with self.assertRaisesRegex(build.BuildError, 'Verification step log is incomplete'):
+            build._verified_outputs(workspace, receipt['version'], receipt['checks'], report,
+                                    inputs=wf.project_inputs(workspace))
+
     def test_base_is_canonical_idempotent_and_rejects_replacements(self):
         fingerprint = build.fingerprint(self.project)
         self.assertEqual(fingerprint['id'], wf.inputs_hash(wf.project_inputs(self.project)))
@@ -198,6 +245,44 @@ class QueueBuildTest(unittest.TestCase):
         self.assertEqual(wf.project_inputs(workspace), wf.project_inputs(tree))
 
     @unittest.skipUnless(shutil.which('git'), 'requires Git merge-file')
+    def test_shared_line_is_kept_until_its_last_owner_withdraws_it(self):
+        path = 'source/shared.js'
+        before = b'const ok = A || B\n' + b'// pad\n' * 13 + b'run()\n'
+        self.put(path, before)
+        self.base = self.capture()
+        common = before.replace(b'A || B', b'A || X || B')
+        both = common.replace(b'run()', b'run(X)')
+        first = self.item('a', change(path, before, common))
+        peer = self.item('b', change(path, before, both), checks=['zoom-banner'])
+        self.put(path, both)
+        installed = self.capture()
+        second = self.item('a', revision=2, installed=first)
+        selection = dict(self.select(second, base=installed), owners=[peer])
+        _, values, checks, _ = build._combine(self.storage, selection, self.state)
+        self.assertEqual(values[path], both)
+        self.assertIn('zoom-banner', checks)
+        last = self.item('b', revision=2, installed=peer)
+        _, values, _, _ = build._combine(self.storage, self.select(last, base=installed), self.state)
+        self.assertEqual(values[path], before)
+
+    def test_hanging_command_or_inherited_pipe_releases_builder(self):
+        import subprocess
+        import os
+        import sys
+        sleep = 'import time; time.sleep(30)'
+        holder = f'import subprocess,sys;subprocess.Popen([sys.executable,"-c",{sleep!r}])'
+        other = subprocess.Popen([sys.executable, '-c', sleep])
+        try:
+            for body in (sleep, holder):
+                with self.assertRaisesRegex(build.BuildError, 'timed out'):
+                    build._bounded_command([sys.executable, '-c', body], self.project, os.environ, timeout=.5)
+                self.assertIsNone(other.poll())
+                result = build._bounded_command([sys.executable, '-c', 'print(42)'], self.project, os.environ)
+                self.assertEqual(result.stdout.strip(), '42')
+        finally:
+            other.terminate()
+            other.wait(timeout=5)
+
     def test_installed_revision_uses_previous_after_and_reverts_omitted_paths(self):
         one = TEXT.replace(b'alpha', b'installed')
         current = one.replace(b'end', b'other')
@@ -374,16 +459,13 @@ class QueueBuildTest(unittest.TestCase):
         self.assertEqual(archive.read_bytes(), archive_bytes)
         self.assertEqual(output.read_bytes(), output_bytes)
 
-    def test_recover_prepared_requires_exact_selection_and_untampered_proof(self):
+    def test_default_preparation_is_focused_and_recovery_rechecks_log_and_mode(self):
+        import release_queue as queue
         self.put_fixture_esbuild()
-        selection = self.select(self.item('released', change(SOURCE, TEXT, b'after')))
-        tree = build.load_base(self.storage, self.base['id'])
-        values = {name: (tree / name).read_bytes() for name in wf.project_inputs(tree)}
-        values[SOURCE] = b'after'
-        build._set_version(values, '1.2.4')
-        selection['reviewed_inputs_sha256'] = wf.inputs_hash(build._file_hashes(values))
+        selection = self.select(self.item('focused', change(SOURCE, TEXT, b'after')))
 
         def fixture_runner(args, workspace, env):
+            self.assertNotIn(wf.PERFORMANCE_RUNNER, args)
             if args[0] == 'queue-manifest-command':
                 args = ['fake-npm', *args[1:]]
             return self.runner(args, workspace, env)
@@ -392,12 +474,88 @@ class QueueBuildTest(unittest.TestCase):
                 mock.patch.object(wf, 'tool', side_effect={'node': 'fake-node', 'pwsh': 'fake-pwsh'}.__getitem__):
             receipt = build.prepare(self.project, self.state, selection, '1.2.4')
         self.assertFalse(receipt['test_only'])
+        self.assertNotIn('chat_stream_performance', receipt)
+        self.assertEqual(receipt['verification_mode'], 'focused')
+        record = dict(key=selection['key'], state='ready', details=receipt)
+        journal = Path(receipt['journal'])
+        report = wf.read_json(journal)
+        self.assertEqual(report['steps'][-1]['name'], 'focus-command-palette')
+        self.assertNotIn(wf.PERFORMANCE_STEP, [step['name'] for step in report['steps']])
+        self.assertTrue(report['branch_evidence']['command-palette']['confirmed'])
+        self.assertEqual(build.recover_prepared(self.state, selection, '1.2.4'), receipt)
+        self.assertIsNone(build.recover_prepared(self.state, dict(selection, full_performance=True), '1.2.4'))
+        self.assertEqual(queue.checked_archive(self.state, record, selection), receipt)
+        peer = dict(task_id='shared-owner', checks=['command-palette'])
+        shared = dict(receipt, task_checks={**receipt['task_checks'], 'shared-owner': peer['checks']})
+        shared_record = dict(record, details=shared)
+        self.assertEqual(queue.checked_archive(self.state, shared_record, dict(selection, owners=[peer])), shared)
+        with self.assertRaisesRegex(queue.QueueError, 'missing one or more requested scenarios'):
+            queue.checked_archive(self.state, shared_record, selection)
+        with self.assertRaisesRegex(queue.QueueError, 'missing one or more requested scenarios'):
+            queue.checked_archive(self.state, shared_record, dict(selection, owners=[dict(peer, checks=['zoom-banner'])]))
+        with self.assertRaisesRegex(queue.QueueError, 'missing one or more requested scenarios'):
+            queue.checked_archive(self.state, dict(record, details=dict(receipt, checks=[])), selection)
+        with self.assertRaises(build.BuildError):
+            build.focused_receipt(dict(receipt, chat_stream_performance={}))
+        with self.assertRaises(build.BuildError):
+            build.focused_receipt(dict(receipt, verification_mode='other'))
+        plain = dict(receipt)
+        del plain['verification_mode']
+        self.assertFalse(build.focused_receipt(plain))
+        with self.assertRaises(build.BuildError):
+            queue.checked_archive(self.state, dict(record, details=plain), selection)
+        (journal.parent / report['steps'][-1]['log']).write_bytes(b'tampered')
+        self.assertIsNone(build.recover_prepared(self.state, selection, '1.2.4'))
+        with self.assertRaisesRegex(build.BuildError, 'log is invalid'):
+            queue.checked_archive(self.state, record, selection)
+
+    def test_recover_prepared_requires_exact_selection_and_untampered_proof(self):
+        self.put_fixture_esbuild()
+        selection = self.select(self.item('released', change(SOURCE, TEXT, b'after')))
+        selection['full_performance'] = True
+        tree = build.load_base(self.storage, self.base['id'])
+        values = {name: (tree / name).read_bytes() for name in wf.project_inputs(tree)}
+        values[SOURCE] = b'after'
+        build._set_version(values, '1.2.4')
+        selection['reviewed_inputs_sha256'] = wf.inputs_hash(build._file_hashes(values))
+
+        reference = b'approved reference ZIP fixture'
+        reference_hash = wf.digest(reference)
+        reference_archive = self.state / 'archives' / (reference_hash + '.zip')
+        reference_archive.parent.mkdir()
+        reference_archive.write_bytes(reference)
+        selection['base'].update(archive=str(reference_archive), archive_sha256=reference_hash)
+        performance_proof = {'reference_sha256': reference_hash, 'warm_samples_per_mode': 20}
+        for isolated_probe in (mock.patch.object(wf, 'performance_evidence', return_value=performance_proof),
+                               mock.patch.object(wf, 'require_performance_runner')):
+            isolated_probe.start()
+            self.addCleanup(isolated_probe.stop)
+
+        def fixture_runner(args, workspace, env):
+            if args[0] == 'queue-manifest-command':
+                args = ['fake-npm', *args[1:]]
+            if wf.PERFORMANCE_RUNNER in args:
+                self.assertEqual(args[args.index('-Samples') + 1], '11')
+                self.assertEqual(args[args.index('-ReferenceSha256') + 1], reference_hash)
+                candidate = Path(args[args.index('-CandidateZip') + 1])
+                self.assertEqual(args[args.index('-CandidateSha256') + 1], wf.digest(candidate.read_bytes()))
+                return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
+            return self.runner(args, workspace, env)
+
+        with mock.patch.object(build, '_run_command', fixture_runner), \
+                mock.patch.object(wf, 'tool', side_effect={'node': 'fake-node', 'pwsh': 'fake-pwsh'}.__getitem__):
+            receipt = build.prepare(self.project, self.state, selection, '1.2.4')
+        self.assertFalse(receipt['test_only'])
+        self.assertEqual(receipt['chat_stream_performance'], performance_proof)
+        self.assertEqual(receipt['verification_mode'], 'full')
 
         def recover(request=selection, version='1.2.4'):
             return build.recover_prepared(self.state, request, version)
 
-        with mock.patch.object(wf, 'command', side_effect=AssertionError('recovery must not run build tools')):
+        with mock.patch.object(build, '_bounded_command', side_effect=AssertionError('recovery must not run build tools')):
             self.assertEqual(recover(), receipt)
+            with mock.patch.object(wf, 'performance_evidence', side_effect=wf.WorkflowError('desktop changed')):
+                self.assertIsNone(recover())
             different_review = dict(selection, reviewed_inputs_sha256='0' * 64)
             self.assertIsNone(recover(different_review))
             self.assertIsNone(recover(version='1.2.5'))
@@ -430,7 +588,7 @@ class QueueBuildTest(unittest.TestCase):
             (temporary / 'fixture.txt').write_text('fixture', encoding='utf-8')
             return subprocess.CompletedProcess(args, 0, '', '')
         with mock.patch.dict(os.environ, {'LOCALAPPDATA': str(self.state)}), \
-                mock.patch.object(wf, 'command', side_effect=command):
+                mock.patch.object(build, '_bounded_command', side_effect=command):
             result = build._run_command(['fixture'], self.project / ('deep-' * 20), {'PYTHONPATH': 'must-be-removed'})
         self.assertEqual(result.returncode, 0)
         self.assertNotIn('PYTHONPATH', seen)
@@ -444,7 +602,7 @@ class QueueBuildTest(unittest.TestCase):
             (Path(env['TEMP']) / 'failure.txt').write_text('diagnostic', encoding='utf-8')
             return subprocess.CompletedProcess(args, 1, '', 'fixture failure')
         with mock.patch.dict(os.environ, {'LOCALAPPDATA': str(self.state)}), \
-                mock.patch.object(wf, 'command', side_effect=command):
+                mock.patch.object(build, '_bounded_command', side_effect=command):
             result = build._run_command(['fixture'], self.project, {})
         self.assertEqual(result.returncode, 1)
         self.assertEqual((Path(seen['TEMP']) / 'failure.txt').read_text(encoding='utf-8'), 'diagnostic')

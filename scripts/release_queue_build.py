@@ -12,6 +12,7 @@ isolation protects project outputs and assumes trusted code and dependencies.
 """
 
 import base64
+from contextlib import contextmanager
 from functools import wraps
 import json
 import os
@@ -22,6 +23,7 @@ import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory, mkdtemp
+import time
 from uuid import uuid4
 
 # Integrate beside this trusted module in scripts/. Never import orchestration
@@ -350,6 +352,12 @@ def _combine(storage, selection, run):
     affected = {}
     checked_paths = _path_index(base)
     tasks, checks = {}, []
+    owners = {}
+    for peer in selection.get('owners', []):
+        _, shared = _item(peer, opened)
+        for name, pair in shared.items():
+            owners.setdefault(name, []).append((peer, pair))
+    edits = {}
     for item in entries:
         base_id, changes = _item(item, opened)
         label, task = _task_label(item), item['task_id']
@@ -376,21 +384,49 @@ def _combine(storage, selection, run):
         if not changes and not old:
             raise BuildError(f'Empty release delta for {label}')
         for name in sorted(changes.keys() | old.keys()):
-            previous = affected.get(name, [])
             _index_path(checked_paths, name, label)
             original, desired = changes[name] if name in changes else (old[name][0], old[name][0])
             ancestor = old[name][1] if name in old else original
-            current = values.get(name)
-            other = ', '.join(previous) or f'selected base {selected_id}'
-            if not previous and name in old:
-                other += f' including {_task_label(installed)}'
-            merged = _merge(current, ancestor, desired, label, other, name, run)
-            if merged is None:
-                values.pop(name, None)
-            else:
-                values[name] = merged
-            if merged != current:
-                affected.setdefault(name, []).append(label)
+            edits.setdefault((base_id, name), []).append((label, original, ancestor, desired,
+                                                           installed if name in old else None))
+
+    # Concurrent replacements sharing a base have one combined preimage
+    # and one combined result. Applying their reversals one at a time
+    # would let A remove a line still present in B's next revision.
+    for (_, name), group in edits.items():
+        labels = []
+        original = ancestor = desired = group[0][1]
+        installed = []
+        for label, _, earlier, later, predecessor in group:
+            other = ', '.join(labels)
+            ancestor = _merge(ancestor, original, earlier, label, other, name, run)
+            desired = _merge(desired, original, later, label, other, name, run)
+            if predecessor:
+                installed.append(_task_label(predecessor))
+            labels.append(label)
+        label = ', '.join(labels)
+        if installed and desired != ancestor:
+            # Keep the unselected owners on both sides of the merge.
+            for peer, (before, after) in owners.get(name, []):
+                owner = _task_label(peer)
+                if before != original:
+                    raise BuildError(f'Cannot prove shared edit at {name} between {label} and {owner}')
+                ancestor = _merge(ancestor, before, after, owner, label, name, run)
+                desired = _merge(desired, before, after, owner, label, name, run)
+                checks.extend(peer['checks'])
+                tasks[peer['task_id']] = peer['checks']
+        current = values.get(name)
+        previous = affected.get(name, [])
+        other = ', '.join(previous) or f'selected base {selected_id}'
+        if not previous and installed:
+            other += ' including ' + ', '.join(installed)
+        merged = _merge(current, ancestor, desired, label, other, name, run)
+        if merged is None:
+            values.pop(name, None)
+        else:
+            values[name] = merged
+        if merged != current:
+            affected.setdefault(name, []).extend(labels)
     extra = selection.get('integration_checks', [])
     if not isinstance(extra, list) or any(not isinstance(focus, str) or not BRANCH.fullmatch(focus) for focus in extra):
         raise BuildError('Invalid combined project Focus list')
@@ -459,6 +495,33 @@ def _stage_esbuild(project, workspace, inputs):
     return staged
 
 
+def _bounded_command(args, root, env, *, timeout=900):
+    # Include pipe draining in the deadline. The child may already have
+    # exited while a descendant still holds the writer end of the pipe.
+    try:
+        if workflow.background_check(args):
+            import release_desktop
+            return release_desktop.run(args, root, env, timeout=min(timeout, 600))
+        if os.name == 'nt':
+            import release_queue_live_job
+            return release_queue_live_job.run(args, cwd=root, env=env, startupinfo=None, timeout=timeout)
+        import signal
+        with subprocess.Popen(args, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+                              text=True, encoding='utf-8', errors='replace') as process:
+            try:
+                stdout, stderr = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                raise
+            return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
+    except subprocess.TimeoutExpired as error:
+        raise BuildError(f'Command timed out after {timeout}s: {Path(args[0]).name}') from error
+
+
 def _run_command(args, root, env):
     # Execute the two reviewed npm manifest commands directly. No lifecycle
     # hooks, npm config, dependency installers or network access are needed.
@@ -483,18 +546,18 @@ def _run_command(args, root, env):
     if args[0] == 'queue-manifest-command':
         node = workflow.tool('node')
         if args[1:] == ['run', 'build']:
-            result = workflow.command([node, 'scripts/build.mjs'], root, env)
+            result = _bounded_command([node, 'scripts/build.mjs'], root, env)
         elif args[1:] == ['run', 'check']:
-            result = workflow.command([node, 'scripts/build.mjs', '--check'], root, env)
+            result = _bounded_command([node, 'scripts/build.mjs', '--check'], root, env)
             if result.returncode == 0:
-                syntax = workflow.command([node, '--check', 'plugin.js'], root, env)
+                syntax = _bounded_command([node, '--check', 'plugin.js'], root, env)
                 result.returncode = syntax.returncode
                 result.stdout += syntax.stdout
                 result.stderr += syntax.stderr
         else:
             raise BuildError('Unexpected build manifest command')
     else:
-        result = workflow.command(args, root, env)
+        result = _bounded_command(args, root, env)
     if temp_root is not None:
         if result.returncode == 0:
             # Delete only this invocation's freshly created directory.
@@ -523,6 +586,24 @@ def _file_hashes(values):
     return {name: workflow.digest(data) for name, data in sorted(values.items())}
 
 
+@contextmanager
+def _proof_directory(state):
+    directory = TemporaryDirectory(prefix='prove-', dir=state)
+    try:
+        yield Path(directory.name)
+    finally:
+        # Windows can keep esbuild.exe open briefly after Node exits.
+        # Retry only cleanup of this proof, never the build or the ZIP check.
+        for delay in (0.05, 0.1, 0.2, 0.4, None):
+            try:
+                directory.cleanup()
+                break
+            except PermissionError:
+                if delay is None:
+                    raise
+                time.sleep(delay)
+
+
 @_checked
 def prove_base(project: Path, state: Path, base: dict, archive_sha256: str, *,
                installed_agent_version=None) -> None:
@@ -545,8 +626,8 @@ def prove_base(project: Path, state: Path, base: dict, archive_sha256: str, *,
     if package.get('name') != 'hermes-codex-visual':
         raise BuildError('Invalid base package name')
 
-    with TemporaryDirectory(prefix='prove-', dir=state) as folder:
-        workspace = _workspace(Path(folder), inputs, values)
+    with _proof_directory(state) as folder:
+        workspace = _workspace(folder, inputs, values)
         workflow.require_isolated_workspace(workspace)
         _, agents = workflow.declared_files(workspace, package)
         workflow.build_outputs(workspace, package, agents)
@@ -579,7 +660,41 @@ def prove_base(project: Path, state: Path, base: dict, archive_sha256: str, *,
             lock.change(workspace, 'release', owner, note='isolated base proof finished')
 
 
-def _verified_outputs(workspace, version, checks, result):
+def performance_reference(state, base):
+    expected = _hash(base.get('archive_sha256'), 'previous approved ZIP')
+    if not isinstance(base.get('archive'), str):
+        raise BuildError('The previous approved ZIP is required for chat performance')
+    archive = workflow.plain(Path(base['archive']))
+    if archive != workflow.plain(state / 'archives' / (expected + '.zip')):
+        raise BuildError('The performance reference ZIP is outside approved release storage')
+    if workflow.digest(workflow.regular(archive)) != expected:
+        raise BuildError('The previous approved ZIP changed before the performance check')
+    return archive, expected
+
+
+def verified_performance(workspace, journal, archive_hash, reference_hash, members):
+    known = journal.get('chat_stream_performance')
+    if not isinstance(known, dict):
+        raise BuildError('The ready ZIP lacks its mandatory chat performance proof')
+    checked = workflow.performance_evidence(workspace, workspace / '.local/run/performance',
+                                            archive_hash, reference_hash, members,
+                                            workflow.pinned_test_runtime(workspace))
+    if checked != known:
+        raise BuildError('Chat performance evidence changed after the build')
+    return checked
+
+
+def focused_receipt(receipt):
+    # Receipts that predate the opt-in flag were always required to prove timing.
+    mode = receipt.get('verification_mode', 'full')
+    if mode not in ('focused', 'full'):
+        raise BuildError('Unknown verification mode')
+    if mode == 'focused' and 'chat_stream_performance' in receipt:
+        raise BuildError('A focused receipt cannot claim a full chat performance result')
+    return mode == 'focused'
+
+
+def _verified_outputs(workspace, version, checks, result, *, inputs, reference_hash=None):
     archive = workspace / 'dist' / f'hermes-codex-visual-v{version}-local.zip'
     journal_path = workspace / '.local/run/run.json'
     journal_bytes = workflow.regular(journal_path)
@@ -611,8 +726,12 @@ def _verified_outputs(workspace, version, checks, result):
         if (evidence.get('confirmed') is not True or evidence != workflow.branch_evidence(
                 workspace, focus, evidence.get('evidence_version', ''), module_hash, backend_hash)):
             raise BuildError(f'Focus evidence missing or changed: {focus}')
-    steps = ['build-public', 'check-public', 'build-local', 'check-local', 'visual-assets', 'package']
-    steps += ['focus-' + focus for focus in checks]
+    steps = workflow.verification_steps(inputs, checks, reference_hash is not None)
+    performance = None
+    if reference_hash is not None:
+        performance = verified_performance(workspace, result, archive_hash, reference_hash, members)
+    elif 'chat_stream_performance' in result:
+        raise BuildError('Unexpected performance proof in a focused verification journal')
     logged = result.get('steps', [])
     if len(logged) != len(steps):
         raise BuildError('Verification step log is incomplete')
@@ -636,8 +755,11 @@ def _verified_outputs(workspace, version, checks, result):
         if workflow.regular(path) != expected:
             raise BuildError(f'Build output differs from verified ZIP: {name}')
         outputs[name] = {'path': str(path), 'sha256': workflow.digest(expected)}
-    return {'archive': str(archive), 'archive_sha256': archive_hash, 'outputs': outputs,
-            'journal': str(journal_path), 'journal_sha256': workflow.digest(journal_bytes)}
+    proof = {'archive': str(archive), 'archive_sha256': archive_hash, 'outputs': outputs,
+             'journal': str(journal_path), 'journal_sha256': workflow.digest(journal_bytes)}
+    if performance is not None:
+        proof['chat_stream_performance'] = performance
+    return proof
 
 
 def _candidate_inputs(storage, selection, version, run):
@@ -657,7 +779,7 @@ def _candidate_inputs(storage, selection, version, run):
 
 
 @_checked
-def _prepare(project, state, selection, version, *, runner, tools=None):
+def _prepare(project, state, selection, version, *, runner, tools=None, enforce_performance=False):
     project = workflow.plain(project)
     state = _separate(project, state)
     version = _version(version)
@@ -672,6 +794,7 @@ def _prepare(project, state, selection, version, *, runner, tools=None):
     run.mkdir()
     try:
         values, inputs, inputs_hash, checks, task_checks = _candidate_inputs(storage, selection, version, run)
+        reference = performance_reference(state, selection['base']) if enforce_performance else None
         workflow.trusted_project_inputs(inputs, _json(values['package.json'], 'package.json'))
         workspace = _workspace(run, inputs, values)
         workflow.unique_focus(workspace, checks)
@@ -685,8 +808,9 @@ def _prepare(project, state, selection, version, *, runner, tools=None):
         lock.change(workspace, 'acquire', owner, task='isolated accumulated release only')
         try:
             result = workflow.build_and_check(workspace, owner, workspace / '.local/run', checks, True,
-                                              runner=runner, tools=tools)
-            proof = _verified_outputs(workspace, version, checks, result)
+                                              runner=runner, tools=tools, performance_reference=reference)
+            proof = _verified_outputs(workspace, version, checks, result, inputs=inputs,
+                                      reference_hash=reference[1] if reference else None)
             for name, expected in dependencies.items():
                 _input_bytes(workspace, name, expected, frozen=True)
         finally:
@@ -696,6 +820,7 @@ def _prepare(project, state, selection, version, *, runner, tools=None):
             raise BuildError('Verified ZIP changed before recording the result')
         receipt_path = run / 'result.json'
         receipt = dict(proof, version=version, checks=checks, task_checks=task_checks, snapshot=saved,
+                       verification_mode='full' if enforce_performance else 'focused',
                        workspace=str(workspace), selection_key=key, selection_sha256=selection_hash,
                        receipt=str(receipt_path), esbuild_sha256=dependencies, test_only=runner is not _run_command)
         workflow.write_json(receipt_path, receipt)
@@ -708,7 +833,8 @@ def _prepare(project, state, selection, version, *, runner, tools=None):
 
 def prepare(project: Path, state: Path, selection: dict, version: str) -> dict:
     """Build the exact selection and return a receipt only with complete proof."""
-    return _prepare(project, state, selection, version, runner=_run_command)
+    return _prepare(project, state, selection, version, runner=_run_command,
+                    enforce_performance=selection.get('full_performance') is True)
 
 
 def _recover_run(run, storage, selection, key, selection_hash, version):
@@ -734,7 +860,13 @@ def _recover_run(run, storage, selection, key, selection_hash, version):
     journal = _json(workflow.regular(workspace / '.local/run/run.json'), 'verification journal')
     if journal.get('inherited_test_flags_sha256') != workflow.test_flag_hashes(os.environ):
         return None
-    proof = _verified_outputs(workspace, version, checks, journal)
+    if focused_receipt(receipt):
+        if selection.get('full_performance'):
+            return None
+        reference_hash = None
+    else:
+        _, reference_hash = performance_reference(storage.parent, selection['base'])
+    proof = _verified_outputs(workspace, version, checks, journal, inputs=inputs, reference_hash=reference_hash)
     if any(receipt.get(name) != value for name, value in proof.items()):
         return None
     dependencies = receipt.get('esbuild_sha256')

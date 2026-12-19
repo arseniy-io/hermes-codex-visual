@@ -1,4 +1,4 @@
-import { chatStyles, mountStyle } from './style-scope.js'
+import { chatStyles, mountCSS, mountStyle } from './style-scope.js'
 import { host } from '@hermes/plugin-sdk'
 import { codexIconStyle, codexMask } from './codex-reference.js'
 import { nativeDraftWorkspaceAction, nativeWorktreeTarget } from './sidebar-recents.js'
@@ -140,8 +140,25 @@ function startNativeMenu(source, anchor, decorate) {
 }
 
 function normalized(path) {
-  const clean = (path || '').replaceAll('\\', '/').replace(/\/+$/, '')
-  return /^[A-Z]:/i.test(clean) ? clean.toLowerCase() : clean
+  if (!path) return ''
+  const clean = path.replaceAll('\\', '/').replace(/\/+$/, '') || '/'
+  return /^[A-Z]:|^\/\//i.test(clean) ? clean.toLowerCase() : clean
+}
+
+function currentProject(catalog, cwd, projectId) {
+  // projects.for_cwd also knows about secondary folders. While it loads,
+  // use the deepest matching root in the entire catalog, before filtering.
+  if (projectId) return catalog.find(row => row.id === projectId)
+  let best, length = 0
+  for (const row of catalog) {
+    const root = normalized(row.path)
+    if (!root || root.length < length) continue
+    const inside = root === '/' ? /^\/(?!\/)/.test(cwd) : cwd.startsWith(root + '/')
+    if (cwd !== root && !inside) continue
+    best = root.length === length ? undefined : row
+    length = root.length
+  }
+  return best
 }
 
 function newDraftBar(form, current, localEnvironment) {
@@ -180,7 +197,10 @@ function newDraftBar(form, current, localEnvironment) {
     opener.setAttribute('aria-haspopup', 'dialog')
     popup.setAttribute('role', 'dialog')
     popup.addEventListener('beforetoggle', (event) => {
-      if (event.newState === 'open') position(popup, opener, end)
+      if (event.newState === 'open') {
+        popup.setAttribute('data-hcv-draft-menu-open', '')
+        position(popup, opener, end)
+      }
     })
     popup.addEventListener('toggle', (event) => {
       opener.setAttribute('aria-expanded', String(event.newState === 'open'))
@@ -373,10 +393,12 @@ function newDraftBar(form, current, localEnvironment) {
       if (focusedPath) search.focus({ preventScroll: true })
       return
     }
-    results.replaceChildren(...list.map(({ label, path }) => {
+    const selected = currentProject(catalog, cwd, worktree.projectId)
+    results.replaceChildren(...list.map(project => {
+      const { label, path } = project
       const row = button('folder', label, () => void selectProject(path)).element
       row.title = path
-      if (cwd && (cwd === normalized(path) || cwd.startsWith(normalized(path) + '/'))) {
+      if (project === selected) {
         row.setAttribute('aria-current', 'true')
         row.append(icon('check'))
       }
@@ -392,7 +414,7 @@ function newDraftBar(form, current, localEnvironment) {
     if (catalogRequest || !canRequest()) return
     const pending = request('projects.tree', { preview_limit: 1 }).then(reply =>
       (reply.projects || []).filter(row => !row.isNoProject && row.label)
-        .map(row => ({ label: row.label, path: row.path || row.repos?.find(repo => repo.path)?.path }))
+        .map(row => ({ id: row.id, label: row.label, path: row.path || row.repos?.find(repo => repo.path)?.path }))
         .filter(row => typeof row.path === 'string' && row.path.trim())
     ).catch(() => catalog ?? null)
     catalogRequest = pending
@@ -516,6 +538,7 @@ function newDraftBar(form, current, localEnvironment) {
       worktreeCwd = cwd
       const knownProject = key === dataScope && catalog?.find(row => normalized(row.path) === normalized(cwd))
       worktree = { label: knownProject?.label || folderLabel, branch: '' }
+      if (key === dataScope && projectMenu.matches(':popover-open')) renderProjects()
     }
     if (key !== dataScope) {
       dataScope = key
@@ -534,11 +557,13 @@ function newDraftBar(form, current, localEnvironment) {
     ])
     if (!activeHere(key) || id !== refreshId) return
     connection = devices.find(row => row.id === active) || connection
+    const previousProject = worktree.projectId
     worktree = {
       label: info?.project?.name || folderLabel,
       branch: info?.branch || '',
       projectId: info?.project?.id,
     }
+    if (previousProject !== worktree.projectId && projectMenu.matches(':popover-open')) renderProjects()
     device.glyph(connection?.kind === 'local' || !connection ? 'laptop' : 'cloud')
     localize()
   }
@@ -575,11 +600,6 @@ function newDraftBar(form, current, localEnvironment) {
 
 function styles(active) {
   const draft = active + ' ' + toolbar
-  const menu = active + ' [data-hcv-draft-menu]'
-  const projectMenu = menu + '[data-hcv-draft-menu="projects"]'
-  const projectSearch = projectMenu + ' [data-hcv-draft-search]'
-  const native = active + ' [data-hcv-draft-native-menu]'
-  const popper = active + ' [data-radix-popper-content-wrapper]:has(> [data-hcv-draft-native-menu])'
   const control = '[data-hcv-draft-button]'
   const label = '[data-hcv-draft-label]'
   const glyph = '[data-hcv-draft-icon]'
@@ -594,6 +614,22 @@ function styles(active) {
     draft + ' ' + glyph + ' { display: inline-block; flex: none; inline-size: 16px; block-size: 16px; }',
     draft + ' > ' + control + ':is(:hover, [aria-expanded="true"]) { background: var(--hcv-composer); }',
     draft + ' > ' + control + ':focus-visible { outline: 2px solid var(--hcv-focus); outline-offset: -2px; }',
+    draft + ' [data-hcv-draft-detail] { margin-inline-start: auto; color: var(--hcv-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
+    draft + ' [data-hcv-draft-branches] p { margin: 0; padding: 7px; color: var(--hcv-muted); }',
+    '}',
+  ].join('\n')
+}
+
+function menuStyles(active) {
+  const menu = active + ' [data-hcv-draft-menu]'
+  const projectMenu = menu + '[data-hcv-draft-menu="projects"]'
+  const projectSearch = projectMenu + ' [data-hcv-draft-search]'
+  const native = active + ' [data-hcv-draft-native-menu]'
+  const popper = active + ' [data-radix-popper-content-wrapper]:has(> [data-hcv-draft-native-menu])'
+  const control = '[data-hcv-draft-button]'
+  const glyph = '[data-hcv-draft-icon]'
+  return [
+    '@media (forced-colors: none) {',
     menu + ', ' + native + ' { box-sizing: border-box; min-inline-size: 0; max-block-size: var(--hcv-draft-max-height, 60vh); overflow: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid transparent; border-radius: 16px; background: var(--hcv-menu); box-shadow: 0 0 0 .5px var(--hcv-hairline), 0 8px 16px -4px #0000001f; color: var(--hcv-text); font: 13px/20px var(--hcv-ui-font); }',
     ...Object.entries(menuWidths).map(([kind, width]) =>
       menu + '[data-hcv-draft-menu="' + kind + '"]' + (kind === 'device' ? ', ' + native : '') +
@@ -604,7 +640,6 @@ function styles(active) {
     menu + ' ' + control + ':disabled { color: var(--hcv-muted); opacity: .55; cursor: default; background: transparent; }',
     menu + ' ' + control + ' > ' + glyph + '[data-hcv-draft-icon="check"] { margin-inline-start: auto; }',
     active + ' [data-hcv-draft-menu-heading] { min-block-size: 28px; display: flex; align-items: center; padding-inline: 8px; color: var(--hcv-muted); }',
-    draft + ' [data-hcv-draft-detail] { margin-inline-start: auto; color: var(--hcv-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
     // Codex Desktop: ZZgR menu input and bqtn separator used by Rvqv.
     projectMenu + ' { max-block-size: min(350px, var(--hcv-draft-max-height, 60vh)); border: 0; border-radius: var(--hcv-dropdown-radius); background: var(--hcv-dropdown-background); color: var(--hcv-dropdown-text); font: 430 13px/calc(1.25 / .875) var(--hcv-ui-font); box-shadow: var(--hcv-dropdown-shadow); }',
     projectMenu + ' [data-hcv-draft-search-row] { display: flex; align-items: center; gap: 6px; padding: 5px 8px; color: var(--hcv-dropdown-muted); }',
@@ -619,7 +654,6 @@ function styles(active) {
     '}',
     projectMenu + ' [data-hcv-draft-projects] { max-block-size: min(40vh, 230px); overflow-y: auto; overscroll-behavior: contain; }',
     projectMenu + ' [data-hcv-draft-projects] p { margin: 0; padding: 8px; color: var(--hcv-dropdown-muted); }',
-    draft + ' [data-hcv-draft-branches] p { margin: 0; padding: 7px; color: var(--hcv-muted); }',
     native + ' [role^="menuitem"] { padding: 0 8px; }',
     native + ' [role^="menuitem"] > span:first-child { gap: 6px; }',
     native + ' [data-slot="dropdown-menu-separator"] { margin-inline: 8px; }',
@@ -641,7 +675,11 @@ export function registerDraftSetup(ctx, active, localEnvironment) {
   const contrast = matchMedia('(forced-colors: none)')
   const sheet = node('style', { 'data-hcv-draft-setup-style': '' })
   sheet.textContent = styles(active)
-  mountStyle(ctx, sheet, chatStyles)
+  mountStyle(ctx, sheet, { surface: toolbar, retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-draft-menu-style', menuStyles(active), {
+    surface: '[data-hcv-draft-menu-open], [data-hcv-draft-native-menu]',
+    retainAfterFirstUse: true,
+  })
   let form
   let bar
   let frame = 0
@@ -664,7 +702,8 @@ export function registerDraftSetup(ctx, active, localEnvironment) {
   const queue = () => { if (!frame) frame = requestAnimationFrame(update) }
   const observer = new MutationObserver(records => {
     const selector = [primary, formSelector, '[data-slot="aui_thread-content"]', '[data-slot="aui_message-group"]'].join(', ')
-    if (records.some(({ target, addedNodes, removedNodes }) => target === root ||
+    if (records.some(({ target, attributeName, addedNodes, removedNodes }) => target === root ||
+      (attributeName === 'data-popped-out' && target.matches('form[data-slot="composer-root"]')) ||
       [...addedNodes, ...removedNodes].some(node => node instanceof Element &&
         (node.matches(selector) || node.querySelector(selector))))) queue()
   })

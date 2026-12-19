@@ -1,4 +1,4 @@
-import { turnChangesTitle, syncTurnChangesSpinner, canReconcileTurnChange } from './turn-changes-card.js'
+import { turnChangesTitle, syncTurnChangesSpinner, canReconcileTurnChange, turnChangeAction, turnChangeResult } from './turn-changes-card.js'
 import { anchorTurnCard } from './turn-card-scroll.js'
 
 const attr = (node, name, value) => {
@@ -56,20 +56,19 @@ export function createTurnChangesCard(initial) {
   apply.addEventListener('click', async event => {
     event.stopPropagation()
     const snapshot = config.snapshot, state = currentState()
-    if (pending || !sameOwner() || !config.onApply || !snapshot.canApply || state.status !== 'ready') return
-    const action = state.nextAction || 'undo'
+    const { action, enabled } = turnChangeAction(state)
+    if (pending || !sameOwner() || !config.onApply || !enabled) return
     const requestGeneration = generation
     pending = true
     render()
     try {
-      const outcome = await config.onApply({ ...snapshot, revision: state.revision, nextAction: action }, action)
+      const outcome = await config.onApply({ ...snapshot, revision: state.revision, nextAction: state.nextAction }, action)
       if (!sameOwner() || requestGeneration !== generation) return
-      local = { ...outcome, snapshotId: snapshot.snapshotId,
-        status: outcome.status === 'success' || outcome.status === 'failed' ? 'ready' : outcome.status }
+      local = turnChangeResult(state, action, outcome)
       config.onResult?.(outcome, action)
     } catch (error) {
       if (sameOwner() && requestGeneration === generation) {
-        local = { ...state, snapshotId: snapshot.snapshotId, status: 'unknown' }
+        local = turnChangeResult(state, action, null)
         config.onError?.(error, action)
       }
     } finally {
@@ -93,13 +92,13 @@ export function createTurnChangesCard(initial) {
     attr(open, 'disabled', !config.onReview)
     text(review, ru ? 'Просмотреть изменения' : 'View changes')
     attr(review, 'disabled', !config.onReview)
-    const state = currentState(), action = state.nextAction || 'undo'
+    const { action, enabled, label } = turnChangeAction(currentState(), ru)
     attr(apply, 'data-hcv-turn-card-apply', action)
     attr(apply, 'aria-busy', String(pending))
     if (pending && !stopSpinner) stopSpinner = syncTurnChangesSpinner(apply)
     else if (!pending && stopSpinner) { stopSpinner(); stopSpinner = null }
-    attr(apply, 'disabled', pending || !config.onApply || !snapshot.canApply || state.status !== 'ready')
-    text(apply, action === 'undo' ? ru ? 'Отменить' : 'Undo' : ru ? 'Повторно применить' : 'Reapply')
+    attr(apply, 'disabled', pending || !config.onApply || !enabled)
+    text(apply, label)
     if (files.length <= 1) { list.remove(); return }
     if (list.parentElement !== element) element.append(list)
     const shown = expanded ? files : files.slice(0, 3)

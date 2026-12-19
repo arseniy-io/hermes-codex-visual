@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 param(
     [Parameter(Mandatory)][string]$Focus,
     [Parameter(Mandatory)][string]$Plugin,
@@ -26,6 +27,19 @@ $env:HERMES_VISUAL_DESKTOP = Join-Path $hermesTestRoot 'hermes-agent/apps/deskto
 $env:HERMES_VISUAL_FIXTURE_DESKTOP = Join-Path $hermesTestRoot 'source-archive/hermes-agent-main/apps/desktop'
 $env:HERMES_VISUAL_ELECTRON = Join-Path $env:HERMES_VISUAL_DESKTOP 'node_modules/electron/dist/electron.exe'
 $env:HERMES_VISUAL_FIXTURE_PLUGIN = (Resolve-Path -LiteralPath $Plugin).Path
+if ($IsWindows -and $Focus -notin @('chat-stream-performance', 'deep-performance', 'responsiveness')) {
+    $launcher = Join-Path $projectRoot 'scripts/release_desktop.py'
+    if ($env:HCV_FUNCTIONAL_DESKTOP) {
+        & python -I -B $launcher --verify $env:HCV_FUNCTIONAL_DESKTOP
+        if ($LASTEXITCODE -ne 0) { throw 'The test is not isolated from the input desktop.' }
+    } else {
+        $localArgs = @('-Focus', $Focus, '-Plugin', $env:HERMES_VISUAL_FIXTURE_PLUGIN,
+            '-EvidenceVersion', $EvidenceVersion)
+        if ($Hotspots) { $localArgs += '-Hotspots' }
+        & python -I -B $launcher --local (Join-Path $PSHOME 'pwsh.exe') @localArgs
+        exit $LASTEXITCODE
+    }
+}
 $runtimeGuard = Join-Path $projectRoot 'scripts/test_runtime_guard.py'
 $guardBeforeTimer = [System.Diagnostics.Stopwatch]::StartNew()
 $runtimeJson = & python -I -B $runtimeGuard --project $projectRoot

@@ -13,8 +13,8 @@ const cardSource = fs.readFileSync(new URL('../source/turn-changes-card.js', imp
   .replace(/^import[^\n]*\n/gm, '').replace(/^export function /gm, 'function ')
 const domSource = fs.readFileSync(new URL('../source/turn-changes-dom.js', import.meta.url), 'utf8')
   .replace(/^import[^\n]*\n/gm, '').replace(/^export function /gm, 'function ')
-const { TurnChangesCard, turnChangesTitle, syncTurnChangesSpinner, canReconcileTurnChange } = new Function('h', 'useState', 'useEffect', 'useRef', 'codexMask',
-  cardSource + '\nreturn { TurnChangesCard, turnChangesTitle, syncTurnChangesSpinner, canReconcileTurnChange }')(React.createElement, React.useState, React.useEffect, React.useRef, () => '')
+const { TurnChangesCard, turnChangesTitle, syncTurnChangesSpinner, canReconcileTurnChange, turnChangeAction, turnChangeResult } = new Function('h', 'useState', 'useEffect', 'useRef', 'codexMask',
+  cardSource + '\nreturn { TurnChangesCard, turnChangesTitle, syncTurnChangesSpinner, canReconcileTurnChange, turnChangeAction, turnChangeResult }')(React.createElement, React.useState, React.useEffect, React.useRef, () => '')
 function snapshot(count = 4) {
   return { turnId: 'user-row', snapshotId: 'fixture-snapshot', scope: 'fixture-owner', revision: 0, nextAction: 'undo', status: 'ready', canApply: true,
     files: Array.from({ length: count }, (_, index) => ({ path: `folder/sub/file-${index}.txt`, added: index + 1, removed: index })) }
@@ -24,6 +24,8 @@ function fixture(props = {}) {
   dom.window.turnChangesTitle = turnChangesTitle
   dom.window.syncTurnChangesSpinner = syncTurnChangesSpinner
   dom.window.canReconcileTurnChange = canReconcileTurnChange
+  dom.window.turnChangeAction = turnChangeAction
+  dom.window.turnChangeResult = turnChangeResult
   dom.window.anchorTurnCard = anchorTurnCard
   dom.window.eval(domSource + '\nwindow.create = createTurnChangesCard')
   const config = { snapshot: snapshot(), lang: 'ru', onReview() {}, onApply() {}, ...props }
@@ -42,6 +44,12 @@ test('main DOM and child React source-derived cards have the same markup for one
       assert.equal(actual.outerHTML, expected.outerHTML)
       assert.match(actual.textContent, count === 1 ? /Изменён file-0.txt/ : /Изменено 4 файла/)
     } finally { f.close() }
+  }
+})
+
+test('Russian file totals ending in one preserve the actual number of edited files', () => {
+  for (const [count, expected] of [[11, 'Изменено 11 файлов'], [21, 'Изменён 21 файл'], [31, 'Изменён 31 файл'], [111, 'Изменено 111 файлов']]) {
+    assert.equal(turnChangesTitle(snapshot(count).files, 'ru'), expected)
   }
 })
 
@@ -136,3 +144,83 @@ test('Undo recovers from a lost request after a fresh ready snapshot at the same
     assert.equal(button.disabled, false)
   } finally { f.close() }
 })
+
+async function mountedCard(owner, props) {
+  const selector = '[data-hcv-turn-card-apply]'
+  if (owner === 'main') {
+    const f = fixture(props)
+    const button = f.element.querySelector(selector)
+    return { button, click: async () => { button.click(); await new Promise(resolve => setImmediate(resolve)) },
+      refresh: snapshot => f.update({ ...f.config, snapshot }), close: () => f.close() }
+  }
+  const dom = new JSDOM('<div id="child"></div>')
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const root = require('react-dom/client').createRoot(document.querySelector('#child'))
+  const refresh = snapshot => React.act(async () => {
+    root.render(React.createElement(TurnChangesCard, { ...props, lang: 'ru', snapshot }))
+  })
+  await refresh(props.snapshot)
+  const button = document.querySelector(selector)
+  return { button, click: () => React.act(async () => { button.click() }), refresh, close: async () => {
+    await React.act(async () => root.unmount())
+    delete globalThis.IS_REACT_ACT_ENVIRONMENT
+    delete globalThis.window
+    delete globalThis.document
+    dom.window.close()
+  } }
+}
+
+for (const owner of ['main', 'child']) {
+  test(owner + ' fences a lost POST and can only verify a persisted interruption', async () => {
+    const calls = []
+    const config = { snapshot: snapshot(1), onApply: async (current, action) => {
+      calls.push([action, current.revision])
+      if (calls.length === 1) throw new Error('timeout after commit')
+      if (calls.length === 2) return { status: 'partial', revision: 2, nextAction: 'undo', canReconcile: true }
+      return { status: 'ready', revision: 3, nextAction: 'reapply', canApply: true }
+    } }
+    let f = await mountedCard(owner, config)
+    try {
+      await f.click()
+      assert.equal(f.button.disabled, true)
+      await f.click()
+      await f.refresh(config.snapshot)
+      assert.equal(f.button.disabled, true)
+      const saved = { ...config.snapshot, status: 'inflight', revision: 1, canApply: false, canReconcile: true }
+      await f.refresh(saved)
+      assert.equal(f.button.textContent, 'Сверить файлы')
+      await f.close()
+      f = await mountedCard(owner, { ...config, snapshot: { ...saved, status: 'unknown' } })
+      assert.equal(f.button.dataset.hcvTurnCardApply, 'reconcile')
+      await f.click()
+      assert.equal(f.button.dataset.hcvTurnCardApply, 'reconcile')
+      await f.click()
+      assert.deepEqual(calls, [['undo', 0], ['reconcile', 1], ['reconcile', 2]])
+      assert.equal(f.button.disabled, false)
+      assert.equal(f.button.dataset.hcvTurnCardApply, 'reapply')
+      await f.refresh(saved)
+      assert.equal(f.button.dataset.hcvTurnCardApply, 'reapply', 'old reads cannot regress confirmed state')
+    } finally { await f.close() }
+  })
+  test(owner + ' permits a known preflight retry but never retries an ambiguous failed result', async () => {
+    const calls = []
+    const config = { snapshot: snapshot(1), onApply: async (current, action) => {
+      calls.push([action, current.revision])
+      return { status: 'failed', revision: calls.length, nextAction: action,
+        ...(calls.length === 1 ? { retryable: true, errorCode: 'conflict' } : { errorCode: 'unavailable' }) }
+    } }
+    const f = await mountedCard(owner, config)
+    try {
+      await f.click()
+      assert.equal(f.button.disabled, false)
+      await f.click()
+      assert.equal(f.button.disabled, true)
+      await f.click()
+      assert.deepEqual(calls, [['undo', 0], ['undo', 1]])
+      await f.refresh({ ...config.snapshot, revision: 2, canApply: false, status: 'partial' })
+      assert.equal(f.button.disabled, true, 'ambiguous aliases cannot be automatically reconciled')
+    } finally { await f.close() }
+  })
+}

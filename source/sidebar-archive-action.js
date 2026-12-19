@@ -14,7 +14,7 @@ function styles(active, rowSelector) {
   const button = `${row} ${archiveButton}`
   const tip = `${active} ${archiveTip}`
   const openRow = `${row}[data-state="open"]:has(${trigger}${replaced})`
-  const menu = `${active}:has(${rowSelector}[data-state="open"] ${trigger}${replaced}) [data-slot="context-menu-content"][data-state="open"]`
+  const menu = `${active} [data-slot="context-menu-content"][data-hcv-archive-context-menu][data-state="open"]`
   return `
   ${row} ${trigger}${replaced} { visibility: hidden; }
   ${openRow} { background-color: var(--hcv-sidebar-row-highlight); }
@@ -164,6 +164,11 @@ export function registerSidebarArchiveAction(ctx, active, rowSelector, readRow, 
       const inside = target.closest?.(sidebar)
       for (const node of addedNodes) {
         if (!(node instanceof Element) || node.matches(archiveButton)) continue
+        const contextMenu = node.matches('[data-slot="context-menu-content"]') ? node
+          : node.querySelector('[data-slot="context-menu-content"]')
+        if (contextMenu && document.querySelector(`${rowSelector}[data-state="open"] ${trigger}${replaced}`)) {
+          contextMenu.dataset.hcvArchiveContextMenu = ''
+        }
         if (inside || node.matches(sidebar) || node.querySelector(sidebar)) scan(node)
       }
     }
@@ -173,6 +178,9 @@ export function registerSidebarArchiveAction(ctx, active, rowSelector, readRow, 
     closeTip()
     for (const node of document.querySelectorAll(archiveButton)) node.remove()
     for (const node of document.querySelectorAll(replaced)) delete node.dataset.hcvArchiveMenuReplaced
+    for (const node of document.querySelectorAll('[data-hcv-archive-context-menu]')) {
+      delete node.dataset.hcvArchiveContextMenu
+    }
   }
   function sync() {
     if (!enabled()) return reset()

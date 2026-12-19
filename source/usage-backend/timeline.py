@@ -149,7 +149,9 @@ def _receipts(values):
                 selected["task_index"] = index
             if selected.get("subagent_id") and selected.get("child_session_id"):
                 agents.append(selected)
-        if agents:
+        # Replacing a batch with only its surviving agents can hide a failure.
+        # Leave the native notice intact unless every child was identified.
+        if agents and len(agents) == len(value["agents"]):
             result.append({"row_id": row_id, "delegation_id": delegation, "agents": agents})
     return result
 
@@ -177,6 +179,27 @@ def _checkpoint(home, file_id, canonical, count, last, revision):
     identity = [_scope(home), file_id, canonical, count, last, revision]
     digest = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
     return f"{count}.{last}.{digest}"
+
+
+def _history_version(db, home, file_id, canonical):
+    # A checkpoint additionally authorizes suffix reads. Complex transcripts
+    # (tool rows, compaction, ancestry) need only an equality proof for paging.
+    # A rewind only flips active. Neither MAX(id) nor transcript_revision
+    # changes. Track both sets as get_messages also reads compacted rows.
+    lineage = db._resume_lineage_ids(canonical)
+    if not lineage:
+        return None
+    marks = ",".join("?" for _ in lineage)
+    counts = db._read_one(
+        f"""SELECT COUNT(*), COALESCE(MAX(id), 0),
+                   (SELECT SUM(transcript_revision) FROM sessions WHERE id IN ({marks})),
+                   COUNT(CASE WHEN active = 1 THEN 1 END),
+                   COUNT(CASE WHEN compacted = 1 THEN 1 END)
+              FROM messages WHERE session_id IN ({marks})""", (*lineage, *lineage))
+    if not counts or counts[2] is None:
+        return None
+    identity = [_scope(home), file_id, canonical, lineage, *counts]
+    return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
 
 
 def _page(db, home, session_id, offset, limit, receipt_projector, *, path=None, prior=None):
@@ -239,6 +262,8 @@ def _page(db, home, session_id, offset, limit, receipt_projector, *, path=None, 
         result["checkpoint"] = _checkpoint(home, file_id, canonical, count, last, revision)
         if append:
             result["appended"] = True
+    elif file_id is not None and (offset or has_more):
+        result["historyVersion"] = _history_version(db, home, file_id, canonical)
     return result
 
 
@@ -263,7 +288,7 @@ def read_turn_timeline(session_id, offset=0, limit=DEFAULT_LIMIT, *, receipt_pro
     try:
         with SessionDB(path, read_only=True) as db:
             _same_home(home)
-            if incremental and callable(getattr(db, "transcript_read_snapshot", None)):
+            if (incremental or offset) and callable(getattr(db, "transcript_read_snapshot", None)):
                 try:
                     with db.transcript_read_snapshot() as consistent:
                         result = _page(db, home, session_id, offset, limit, receipt_projector, path=path, prior=prior)

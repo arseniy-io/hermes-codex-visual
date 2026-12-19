@@ -111,7 +111,7 @@ function toolPart(call, result, key) {
   }
 }
 
-export function agentTranscriptBlocks(rows, { lang = 'en' } = {}) {
+export function agentTranscriptBlocks(rows, { lang = 'en', assistantOnly = false } = {}) {
   const byUid = new Map()
   const pendingById = new Map()
   const blocks = []
@@ -124,10 +124,12 @@ export function agentTranscriptBlocks(rows, { lang = 'en' } = {}) {
   for (const [index, row] of rows.entries()) {
     if (!row || typeof row !== 'object') continue
     if (!agentTranscriptPainted(row)) continue
+    const role = agentTranscriptRole(row)
+    const compacted = row.row_kind === 'compaction' || row._compressed_summary === true
+    if (assistantOnly && (role !== 'assistant' || compacted)) continue
     const key = String(row.message_uid ?? row.row_id ?? row.id ?? index)
     const text = translateTranscriptTurnNotice(row, agentTranscriptVisibleText(row, rowText(row)), lang)
-    const role = agentTranscriptRole(row)
-    if (row.row_kind === 'compaction' || row._compressed_summary === true) {
+    if (compacted) {
       if (text.trim()) blocks.push({ kind: 'compaction', key, text })
       continue
     }
@@ -138,8 +140,10 @@ export function agentTranscriptBlocks(rows, { lang = 'en' } = {}) {
         }
       }
       if (text.trim()) blocks.push({ kind: 'assistant', key: key + '-text', text, timestamp: row.timestamp })
+      if (assistantOnly) continue
       const occurrence = new Map()
       const parts = calls(row).flatMap((call, offset) => {
+        if (!call || typeof call !== 'object' || Array.isArray(call)) return []
         const id = callId(call)
         let uid = callUids(row)[id]
         if (Array.isArray(uid)) {
@@ -199,6 +203,7 @@ export function mergeAgentTranscript(older, newer) {
   const seen = new Map()
   const result = []
   for (const row of [...older, ...newer]) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) continue
     const id = row.message_uid ?? row.row_id ?? row.id
     const context = id == null && row.role === 'assistant' && !rowText(row).trim() && calls(row).length
       ? calls(row).flatMap(call => { const value = callUids(row)[callId(call)]; return Array.isArray(value) ? value : value ? [value] : [] }) : null

@@ -47,7 +47,7 @@ export async function verifyPolish({ page, expect, sidebar, screenshot, navigati
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await expect(summary).toHaveAttribute('inert', '')
-  const exit = await page.locator('html').evaluate(node => node.getAnimations().map(animation => ({
+  const exit = await summary.evaluate(node => node.getAnimations().map(animation => ({
     property: animation.transitionProperty, time: animation.effect.getTiming().duration,
   })))
   assert(exit.some(animation => animation.property === '--hcv-summary-progress' && animation.time === 300), JSON.stringify(exit))

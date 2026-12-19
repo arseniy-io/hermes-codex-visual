@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.15.147
+
+- Pick a model and adjust its reasoning level or speed separately in the full composer. The GPT menu follows the connected account's catalog. Saved 900k chats keep the controls of their base model.
+- Keep the chosen effort when switching models. A failed catalog refresh no longer restores stale speed options when the menu closes. Gemini and Kimi selections retain their provider and model IDs.
+- Hide or show a single chat tab from **View**. With multiple tabs, use **Ctrl+Alt+T** on Windows. The plugin stops measuring titles while the strip is hidden.
+- Keep your place when reopening a conversation or when the Git status appears. Discard outdated history pages after rewinding a chat. A late stop status from a previous turn no longer blocks Pause.
+- Load the agent code from one source directory in Git installs. The ZIP still includes the standalone agent files and the optional Hermes core components.
+
+В полном поле ввода модель, уровень рассуждений и скорость теперь выбираются отдельно. Список GPT учитывает доступные аккаунту модели и режимы. В сохранённых чатах с контекстом 900k остаются настройки базовой модели. При сбое обновления меню больше не возвращает устаревшие скорости.
+
+Одну вкладку можно скрыть и вернуть через меню «Вид». Для нескольких вкладок в Windows работает **Ctrl+Alt+T**. При возврате в чат и появлении статуса Git сохраняется место чтения. После отката переписки сбрасываются устаревшие страницы истории. Запоздалый статус предыдущей задачи больше не мешает поставить новую на паузу.
+
+[Install on Windows](README.md#install) · [Установка и обновление](README.ru.md#установка) · [SHA-256](downloads/SHA256SUMS.txt)
+
 ## v0.15.141
 
 - Add a per-profile **Interim commentary** switch under **Chat → Behavior**. Turning it off applies from the next request and shows the final text when the reply completes.

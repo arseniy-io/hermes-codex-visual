@@ -8,6 +8,18 @@ const require=createRequire(path.join(process.env.LOCALAPPDATA,'hermes/source-ar
 const {JSDOM}=require('jsdom')
 const dom=new JSDOM('<html lang="ru" data-hermes-theme="codex-workspace"><body><div data-chat-surface data-composer-target="main"><div data-slot="composer-dock"></div></div></body></html>',{runScripts:'outside-only'})
 const w=dom.window, events=new Map(), frames=new Map(), dispose=[], opened=[]
+let mutationBatches = 0, chipLayoutReads = 0
+const NativeObserver = w.MutationObserver
+w.MutationObserver = class extends NativeObserver {
+  constructor(callback) {
+    super((records, observer) => { mutationBatches++; callback(records, observer) })
+  }
+}
+const nativeBounds = w.HTMLElement.prototype.getBoundingClientRect
+w.HTMLElement.prototype.getBoundingClientRect = function () {
+  if (this.hasAttribute('data-hcv-composer-changes-chip')) chipLayoutReads++
+  return nativeBounds.call(this)
+}
 let nextFrame=0
 w.requestAnimationFrame=fn=>{frames.set(++nextFrame,fn);return nextFrame}; w.cancelAnimationFrame=id=>frames.delete(id)
 w.matchMedia=()=>({matches:true,addEventListener(){},removeEventListener(){}})
@@ -49,12 +61,30 @@ try {
   emit('hcv.turn_diff', 4, { ...msg(1, one), version: 1, state: 'observed' })
   await flush()
   assert.equal(rail(), null, 'Partial edit events have no aggregate')
+  const idleBatches = mutationBatches
+  w.document.querySelector('[data-chat-surface]').append(w.document.createTextNode('stream without edits'))
+  w.host.state.busyBySession.set({ one: true, two: false })
+  assert.equal(frames.size, 0, 'An unedited turn does not update the chip on a busy map publication')
+  await flush()
+  assert.equal(mutationBatches, idleBatches, 'With no changes the chip does not observe the document')
   emit('hcv.turn_diff', 5, msg(1, ''))
   await flush()
   assert.equal(rail(), null, 'Empty authoritative snapshot')
   emit('hcv.turn_diff', 6, msg(2, one))
   await flush()
   assert.equal(chip().getAttribute('aria-label'), 'Изменен 1 файл, +2, −1')
+  assert.equal(chipLayoutReads, 0, 'The first mount needs no previous width')
+  w.host.state.busyBySession.set({ one: true, two: true })
+  assert.equal(frames.size, 0, 'Another chat changing does not update the visible chip')
+  emit('message.start', 1, {}, 'background')
+  emit('hcv.turn_diff', 2, msg(1, one, 'background'), 'background')
+  assert.equal(frames.size, 0, 'A background edit stays cached without scanning the foreground chat')
+  w.host.state.busyBySession.set({ one: false, two: true })
+  await flush()
+  assert.equal(rail(), null, 'The selected chat leaving the busy state hides its changes')
+  w.host.state.busyBySession.set({ one: true, two: true })
+  await flush()
+  assert(chip(), 'The current snapshot returns when its own chat becomes busy again')
   chip().click()
   assert.equal(opened.at(-1).snapshot.unifiedDiff, one)
   assert.equal(opened.at(-1).path, null)

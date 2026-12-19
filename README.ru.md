@@ -2,13 +2,13 @@
 
 **Тема в стиле Codex для Hermes Desktop.** Компактная боковая панель проектов, скруглённое поле ввода и сводка чата работают прямо в Hermes Agent.
 
-[Установка](#установка) · [Скачать ZIP v0.15.141](https://raw.githubusercontent.com/arseniy-io/hermes-codex-visual/main/downloads/hermes-codex-visual-v0.15.141.zip) · [Сообщить об ошибке или предложить идею](https://github.com/arseniy-io/hermes-codex-visual/issues/new/choose) · [English](README.md)
+[Установка](#установка) · [Скачать ZIP v0.15.147](https://raw.githubusercontent.com/arseniy-io/hermes-codex-visual/main/downloads/hermes-codex-visual-v0.15.147.zip) · [Сообщить об ошибке или предложить идею](https://github.com/arseniy-io/hermes-codex-visual/issues/new/choose) · [English](README.md)
 
 ![Тема Codex v0.15.89 в Hermes Desktop. Слева проекты, в центре ответ с таблицей, справа сводка](docs/images/workspace-dark.png)
 
 <sub>v0.15.89 в Hermes Desktop v0.23.1+2062. Публичная сборка с демонстрационным проектом Atlas.</sub>
 
-В версии 0.15.141 можно отключить промежуточные комментарии для всех моделей профиля. Модели Antigravity собраны по семействам, а для Kimi Code показаны доступные уровни рассуждений. Лента прокручивается плавнее, список изменений открывается с меньшим числом обращений к Git. [Что вошло в выпуск](CHANGELOG.md#v015141)
+В версии 0.15.147 модель, уровень рассуждений и скорость выбираются отдельно. В меню GPT видны доступные аккаунту варианты. Одну вкладку чата можно скрыть через меню «Вид». При появлении статуса Git текст остаётся на месте. [Что вошло в выпуск](CHANGELOG.md#v015147)
 
 ## Что можно делать
 
@@ -44,9 +44,9 @@
 
 ### Установка из ZIP
 
-Скачай ZIP. В «Возможности → Плагины» открой папку плагинов приложения и распакуй туда папку `hermes-codex-visual`. Путь должен заканчиваться на `desktop-plugins/hermes-codex-visual/plugin.js`. Нажми «Пересканировать», включи плагин и выбери **Codex** во «Внешнем виде». [Скачать ZIP v0.15.141](https://raw.githubusercontent.com/arseniy-io/hermes-codex-visual/main/downloads/hermes-codex-visual-v0.15.141.zip) · [Контрольные суммы SHA-256](downloads/SHA256SUMS.txt)
+Скачай ZIP. В «Возможности → Плагины» открой папку плагинов приложения и распакуй туда папку `hermes-codex-visual`. Путь должен заканчиваться на `desktop-plugins/hermes-codex-visual/plugin.js`. Нажми «Пересканировать», включи плагин и выбери **Codex** во «Внешнем виде». [Скачать ZIP v0.15.147](https://raw.githubusercontent.com/arseniy-io/hermes-codex-visual/main/downloads/hermes-codex-visual-v0.15.147.zip) · [Контрольные суммы SHA-256](downloads/SHA256SUMS.txt)
 
-Для «Активности», «Использования» и функций сохранённой истории установи файлы агентской части из того же ZIP. При обновлении замени обе части файлами из нового ZIP. Если шлюз уже загрузил агентскую часть, штатно перезапусти его. Затем пересканируй плагины интерфейса. [Установка и обновление агентской части](docs/development.md#usage-analytics-in-source-builds)
+Для «Активности», «Использования» и функций сохранённой истории установи файлы агентской части из того же ZIP. При обновлении замени обе части файлами из нового ZIP. Если шлюз уже загрузил агентскую часть, штатно перезапусти его. Затем пересканируй плагины интерфейса. Тест подписей MCP из старых инструкций ZIP доступен только в полном проекте той же версии. [Установка и обновление агентской части, скрипты MCP](docs/development.md#аналитика-использования-в-сборке-из-исходников)
 
 Чтобы вернуться к обычному виду, выбери штатную тему и выключи плагин интерфейса.
 
@@ -68,7 +68,7 @@ npm run build
 npm run check
 ```
 
-Сборка создаёт `plugin.js` в корне проекта. Этот файл загружает Hermes. [Как проверить локальную сборку](docs/development.md#проверка-в-hermes)
+Сборка обновляет `plugin.js`, `plugin.yaml` и `dashboard/manifest.json`. При установке из Git Hermes загружает код Python из [source/usage-backend/](source/usage-backend/). [Как проверить локальную сборку](docs/development.md#проверка-в-hermes)
 
 Если с плагином работать удобнее, **поставь звезду** на GitHub, чтобы сохранить проект под рукой. Если какой-то экран ещё хочется улучшить, напиши какой. [Поставить звезду](https://github.com/arseniy-io/hermes-codex-visual) · [Оставить отзыв](https://github.com/arseniy-io/hermes-codex-visual/issues/new/choose)
 

@@ -118,14 +118,29 @@ function Tools({ parts, lang }) {
 
 export function AgentTranscript({ rows, lang, durationLabel, nowMs, historyComplete = true,
   changes = [], sameOwner, onReview, onApply, onResult, onError }) {
-  const groups = useMemo(() => agentTranscriptTurns(rows, { nowMs, historyComplete }).map(group => ({
-    ...group, blocks: agentTranscriptBlocks(group.rows, { lang }),
-  })), [rows, nowMs, historyComplete, lang])
-  return h('div', { 'data-hcv-agent-transcript': '' }, groups.map(group => {
+  const { groups, times, visible } = useMemo(() => {
+    const prepared = agentTranscriptTurns(rows, { historyComplete, deferClock: true })
+    let visible = 0
+    const groups = prepared.groups.map(group => {
+      const blocks = agentTranscriptBlocks(group.rows, { lang })
+      if (blocks.length) visible++
+      const user = group.rows.find(row => row.role === 'user' && row.display_kind !== 'hidden')
+      return { ...group, blocks, userKey: user && String(user.message_uid ?? user.row_id ?? user.id) }
+    })
+    return { groups, times: prepared.times, visible }
+  }, [rows, historyComplete, lang])
+  const byTurn = useMemo(() => {
+    const index = new Map()
+    for (const change of changes) {
+      const id = change.turnId
+      if (id && !index.has(id)) index.set(id, change)
+    }
+    return index
+  }, [changes])
+  const dates = times(nowMs)
+  return h('div', { 'data-hcv-agent-transcript': '' }, groups.map((group, index) => {
     if (!group.blocks.length) return null
-    const user = group.rows.find(row => row.role === 'user' && row.display_kind !== 'hidden')
-    const userKey = user && String(user.message_uid ?? user.row_id ?? user.id)
-    const snapshot = changes.find(value => value.turnId === userKey)
+    const snapshot = byTurn.get(group.userKey)
     const final = group.blocks.findLast(block => block.kind === 'assistant')?.key
     const timing = group.finalMetadata
     const seconds = timing && Number.isFinite(timing.completedAtMs) && timing.completedAtMs >= timing.turnStartedAtMs
@@ -134,11 +149,11 @@ export function AgentTranscript({ rows, lang, durationLabel, nowMs, historyCompl
     const minutes = seconds == null ? 0 : Math.floor(seconds / 60) % 60
     const elapsed = seconds == null ? null : [hours && hours + 'h', (hours || minutes) && minutes + 'm', seconds % 60 + 's'].filter(Boolean).join(' ')
     const worked = elapsed ? (lang === 'ru' ? 'Работал на протяжении ' : 'Worked for ') + elapsed
-      : groups.filter(item => item.blocks.length).length === 1 ? durationLabel : null
+      : visible === 1 ? durationLabel : null
     return (
     h('div', { key: group.key, 'data-hcv-agent-turn': group.turnId || group.key },
-      group.timestampSeparatorAtMs != null && h(TimestampSeparator, {
-        sentAtMs: group.timestampSeparatorAtMs, nowMs, lang,
+      dates[index] != null && h(TimestampSeparator, {
+        sentAtMs: dates[index], nowMs, lang,
       }),
       h('div', { 'data-hcv-agent-turn-body': '' }, group.blocks.map(block => {
         if (block.kind === 'tools') return h(Tools, { key: block.key, parts: block.parts, lang })

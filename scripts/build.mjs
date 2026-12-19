@@ -78,11 +78,11 @@ if (process.argv.includes('--check')) {
   console.log(`Built plugin.js (${Buffer.byteLength(bundle)} bytes).`)
 }
 
-// A unified Git installation discovers agent and desktop parts at the
-// repository root. The archive still takes the backend from its source tree.
-// Keep this opt-in so other in-progress releases retain their packaging.
+// Hermes discovers both halves at the Git root. The two Python entry points
+// import source/usage-backend directly. Only discovery metadata needs copying.
+// package.py still ships the self-contained backend in the standalone ZIP.
 if (manifest.hermesAgentPackage === true && !local) {
-  for (const name of ['plugin.yaml', '__init__.py', 'assistant.py', 'activity.py', 'turn_changes.py', 'timeline.py', 'agent_receipts.py', 'dashboard/manifest.json', 'dashboard/plugin_api.py']) {
+  for (const name of ['plugin.yaml', 'dashboard/manifest.json']) {
     const source = await readFile(new URL(`source/usage-backend/${name}`, root))
     const target = new URL(name, root)
     if (process.argv.includes('--check')) {

@@ -259,7 +259,7 @@ export function registerLocalEnvironment(ctx, active) {
   const sheet = document.createElement('style')
   sheet.dataset.hcvLocalEnvironmentStyles = ''
   sheet.textContent = styles(active)
-  mountStyle(ctx, sheet, { surface: '[data-hcv-local-environment]' })
+  mountStyle(ctx, sheet, { surface: '[data-hcv-local-environment], [data-hcv-env-terminal]' })
   let cancelRun, disposed = false
   let request = 0
 
@@ -279,7 +279,7 @@ export function registerLocalEnvironment(ctx, active) {
     const current = localPathKey(directory, platform)
     const checkout = entries.reduce((closest, entry) => {
       const key = localPathKey(entry.path, platform)
-      return key && (key === current || current.startsWith(`${key}/`)) && key.length > closest.key.length
+      return key && (key === current || current.startsWith(key === '/' ? '/' : key + '/')) && key.length > closest.key.length
         ? { path: entry.path, key } : closest
     }, { path: directory, key: '' }).path
     const source = entries.find(entry => entry.isMain)?.path || checkout

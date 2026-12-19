@@ -261,15 +261,15 @@ export async function verifyTurnDiff({
   await expect(last).toBeHidden()
   if (process.env.HERMES_VISUAL_CARD_FOLD_ONLY === '1') return
 
-  const undo = header.getByRole('button', { name: 'Отменить' })
-  await undo.click()
-  const restore = page.getByRole('dialog', { name: 'Восстановить до этого чекпоинта?' })
-  await expect(restore).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(restore).toBeHidden()
+  // Only saved snapshots offer file undo. Restoring a chat checkpoint
+  // belongs to the message menu, outside this native file summary.
+  await expect(header.getByRole('button', { name: 'Отменить', exact: true })).toHaveCount(0)
+  await expect(header.locator('[data-hcv-files-checkpoint]')).toHaveCount(0)
   for (const name of newFiles) assert(fs.existsSync(path.join(projectFolder, name)))
   await openReview(nested, 'turn-change.py')
   await openReview(header.getByRole('button', { name: 'Просмотреть изменения' }))
+  await expect(page.getByRole('dialog', { name: 'Восстановить до этого чекпоинта?' })).toHaveCount(0)
+  for (const name of newFiles) assert.equal(fs.readFileSync(path.join(projectFolder, name), 'utf8'), seedLine + '\n' + oneLine + '\n')
 
   await projectChat('Проверка каталога').click()
   await expect(card).toHaveCount(0)

@@ -3,7 +3,7 @@ import { nativeSessionView } from './sidebar-session-state.js'
 import { nativeRenderedMessageRecord } from './native-rendered-message.js'
 import { createTurnChangesCard } from './turn-changes-dom.js'
 import { readTurnTimeline, readSavedTurnChanges, applySavedTurnChanges, openSavedTurnDiff, notifySavedTurnOutcome } from './turn-history-client.js'
-import { savedTurnCardAnchor, placeSavedTurnCard } from './turn-card-anchor.js'
+import { savedTurnCardAnchor, placeSavedTurnCard, savedHistoryNotice } from './turn-card-anchor.js'
 
 export const tileHistorySurface = '[data-chat-surface][data-composer-target^="tile:"][data-session-anchor^="session-tile:"]'
 const pair = '[data-slot="aui_turn-pair"]'
@@ -35,6 +35,7 @@ export function registerTileTurnHistory(ctx, active, onChange = () => {}) {
     const { surface } = target
     const cards = new Map()
     let alive = true, history = null, changes = null, timer, reading = false, reload = false
+    let notice = null, unavailable = null
     const current = () => {
       const next = tileTurnHistoryTarget(surface)
       return alive && enabled() && surface.isConnected && next?.view === target.view &&
@@ -42,6 +43,8 @@ export function registerTileTurnHistory(ctx, active, onChange = () => {}) {
     }
     const owner = { ...target, isCurrent: current }
     const clear = () => {
+      notice?.remove()
+      notice = null
       for (const card of cards.values()) card.dispose()
       cards.clear()
       surface.querySelectorAll('[data-hcv-saved-change-native]').forEach(node => node.removeAttribute('data-hcv-saved-change-native'))
@@ -51,6 +54,7 @@ export function registerTileTurnHistory(ctx, active, onChange = () => {}) {
       const saved = new Map((changes?.turns || []).map(snapshot => [snapshot.userRowId, snapshot]))
       const present = new Set()
       const lang = document.documentElement.lang.startsWith('ru') ? 'ru' : 'en'
+      notice = savedHistoryNotice(surface, notice, unavailable, lang)
       for (const turn of surface.querySelectorAll(pair)) {
         const prompt = turn.querySelector(':scope > ' + user)
         const record = prompt && nativeRenderedMessageRecord(prompt)
@@ -90,9 +94,27 @@ export function registerTileTurnHistory(ctx, active, onChange = () => {}) {
         if (!current()) return
         history = { ...page, scope: target.scope }
         onChange()
+        if (!page.complete) {
+          changes = null
+          unavailable = page.reason || 'incomplete'
+          paint()
+          return
+        }
         const next = await readSavedTurnChanges(target.scope, target.sessionId, target.sessionId, owner)
-        if (current()) { changes = next; paint() }
-      } catch { /* Unavailable history never becomes a fresh working-tree diff. */ }
+        if (current()) {
+          unavailable = page.historyScope && page.historyScope !== next.scope ? 'owner' : null
+          changes = unavailable ? null : next
+          paint()
+        }
+      } catch (error) {
+        if (current()) {
+          changes = null
+          unavailable = error?.status === 413 ? 'limit' : 'history'
+          if (history) history = { ...history, complete: false, checkpoint: null }
+          onChange()
+          paint()
+        }
+      }
       finally { reading = false; if (reload && alive) { reload = false; scheduleRead() } }
     }
     function scheduleRead() { clearTimeout(timer); timer = setTimeout(read, 120) }

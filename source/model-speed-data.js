@@ -10,16 +10,33 @@ export function codexModelName(value) {
 
 const antigravityProviders = new Set(['antigravity-oauth', 'agy-oauth', 'google-antigravity'])
 
-export function isAntigravityProvider(slug) {
-  return antigravityProviders.has(slug)
+// Named Hermes custom providers use both forms in the picker and session.
+export function isAgyGemini(slug) {
+  return slug === 'agy-gemini' || slug === 'custom:agy-gemini'
 }
 
-// Only the Coding Plan IDs. Moonshot's pay-as-you-go IDs and aggregators
-// have their own rules for thinking.
-const kimiCodeModels = new Set(['k3', 'k3-256k', 'k3.1-pro', 'k3.1-pro-highspeed', 'kimi-for-coding'])
+export function isAntigravityProvider(slug) {
+  return antigravityProviders.has(slug) || isAgyGemini(slug)
+}
+
+// Only known Kimi IDs. Aggregators have their own rules for thinking.
+// https://www.kimi.com/code/docs/en/kimi-code/models
+const kimiCodeModels = new Map([
+  ['k3', 'K3'], ['k3-256k', 'K3 256K'], ['k3.1-pro', 'K3.1 Pro'],
+  ['k3.1-pro-highspeed', 'K3.1 Pro Highspeed'], ['kimi-for-coding', 'K2.8 Preview'],
+  ['kimi-for-coding-highspeed', 'K2.7 Code Highspeed'],
+])
+const kimiApiModels = new Set(['kimi-k3', 'kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed'])
+export function kimiCodeName(provider, model) {
+  if ((provider === 'kimi-coding' || provider === 'kimi-coding-cn') && kimiApiModels.has(model)) {
+    return 'Kimi ' + kimiCodeModels.get(model.slice(5))
+  }
+  return provider === 'kimi-coding' ? kimiCodeModels.get(model) : undefined
+}
 export const kimiCodeEfforts = new Set(['low', 'high', 'max'])
 
 export function kimiCodeReasoning(provider, model) {
+  if ((provider === 'kimi-coding' || provider === 'kimi-coding-cn') && kimiApiModels.has(model)) return 'required'
   if (provider !== 'kimi-coding') return ''
   if (model === 'kimi-for-coding-highspeed') return 'fixed'
   // K2.8 can answer without thinking. On K3 that would change the served
@@ -28,8 +45,18 @@ export function kimiCodeReasoning(provider, model) {
   return kimiCodeModels.has(model) ? 'required' : ''
 }
 
+// Keep the checkmark and pill in sync with Hermes' KIMI_K3_OVERRIDES,
+// including presets inherited from an earlier model.
+export function kimiCodeEffort(value) {
+  if (value === 'minimal') return 'low'
+  if (value === 'medium') return 'high'
+  if (value === 'xhigh' || value === 'ultra') return 'max'
+  return value
+}
+
 export function providerName(value) {
   if (typeof value !== 'string') return value
+  if (isAgyGemini(value.trim().toLowerCase())) return 'Gemini'
   if (/^(?:chatgpt or codex subscription|openai-codex)$/i.test(value.trim())) return 'GPT'
   if (/^(?:kimi\s*\/\s*kimi coding plan|kimi coding plan|kimi-coding)$/i.test(value.trim())) return 'Kimi'
   if (isAntigravityProvider(value.trim().toLowerCase()) ||
@@ -44,82 +71,44 @@ export function modelLabel(value) {
   return { name: codexModelName(match ? match[1] : value), speed: match ? match[2].toLowerCase() : '' }
 }
 
-const russianEffortLabels = new Map([
-  ['Low', 'Лёгкое'], ['Низкое', 'Лёгкое'],
-  ['Med', 'Среднее'], ['Medium', 'Среднее'], ['Среднее', 'Среднее'],
-  ['High', 'Высокое'], ['Высокое', 'Высокое'],
-  ['XHigh', 'Очень высокое'], ['Extra High', 'Очень высокое'], ['Очень высокое', 'Очень высокое'],
-  ['Max', 'Max'], ['Максимум', 'Max'], ['Ultra', 'Ultra'], ['Ультра', 'Ultra'],
+const effortLabels = new Map([
+  ['minimal', 'Minimal'], ['min', 'Minimal'], ['минимально', 'Minimal'], ['минимальное', 'Minimal'],
+  ['low', 'Low'], ['низкое', 'Low'], ['лёгкое', 'Low'],
+  ['med', 'Medium'], ['medium', 'Medium'], ['среднее', 'Medium'],
+  ['high', 'High'], ['высокое', 'High'],
+  ['xhigh', 'Extra High'], ['extra high', 'Extra High'], ['очень высокое', 'Extra High'],
+  ['max', 'Max'], ['максимум', 'Max'], ['ultra', 'Ultra'], ['ультра', 'Ultra'],
 ])
 
-export function compactEffort(value, language = '') {
+export function compactEffort(value) {
   const label = value.split('→', 1)[0]
-  return /^ru(?:-|$)/i.test(language) ? russianEffortLabels.get(label) || label : label
+  return effortLabels.get(label.toLowerCase()) || label
 }
 
-export function effortMenuLabel(value, language = '') {
-  let label = value.replace(/ \((?:на этом маршруте отправляется [^()]+|sends [^()]+ on this route)\)$/iu, '')
-  if (label === 'Минимально') label = 'Минимальное'
-  if (/^ru(?:-|$)/i.test(language)) {
-    const prefix = label.match(/^(Усилия:\s*)(.*)$/u)
-    label = prefix ? prefix[1] + (russianEffortLabels.get(prefix[2]) || prefix[2]) : russianEffortLabels.get(label) || label
+export function effortMenuLabel(value) {
+  const label = value.replace(/ \((?:на этом маршруте отправляется [^()]+|sends [^()]+ on this route)\)$/iu, '')
+  const prefix = label.match(/^([^:]+:\s*)(.*)$/u)
+  return prefix ? prefix[1] + compactEffort(prefix[2]) : compactEffort(label)
+}
+
+// Only a model from the owning gateway's current catalog can offer choices.
+// Old gateways have no effort metadata. A failed refresh must not reuse a grant.
+export function codexChoices(provider, model, failed = false) {
+  if (!failed && !provider?.hcv_catalog) return null
+  const ready = !failed && provider?.hcv_catalog === 'ready'
+  const caps = ready && provider.capabilities?.[model]
+  const entry = ready && provider.hcv_efforts?.[model]
+  const levels = Array.isArray(entry?.levels) ? entry.levels : []
+  return {
+    levels, fallback: levels.includes(entry?.default) ? entry.default : levels[0],
+    off: caps?.can_disable_reasoning === true,
+    fast: caps?.fast === true, ultrafast: caps?.ultrafast === true,
   }
-  return label
 }
 
-function formatFactor(number, isRu) {
-  return new Intl.NumberFormat(isRu ? 'ru-RU' : 'en-US', { maximumFractionDigits: 2 }).format(number) + '×'
-}
-
-export function speedDescription(tier, language = 'ru') {
-  if (!tier || typeof tier !== 'object') return ''
-  const number = typeof tier.multiplier === 'number' && Number.isFinite(tier.multiplier) &&
-    tier.multiplier > 0 && tier.multiplier < 100 ? tier.multiplier : null
-  if (!number) return ''
-  const isRu = /^ru(?:-|$)/i.test(language)
-  const factor = formatFactor(number, isRu)
-  return isRu ? `Скорость ${tier.up_to ? 'до ' : ''}${factor}${tier.increased_usage ? ', повышенный расход' : ''}` :
-    `${tier.up_to ? 'Up to ' : ''}${factor} speed${tier.increased_usage ? ', increased usage' : ''}`
-}
-
-// Generation speed: ChatGPT Learn / Speed and the Codex catalog (2026-11-23).
-// Account usage: https://learn.chatgpt.com/docs/pricing#speed-multipliers
-// The native catalog still decides which choices this account can select.
-const fastModes = new Map([
-  ['gpt-6.2-astra', { speed: 1.5, limit: 2, credits: 2 }],
-  ['gpt-6.2-sol', { speed: 2, limit: 2, credits: 2 }],
-  ['gpt-6.1-sol', { speed: 2, limit: 2.5, credits: 2 }],
-  ['gpt-6.1-terra', { speed: 1.5, limit: 2.5, credits: 2 }],
-  ['gpt-6-astra', { speed: 2, limit: 2.5, credits: 2 }],
-  ['gpt-6-sol', { limit: 2.5, credits: 2 }],
-  ['gpt-6-luna', { limit: 2.5, credits: 2 }],
-  ['gpt-5.6-astra', { speed: 1.5 }],
-  ['gpt-5.6-sol', { speed: 1.5 }],
-  ['gpt-5.6-terra', { speed: 1.5 }],
-])
-const gpt62Ultrafast = { speed: 4.5, limit: 6, credits: 6, promoCredits: 3 }
-const ultrafastModes = new Map([
-  ['gpt-6.2-astra', gpt62Ultrafast],
-  ['gpt-6.2-sol', gpt62Ultrafast],
-  ['gpt-6-astra', { speed: 8, limit: 8, credits: 6 }],
-  ['gpt-6.1-sol', { limit: 8, credits: 6 }],
-])
-const creditsPromotionEnd = Date.parse('2027-03-01T00:00:00-08:00')
-
-export function modelSpeedDescription(kind, { model, provider }, language, now = Date.now()) {
-  const isRu = /^ru(?:-|$)/i.test(language)
-  const ultra = kind === 'ultrafast'
-  const id = model.toLowerCase().replace(/-(?:fast|\d+k|\d+m)$/u, '')
-  const rate = provider === 'openai-codex' ? (ultra ? ultrafastModes : fastModes).get(id) : null
-  const fallback = ultra ? (isRu ? 'Наименьшая задержка' : 'Lowest latency') :
-    (isRu ? 'Повышенная скорость' : 'Faster responses')
-  const speed = speedDescription({ multiplier: rate?.speed, up_to: ultra, increased_usage: rate && !rate.limit }, language) || fallback
-  if (!rate?.limit) return speed
-  const credits = rate.promoCredits && now < creditsPromotionEnd ? rate.promoCredits : rate.credits
-  const limitText = formatFactor(rate.limit, isRu)
-  const creditsText = formatFactor(credits, isRu)
-  const usage = rate.limit === credits
-    ? `${isRu ? 'Лимит и кредиты' : 'Allowance and credits'} ${limitText}`
-    : isRu ? `Лимит ${limitText}, кредиты ${creditsText}` : `Allowance ${limitText}, credits ${creditsText}`
-  return `${speed}\n${usage}`
+export function availableEffort(choices, requested, wire) {
+  if (!choices) return requested
+  if (choices.off && requested === 'none') return 'none'
+  if (choices.levels.includes(wire)) return wire
+  return choices.levels.includes(requested) ? requested : choices.fallback
 }

@@ -133,7 +133,7 @@ ${active} [data-hcv-archive-close]:hover { background:color-mix(in srgb,currentC
 ${active} [data-hcv-archive-close]::before { content:''; inline-size:16px; block-size:16px; background:currentColor; mask:${codexMask('archiveToastClose')} center/contain no-repeat; }
 @keyframes hcv-archive-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion:reduce) { ${active} [data-hcv-archive-toast], ${active} [data-hcv-archive-toast] button { transition:none; } ${active} [data-hcv-archive-icon]::before { animation:none; } }
-`)
+`, { surface: '[data-hcv-archive-toast]', retainAfterFirstUse: true })
 
   function toast() {
     const node = document.createElement('div')

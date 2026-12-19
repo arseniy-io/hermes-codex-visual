@@ -194,6 +194,18 @@ class ActivityTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(path.read_text(encoding="utf-8"), after)
 
+    def test_a_file_created_after_review_is_not_the_original_missing_file(self):
+        folder = self.skill().parent / "references"
+        folder.mkdir()
+        target = folder / "new.md"
+        rec = self.proposal(payload={"action": "write_file", "name": "demo", "file_path": "references/new.md",
+                                     "file_content": "proposed"})
+        review = self.detail(rec)
+        self.assertIsNone(review["changes"][0]["before"])
+        target.write_bytes(b"<missing>")
+        self.assertEqual(self.decide(rec, review).status_code, 409)
+        self.assertEqual(target.read_bytes(), b"<missing>")
+
     def test_stale_source_and_changed_proposal_cannot_apply(self):
         path = self.skill()
         rec = self.proposal()

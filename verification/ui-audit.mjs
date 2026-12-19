@@ -28,13 +28,24 @@ async function expectMenuFocus(item, expect) {
 
 export async function verifyModelMenu({ page, expect, screenshot }) {
   const picker = page.locator('[data-slot="composer-surface"]:visible [data-tour="model-pill"]')
+  const reasoning = page.getByTestId('reasoning-pill').filter({ visible: true })
+  const side = page.locator('[data-slot="dropdown-menu-sub-content"]')
+  for (const control of [picker, reasoning]) {
+    await control.hover()
+    await page.waitForTimeout(720)
+    await expect(page.locator('[data-slot="tooltip-content"]:visible')).toHaveCount(0)
+    await expect(control).toHaveAccessibleName(/.+/)
+  }
   await picker.click()
   const catalog = page.locator(menu + ':has(> [data-slot="dropdown-menu-search"]):visible')
+  await expect(catalog).toHaveAttribute('data-hcv-model-list', '')
+  await expect(catalog).toHaveCSS('width', '224px')
   await expect(catalog).toHaveCSS('padding-top', '4px')
+  await expect(catalog).toHaveCSS('animation-name', 'none')
   await expect(catalog).toHaveCSS('border-top-width', '0px')
   await expect(catalog).toHaveCSS('border-radius', /^(16|20)px$/)
   await expect(catalog).toHaveCSS('box-shadow', /0px 0px 0px 0\.5px, .* 0px 8px 16px -4px$/)
-  const provider = catalog.locator('[class~="group/label"] > span.truncate').first()
+  const provider = catalog.locator('[class~="group/label"] > span.truncate:not([data-hcv-provider-label])').first()
   await expect(provider).toHaveCSS('text-transform', 'lowercase')
   await expect(provider).toHaveCSS('letter-spacing', 'normal')
 
@@ -44,6 +55,25 @@ export async function verifyModelMenu({ page, expect, screenshot }) {
   const initialEffort = catalog.locator('[data-hcv-model-effort]').filter({ hasText: /^Med$/ }).first()
   await expect(initialEffort).toHaveCSS('display', 'none')
   await expect(row.getByText('Preview', { exact: true })).toBeVisible()
+  await expect(row.locator(':scope > button[aria-pressed]')).toHaveCSS('display', 'none')
+  // The local provider has no quota. Reproduce the two native chips from
+  // ProviderStatusChip and ModelChip without contacting a paid account.
+  await row.evaluate(trigger => {
+    const header = trigger.closest('[data-hcv-model-catalog]').querySelector('[class~="group/label"]')
+    for (const [parent, text, classes] of [[header, 'Осталось 2%', 'tabular-nums normal-case'],
+        [trigger, 'Быстрая', 'uppercase tracking-wide']]) {
+      const badge = document.createElement('span')
+      badge.dataset.slot = 'badge'
+      badge.dataset.fixtureChip = ''
+      badge.className = classes
+      badge.textContent = text
+      parent.append(badge)
+    }
+  })
+  const chips = catalog.locator('[data-fixture-chip]')
+  await expect(chips).toHaveCount(2)
+  await expect(chips.filter({ visible: true })).toHaveCount(0)
+  await chips.evaluateAll(nodes => nodes.forEach(node => node.remove()))
 
   const selected = catalog.locator('[data-slot="dropdown-menu-sub-trigger"]:has(> .codicon-check)')
   const transparent = 'rgba(0, 0, 0, 0)'
@@ -54,11 +84,14 @@ export async function verifyModelMenu({ page, expect, screenshot }) {
   await screenshot('model-selected-checkmark.png', { clip: await catalog.boundingBox() })
 
   await selected.hover()
-  await expect(selected).toHaveAttribute('data-state', 'open')
+  await expect(selected).not.toHaveAttribute('aria-haspopup', 'menu')
+  await expect(selected.locator(':scope > .codicon-chevron-right')).toBeHidden()
   await expect(selected).toHaveCSS('background-color', transparent)
 
   await row.hover()
-  await expect(row).toHaveAttribute('data-state', 'open')
+  await page.waitForTimeout(220)
+  await expect(row).toHaveAttribute('data-state', 'closed')
+  await expect(side).toHaveCount(0)
   await expect(row).toHaveCSS('background-color', /^rgba\(255, 255, 255, 0\.0(?:78|8)\)$/)
   await expect(selected).toHaveCSS('background-color', transparent)
   await screenshot('model-neighbor-hover.png')
@@ -73,16 +106,21 @@ export async function verifyModelMenu({ page, expect, screenshot }) {
   assert.match(await searchRow.evaluate(el => getComputedStyle(el, '::before').maskImage), /^url\(/)
   await search.fill('mock-variant')
   await expect(row).toBeVisible()
-  await row.hover()
-  const options = page.locator('[data-slot="dropdown-menu-sub-content"]:visible')
+  await search.press('ArrowRight')
+  await expect(search).toBeFocused()
+  await expect(side).toHaveCount(0)
+  await search.press('Enter')
+  await expect(catalog).toHaveCount(0)
+  await expect(picker).toContainText('Mock Variant')
+  await reasoning.click()
+  const options = page.locator('[data-slot="dropdown-menu-content"][data-hcv-model-options]:visible')
+  await expect(options).toHaveCSS('animation-name', 'none')
   const maximum = options.getByRole('menuitemradio', { name: /^(Максимум|Max)$/u })
   await maximum.press('Enter')
   await expect(maximum).toHaveAttribute('data-state', 'checked')
-  const effort = row.locator('[data-hcv-model-effort]')
-  await expect(effort).toHaveText('Max')
-  await expect(effort).toHaveCSS('display', 'none')
+  await expect(reasoning).toHaveText('Max')
 
-  const high = options.getByRole('menuitemradio', { name: 'Высокое', exact: true })
+  const high = options.getByRole('menuitemradio', { name: 'High', exact: true })
   await high.hover()
   await expect(high).toBeFocused()
   if (process.env.HERMES_VISUAL_MENU_REFERENCE === '1') {
@@ -93,22 +131,20 @@ export async function verifyModelMenu({ page, expect, screenshot }) {
   }
   await expectMenuFocus(high, expect)
   await expect(high).toHaveAttribute('aria-checked', 'false')
-  await screenshot('effort-hover.png')
+  await screenshot('effort-hover.png', { clip: await options.boundingBox(), animations: 'allow' })
   await page.mouse.move(16, 90)
   await high.press('ArrowDown')
-  const extraHigh = options.getByRole('menuitemradio', { name: 'Очень высокое', exact: true })
+  const extraHigh = options.getByRole('menuitemradio', { name: 'Extra High', exact: true })
   await expectMenuFocus(extraHigh, expect)
   await expect(maximum).toHaveAttribute('aria-checked', 'true')
   await extraHigh.press('Enter')
   await expect(extraHigh).toHaveAttribute('aria-checked', 'true')
-  await screenshot('effort-keyboard.png')
+  await screenshot('effort-keyboard.png', { clip: await options.boundingBox(), animations: 'allow' })
   await page.keyboard.press('Escape')
-  await page.keyboard.press('Escape')
-
-  const reasoning = page.getByTestId('reasoning-pill').filter({ visible: true })
+  await expect(reasoning).toHaveText('Extra High')
   await reasoning.click()
   const reasoningMenu = page.locator(menu + ':visible').filter({ has: page.getByRole('menuitemradio') })
-  const directHigh = reasoningMenu.getByRole('menuitemradio', { name: 'Высокое', exact: true })
+  const directHigh = reasoningMenu.getByRole('menuitemradio', { name: 'High', exact: true })
   await directHigh.hover()
   await expectMenuFocus(directHigh, expect)
   await directHigh.press('Enter')
@@ -119,6 +155,7 @@ export async function verifyModelMenu({ page, expect, screenshot }) {
   await page.keyboard.press('Escape')
   await picker.click()
   await search.fill('mock-variant')
+  await expect(row.locator('[data-hcv-model-effort]')).toHaveCSS('display', 'none')
   await row.click()
   await expect(catalog).not.toBeVisible()
   await expect(picker).toContainText('Mock Variant')
@@ -127,7 +164,7 @@ export async function verifyModelMenu({ page, expect, screenshot }) {
   await expect(row.locator(':scope > .codicon-check')).toBeVisible()
   await expect(row).toHaveCSS('background-color', transparent)
   await page.keyboard.press('Escape')
-  console.log('Verified selected model checkmark, model switching, hidden effort chips, hover and keyboard paint, and forced colors')
+  console.log('Verified separate model and effort controls, no hover popups, keyboard selection, checkmarks and forced colors')
 }
 
 export async function verifyCatalogControls({ page, expect, screenshot, navigation }) {

@@ -33,6 +33,7 @@ const words = {
     more: 'Показать ещё', less: 'Свернуть', models: 'Модель', effort: 'Усилие', speed: 'Скорость',
     open: 'Открыть чат', noChats: 'В этом профиле пока нет чатов с доступной статистикой.',
     chatPartial: 'Данные могут быть неполными.',
+    chatTooLarge: limit => `Статистика неполная. Пропущены группы, в которых больше ${limit} связанных чатов.`,
     planHistory: 'История использования лимитов плана', planHint: 'Данные всего аккаунта. История может обновляться с задержкой.',
     weeklyLimits: 'Недельные лимиты', period: 'Период', used: 'Использовано, % от лимита',
     noPlan: 'История лимитов недоступна.', incomplete: 'Данные за период могут быть неполными.',
@@ -68,6 +69,7 @@ const words = {
     more: 'Show more', less: 'Show less', models: 'Model', effort: 'Reasoning', speed: 'Speed',
     open: 'Open chat', noChats: 'There are no chats with usage in this profile yet.',
     chatPartial: 'Data may be incomplete.',
+    chatTooLarge: limit => `Usage is incomplete. Groups with more than ${limit} linked chats were omitted.`,
     planHistory: 'Plan limit history', planHint: 'Account-wide data. History may update with a delay.',
     weeklyLimits: 'Weekly limits', period: 'Period', used: 'Used, % of limit',
     noPlan: 'Limit history unavailable.', incomplete: 'Data for this period may be incomplete.',
@@ -298,13 +300,14 @@ function ResetDialog({ ctx, prepared, onClose, onResult, scopeKey, currentScope,
       h('button', { type: 'button', 'data-u-button': '', disabled: working, onClick: onClose }, t.cancel),
       h('button', { type: 'button', 'data-u-button': 'primary', disabled: working, onClick: confirm }, working ? t.processing : t.confirm)))
 }
-function Overview({ ctx, data, scopeKey, currentScope, reload, onBusyChange, profile }) {
+function Overview({ ctx, data, scopeKey, currentScope, reload, onBusyChange, profile, resetBlocked, blockReset }) {
   const t = copy()
   const [preparing, setPreparing] = useState(null), [prepared, setPrepared] = useState(null)
-  const [message, setMessage] = useState(''), [blocked, setBlocked] = useState(() => new Set())
+  const [message, setMessage] = useState('')
   const [settingBusy, setSettingBusy] = useState(false), [settingError, setSettingError] = useState('')
   const [settingValue, setSettingValue] = useState(null)
   const resets = Array.isArray(data?.resets) ? data.resets : null
+  const notice = message || (resets?.some(credit => resetBlocked(credit.id)) ? t.resetUnknown : '')
   const pending = data?.assistant_pending
   const assistantEnabled = settingValue ?? data?.assistant_enabled === true
   useEffect(() => {
@@ -327,7 +330,7 @@ function Overview({ ctx, data, scopeKey, currentScope, reload, onBusyChange, pro
     finally { setSettingBusy(false) }
   }
   async function prepare(credit, pendingId) {
-    if (preparing || blocked.has(credit.id)) return
+    if (preparing || resetBlocked(credit.id)) return
     onBusyChange(true)
     setPreparing(credit.id); setMessage('')
     try {
@@ -341,7 +344,7 @@ function Overview({ ctx, data, scopeKey, currentScope, reload, onBusyChange, pro
   function result(status, creditId) {
     setPrepared(null)
     if (status === 'unknown' || status === 'mismatch') {
-      setBlocked(old => new Set([...old, creditId]))
+      blockReset(creditId)
       setMessage(t.resetUnknown)
     } else {
       setMessage(status === 'reset' ? t.resetDone : t.resetFailed)
@@ -362,7 +365,7 @@ function Overview({ ctx, data, scopeKey, currentScope, reload, onBusyChange, pro
       resets?.some(credit => credit.id === pending.credit_id) && h('section', { 'data-u-section': '', 'data-u-kind': 'pending' },
       h('div', { 'data-u-card': '', 'data-u-pad': '', 'data-u-row': '' },
         h('div', null, h('h3', null, t.requested), h('p', { 'data-u-muted': '', 'data-u-small': '', style: { marginTop: 4 } }, t.requestedHint)),
-        h('button', { type: 'button', 'data-u-button': '', disabled: !!preparing || blocked.has(pending.credit_id),
+        h('button', { type: 'button', 'data-u-button': '', disabled: !!preparing || resetBlocked(pending.credit_id),
           onClick: () => prepare({ id: pending.credit_id }, pending.id) }, t.reviewRequest))),
     h(Section, { title: t.resets, hint: t.resetsHint, kind: 'resets' },
       h('div', { 'data-u-card': '' },
@@ -371,10 +374,10 @@ function Overview({ ctx, data, scopeKey, currentScope, reload, onBusyChange, pro
         h('div', { 'data-u-row': '', 'data-u-pad': '', key: credit.id || i },
           h('div', null, h('h3', null, resetTitle(credit)),
             credit.expires_at && h('div', { 'data-u-muted': '', 'data-u-small': '' }, t.expires + ' ' + dateLabel(credit.expires_at, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))),
-          h('button', { type: 'button', 'data-u-button': '', disabled: !!preparing || blocked.has(credit.id) || !credit.id,
+          h('button', { type: 'button', 'data-u-button': '', disabled: !!preparing || resetBlocked(credit.id) || !credit.id,
             onClick: () => prepare(credit) }, preparing === credit.id ? t.processing : t.reset)))
         : h('div', { 'data-u-pad': '', 'data-u-muted': '' }, resets ? t.noResets : t.unavailable)),
-      message && h('p', { role: 'status', 'data-u-error': message !== t.resetDone ? '' : undefined }, message)),
+      notice && h('p', { role: 'status', 'data-u-error': notice !== t.resetDone ? '' : undefined }, notice)),
     h(Section, { title: t.credits, hint: t.creditsHint, kind: 'credits' },
       h('div', { 'data-u-card': '', 'data-u-pad': '' },
         h('h3', null, isRu() ? `Осталось ${formatAmount(data?.account?.credits_balance, 0)} кредитов`
@@ -416,6 +419,12 @@ function Breakdown({ usage, sessionId, profile }) {
     } }, t.open + ' ↗'),
     error && h('span', { 'data-u-error': '', role: 'status' }, t.openError))
 }
+export function chatOmissionNotice(data) {
+  if (!data?.truncated) return ''
+  return Array.isArray(data.omissions) && data.omissions.includes('group_too_large') &&
+    Number.isInteger(data.group_limit) && data.group_limit > 0
+    ? copy().chatTooLarge(formatAmount(data.group_limit, 0)) : copy().incomplete
+}
 function TopChats({ ctx, localScope, expected, revision, reload, profile }) {
   const t = copy(), [showAll, setShowAll] = useState(false), [expanded, setExpanded] = useState(null)
   const resource = useResource(ctx, '/chats', localScope, expected, !!expected, revision)
@@ -423,6 +432,7 @@ function TopChats({ ctx, localScope, expected, revision, reload, profile }) {
   const rank = row => row.usage?.data_status === 'unavailable' ? -1 : (numeric(row.usage?.weekly_limit_percent) ?? -1)
   rows.sort((a, b) => rank(b) - rank(a))
   const displayed = showAll ? rows : rows.slice(0, 5)
+  const notice = chatOmissionNotice(resource.data)
   return h(Section, { title: t.chats, hint: t.chatsHint },
     resource.status === 'ready' ? h(Fragment, null,
       h('div', { 'data-u-card': '' }, rows.length ? h('table', { 'data-u-table': '' },
@@ -439,9 +449,9 @@ function TopChats({ ctx, localScope, expected, revision, reload, profile }) {
               h('td', null, percent(usage?.weekly_limit_percent)),
               h('td', null, formatAmount(usage?.balance_usage_credits))),
             open && h('tr', null, h('td', { colSpan: 3 }, h(Breakdown, { usage, sessionId: row.id, profile }))))
-        }))) : h('div', { 'data-u-pad': '', 'data-u-muted': '' }, t.noChats)),
+        }))) : h('div', { 'data-u-pad': '', 'data-u-muted': '' }, notice || t.noChats)),
       rows.length > 5 && h('button', { type: 'button', 'data-u-button': '', style: { marginTop: 12 }, onClick: () => setShowAll(!showAll) }, showAll ? t.less : t.more),
-      resource.data.truncated && h('p', { 'data-u-muted': '', 'data-u-small': '' }, t.incomplete),
+      rows.length > 0 && notice && h('p', { 'data-u-muted': '', 'data-u-small': '' }, notice),
       resource.data.data_as_of && h('p', { 'data-u-muted': '', 'data-u-small': '' }, t.asOf + ' ' +
         dateLabel(resource.data.data_as_of, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short' })))
       : h(State, { state: resource, retry: reload }))
@@ -498,8 +508,19 @@ function UsagePage({ ctx }) {
   }).current
   const tabBase = useId()
   const overview = useResource(ctx, '/overview', localScope, null, true, revision + ':' + overviewRevision, true)
+  // A response can take up to 60s. A 30s poll must not supersede it.
+  const overviewPending = useRef(true)
+  useEffect(() => {
+    overviewPending.current = overview.status === 'loading' || overview.status === 'refreshing'
+  }, [overview.status])
   const overviewReady = ['ready', 'refreshing'].includes(overview.status)
   const expected = overviewReady ? overview.data.scope : null
+  // Analytics unmounts Overview. Keep uncertain credits locked for this
+  // page, including when a confirmation returns after changing profiles.
+  const [blockedResets, setBlockedResets] = useState(() => new Set())
+  const resetKey = id => JSON.stringify([localScope, expected, id])
+  const resetBlocked = id => blockedResets.has(resetKey(id))
+  const blockReset = id => setBlockedResets(previous => new Set(previous).add(resetKey(id)))
   const reload = () => setRevision(n => n + 1)
   useEffect(() => {
     const root = document.documentElement
@@ -517,7 +538,7 @@ function UsagePage({ ctx }) {
     const start = () => {
       if (timer !== null) return
       timer = setInterval(() => {
-        if (!hidden() && !actionBusy.current) setOverviewRevision(n => n + 1)
+        if (!hidden() && !actionBusy.current && !overviewPending.current) setOverviewRevision(n => n + 1)
       }, 30000)
     }
     const sync = () => {
@@ -564,7 +585,8 @@ function UsagePage({ ctx }) {
         tabIndex: tab === key ? 0 : -1, onClick: () => setTab(key) }, t[key]))),
     h('div', { id: tabBase + '-panel', role: 'tabpanel', 'aria-labelledby': tabBase + '-' + tab },
       !overviewReady ? h(State, { state: overview, retry: reload })
-        : tab === 'overview' ? h(Overview, { key: expected, ctx, data: overview.data, scopeKey: localScope, currentScope, reload, onBusyChange, profile: profile || 'default' })
+        : tab === 'overview' ? h(Overview, { key: expected, ctx, data: overview.data, scopeKey: localScope, currentScope,
+          reload, onBusyChange, profile: profile || 'default', resetBlocked, blockReset })
           : h(Fragment, null,
             h(History, { ctx, localScope, expected, revision, reload }),
             h(TopChats, { ctx, localScope, expected, revision, reload, profile }),

@@ -6,6 +6,7 @@ import { composerRoot as composer, composerRichInput as editor, composerCompleti
   composerQueuedEdit as queuedEdit, composerAwaitingInput,
   composerVoiceStartIcon as voiceStartIcon, composerVoiceStartGroup as voiceStartGroup } from './composer-native.js'
 import { committedFiber } from './sidebar-recents.js'
+import { movedElementMatches } from './dom-changes.js'
 
 const slashMenu = `${drawer}:has(> button > :is([data-ref="command"], [data-ref="skill"], [data-ref="theme"]))`
 const queueButton = '[data-slot="composer-surface"] button[type="button"]:has(> svg.tabler-icon-layers-intersect-2)'
@@ -43,7 +44,7 @@ function isSlashCommand(input, text) {
 
   // A selected slash command lives in a non-editable chip with its raw text
   // in data-ref-text. Only a chip at the start of the draft is a command.
-  const chip = input.querySelector('[data-slash-kind][data-ref-text^="/"]')
+  const chip = input.firstElementChild && input.querySelector('[data-slash-kind][data-ref-text^="/"]')
   if (!chip) return false
   const prefix = document.createRange()
   prefix.setStart(input, 0)
@@ -51,10 +52,11 @@ function isSlashCommand(input, text) {
   return !prefix.toString().trim()
 }
 
-function shouldQueue(form, input, queueWithDraft = true) {
-  if (!isBusy(form) || form.querySelector(queuedEdit) || composerAwaitingInput(form, committedFiber)) return false
+function shouldQueueFollowUp(form, input, queueWithDraft = true) {
+  if (form.querySelector(queuedEdit) || composerAwaitingInput(form, committedFiber)) return false
   if (form.querySelector(attachments)) return queueWithDraft
-  const text = input.innerText
+  // Only rich drafts need rendered line breaks and visibility from innerText.
+  const text = input.firstElementChild ? input.innerText : input.textContent
   return (queueWithDraft || !text.trim()) && !isSlashCommand(input, text)
 }
 
@@ -96,16 +98,17 @@ function registerQueueShortcut(ctx, enabled, queueing) {
       return
     }
 
-    if (shouldQueue(form, input, queueing())) queueWithNativeShortcut(event, input)
+    if (isBusy(form) && shouldQueueFollowUp(form, input, queueing())) queueWithNativeShortcut(event, input)
   }, true)
 
   ctx.addEventListener(document, 'submit', event => {
-    if (event.defaultPrevented || !enabled() || !queueing() || !event.submitter) return
+    if (event.defaultPrevented || !event.submitter || !enabled()) return
     const form = event.target
-    if (!(form instanceof HTMLFormElement) || !form.matches(composer) || !form.querySelector(queueButton)) return
+    if (!(form instanceof HTMLFormElement) || !form.matches(composer) ||
+        !isBusy(form) || !queueing() || !form.querySelector(queueButton)) return
 
     const input = form.querySelector(editor)
-    if (input && !composing.has(input) && shouldQueue(form, input)) queueWithNativeShortcut(event, input)
+    if (input && !composing.has(input) && shouldQueueFollowUp(form, input)) queueWithNativeShortcut(event, input)
   }, true)
 }
 
@@ -124,9 +127,56 @@ function registerSlashGroups(ctx, root, enabled) {
     translated.clear()
   }
 
+  const tipSelector = '[data-slot="tooltip-content"]'
+  const openRow = ':scope > button:is([data-state="delayed-open"], [data-state="instant-open"])'
+  const taggedTips = new Set()
+  let tipMenu = null
+  let rowOpen = false
+  function markTip(tip) {
+    tip.toggleAttribute('data-hcv-slash-tip', true)
+    taggedTips.add(tip)
+  }
+  function syncSlashTips(records) {
+    const open = Boolean(tipMenu?.querySelector(openRow))
+    for (const tip of taggedTips) {
+      if (open && tip.isConnected) continue
+      tip.removeAttribute('data-hcv-slash-tip')
+      taggedTips.delete(tip)
+    }
+    // A portal can precede its trigger state. Check existing tips once on
+    // opening, then only look in new fragments while the row stays open.
+    if (open && !rowOpen) {
+      for (const tip of document.querySelectorAll(tipSelector)) markTip(tip)
+    } else if (open && records) {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (!(node instanceof Element) || !node.isConnected) continue
+        if (node.matches(tipSelector)) markTip(node)
+        if (node.firstElementChild) for (const tip of node.querySelectorAll(tipSelector)) markTip(tip)
+      }
+    }
+    rowOpen = open
+  }
+  const tipObserver = new MutationObserver(records => {
+    if (!tipMenu?.isConnected) return syncTipWatch()
+    syncSlashTips(records)
+  })
+  function syncTipWatch() {
+    const menu = enabled() && form?.isConnected ? form.querySelector(slashMenu) : null
+    if (menu === tipMenu) return
+    tipObserver.disconnect()
+    tipMenu = menu
+    rowOpen = false
+    if (menu) {
+      tipObserver.observe(document.body, { subtree: true, childList: true })
+      tipObserver.observe(menu, { subtree: true, attributes: true, attributeFilter: ['data-state'] })
+    }
+    syncSlashTips()
+  }
+
   const sync = () => {
     if (!enabled()) {
       restore()
+      syncTipWatch()
       return
     }
 
@@ -149,9 +199,19 @@ function registerSlashGroups(ctx, root, enabled) {
       if (label !== original) translated.set(text, { original, label })
       else translated.delete(text)
     }
+    syncTipWatch()
   }
 
-  const observer = new MutationObserver(sync)
+  const observer = new MutationObserver(records => {
+    if (records.some(record => {
+      const target = record.target
+      if (record.type === 'characterData') {
+        return translated.get(target)?.label !== target.data && Boolean(target.parentElement?.closest(drawer))
+      }
+      if (target.closest(editor)) return false
+      return target.closest(drawer) || movedElementMatches(record, drawer)
+    })) sync()
+  })
   const watch = node => {
     const next = node instanceof Element ? node.closest(editor)?.closest(composer) : null
     if (!next || next === form) return
@@ -168,7 +228,10 @@ function registerSlashGroups(ctx, root, enabled) {
   ctx.onDispose(() => {
     observer.disconnect()
     theme.disconnect()
+    tipObserver.disconnect()
+    tipMenu = null
     restore()
+    syncSlashTips()
   })
   watch(document.activeElement)
 }
@@ -179,7 +242,7 @@ export function registerComposer(ctx, active) {
   const menu = `${active} ${composer} [data-slot="composer-completion-drawer"]`
   const suggestions = `${active} ${composer} ${drawer}`
   const slash = `${active} ${composer} ${slashMenu}`
-  const rowTip = `${active}:has(${slashMenu} > button:is([data-state="delayed-open"], [data-state="instant-open"])) [data-slot="tooltip-content"]`
+  const rowTip = `${active} [data-slot="tooltip-content"][data-hcv-slash-tip]`
   const sheet = document.createElement('style')
   sheet.dataset.hcvComposer = ''
   sheet.textContent = `

@@ -357,6 +357,11 @@ def _add_project(changes, project, old, new, workspace, raw_zip, recorded_output
     outputs = set(workflow.build_outputs(new.tree, new.manifest, new.agents)) | {".local/plugin.js"}
     if recorded_outputs.keys() != outputs:
         raise PlanError("Ready build outputs differ from the declared writer contract")
+    # The checked-out builder can be newer than both frozen releases.
+    # A legacy receipt still proves every output. In a source-backed checkout
+    # its Python modules belong to the source input set, never the Git adapters.
+    source_checkout = (workflow.digest(workflow.regular(project / "scripts/build.mjs"))
+                       == workflow.GIT_SOURCE_BUILDER)
     for name in sorted(outputs | previous_outputs):
         member = "plugin.js" if name == ".local/plugin.js" else name
         data = new.members[member] if name in outputs else None
@@ -366,6 +371,13 @@ def _add_project(changes, project, old, new, workspace, raw_zip, recorded_output
             if (Path(recorded["path"]) != path or recorded["sha256"] != workflow.digest(data)
                     or workflow.regular(path) != data):
                 raise PlanError(f"Ready build output differs from the ZIP: {name}")
+        if source_checkout and member in workflow.AGENT_PYTHON:
+            source_name = "source/usage-backend/" + member
+            if (old_inputs.get(source_name) != _hash_or_missing(old.members.get(member))
+                    or new_inputs.get(source_name) != _hash_or_missing(new.members.get(member))):
+                raise PlanError(f"Agent source differs from the release package: {member}")
+            desired[source_name] = (new.members.get(member), old_inputs.get(source_name))
+            continue
         previous = old.members[member] if name in previous_outputs else None
         if name in desired:
             raise PlanError(f"Source and generated output collide: {name}")

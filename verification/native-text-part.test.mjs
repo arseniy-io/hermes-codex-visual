@@ -18,3 +18,13 @@ test('native interrupted activity requires the exact dispatch identity and typed
  assert.equal(readers.nativeInterruptedDelegateActivity({},message,()=>fiber({row:{...row,status:'completed'}})),null)
  assert.equal(readers.nativeInterruptedDelegateActivity({},message,()=>fiber({row:{...row,id:'foreign'}})),null)
 })
+test('malformed delegate results cannot interrupt the transcript scan or match one character of a string', () => {
+  const row = { id: 's', sessionId: 'child', status: 'interrupted', activity: ['stopped'] }
+  const read = result => readers.nativeInterruptedDelegateActivity({}, {
+    parts: [{ type: 'tool-call', toolName: 'delegate_task', result }],
+  }, () => fiber({ row }))
+  for (const result of [{ subagent_ids: {} }, { results: 3 }, { subagent_ids: 'sa-1' }]) {
+    assert.equal(read(result), null)
+  }
+  assert.equal(read(JSON.stringify({ results: [{ subagent_id: 's' }] })), row)
+})

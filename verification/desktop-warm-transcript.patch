@@ -1,0 +1,240 @@
+diff --git a/apps/desktop/src/store/session-states.ts b/apps/desktop/src/store/session-states.ts
+--- a/apps/desktop/src/store/session-states.ts
++++ b/apps/desktop/src/store/session-states.ts
+@@ -908,6 +908,44 @@
+   $sessionStates.set({ ...current, [runtimeId]: lightweight })
+ }
+ 
++/** Before rebinding a verified warm primary, undo only the cold mirror's
++ * message eviction. It is not a turn transition and must not fire its effects. */
++export function restoreReleasedTranscript(runtimeId: string, storedId: string, state: ClientSessionState) {
++  const current = $sessionStates.get()
++  const mirror = current[runtimeId]
++
++  if (
++    !mirror ||
++    !Array.isArray(mirror.messages) ||
++    mirror.messages.length !== 0 ||
++    $activeSessionId.get() !== null ||
++    $selectedStoredSessionId.get() !== storedId ||
++    state.storedSessionId !== storedId ||
++    !state.transcriptProvenance ||
++    !evictable(runtimeId, state) ||
++    state.streamId ||
++    state.turnLive ||
++    state.pendingBranchGroup ||
++    !state.messages.length ||
++    state.messages.some(message => message.pending)
++  ) {
++    return
++  }
++
++  // releaseSessionTranscript copies every other field by reference. Anything
++  // else may be newer than the cache (including ownership and authority epoch).
++  const keys = Object.keys(state) as (keyof ClientSessionState)[]
++
++  if (
++    keys.length !== Object.keys(mirror).length ||
++    !keys.every(key => Object.hasOwn(mirror, key) && (key === 'messages' || Object.is(state[key], mirror[key])))
++  ) {
++    return
++  }
++
++  $sessionStates.set({ ...current, [runtimeId]: state })
++}
++
+ export function dropSessionState(runtimeId: string) {
+   // Disarm the watchdog — a dropped runtime must not fire a stale clear later.
+   // Settle-grace entries are keyed by stored id and self-expire; leave them so
+diff --git a/apps/desktop/src/app/session/hooks/use-session-actions/index.ts b/apps/desktop/src/app/session/hooks/use-session-actions/index.ts
+--- a/apps/desktop/src/app/session/hooks/use-session-actions/index.ts
++++ b/apps/desktop/src/app/session/hooks/use-session-actions/index.ts
+@@ -102,8 +102,10 @@
+ import { isSessionOwnerResolutionError } from '@/store/session-owner-resolution'
+ import {
+   beginSessionMutation,
++  captureSessionTombstoneGenerations,
+   endSessionMutation,
+   isSessionRemovalPending,
++  tombstoneLifecycleChanged,
+   tombstoneSessions,
+   untombstoneSessions
+ } from '@/store/session-removal'
+@@ -125,6 +127,7 @@
+   patchSessionTile,
+   publishSessionState,
+   releaseSessionOwnerHold,
++  restoreReleasedTranscript,
+   type SessionTileWorkspaceScope,
+   type TileDock
+ } from '@/store/session-states'
+@@ -227,6 +230,34 @@
+   upsertUnlistedSessionOwner
+ } from './utils'
+ 
++function restorePaintedWarmTranscript(
++  storedSessionId: string,
++  cachedRuntimeId: string,
++  cachedViewState: ClientSessionState,
++  warmAtEntry: { runtimeId: string; state: ClientSessionState } | null,
++  resumedSameSelectedSession: boolean,
++  paintedWarmAtEntry: boolean,
++  hasValidProvenance: boolean,
++  resumeGenerations: ReturnType<typeof captureSessionTombstoneGenerations>
++) {
++  // The primary switches from the global display to the runtime mirror
++  // when bound. Avoid an empty frame before session.activate returns.
++  if (
++    !resumedSameSelectedSession &&
++    paintedWarmAtEntry &&
++    hasValidProvenance &&
++    !isSessionRemovalPending(storedSessionId) &&
++    !isSessionRemovalPending(cachedViewState.transcriptProvenance?.lineageRootId) &&
++    !tombstoneLifecycleChanged(resumeGenerations, [storedSessionId, cachedViewState.transcriptProvenance?.lineageRootId]) &&
++    warmAtEntry?.runtimeId === cachedRuntimeId &&
++    warmAtEntry.state.messages === cachedViewState.messages &&
++    $messages.get() === cachedViewState.messages &&
++    !pendingSessionReplay(cachedRuntimeId)
++  ) {
++    restoreReleasedTranscript(cachedRuntimeId, storedSessionId, cachedViewState)
++  }
++}
++
+ interface SessionActionsOptions {
+   activeSessionId: string | null
+   activeSessionIdRef: MutableRefObject<string | null>
+@@ -1175,6 +1206,7 @@
+         return
+       }
+ 
++      const resumeGenerations = captureSessionTombstoneGenerations()
+       const requestId = resumeRequestRef.current + 1
+       const routeToken = getRouteToken()
+       resumeRequestRef.current = requestId
+@@ -1314,6 +1346,8 @@
+         provisional.paint(transcriptRestScope(ownerRoute, listedStored, ambientConnectionId))
+       }
+ 
++      let paintedWarmAtEntry = false
++
+       // An unbound warm target whose transcript is already persisted-display
+       // authority paints now, display-only, instead of waiting out the awaits
+       // below; the fast path re-proves it against the resolved owner before
+@@ -1328,6 +1362,7 @@
+ 
+         if (hasPersistedDisplayTranscriptProvenance(warmAtEntry.state, entryProvenance)) {
+           setMessages(warmAtEntry.state.messages)
++          paintedWarmAtEntry = true
+         }
+       }
+ 
+@@ -1458,6 +1493,17 @@
+           clearResumeToasts(options)
+           setSelectedStoredSessionId(storedSessionId)
+           selectedStoredSessionIdRef.current = storedSessionId
++
++          restorePaintedWarmTranscript(
++            storedSessionId,
++            cachedRuntimeId,
++            cachedViewState,
++            warmAtEntry,
++            resumedSameSelectedSession,
++            paintedWarmAtEntry,
++            hasValidProvenance,
++            resumeGenerations
++          )
+           setActiveSessionId(cachedRuntimeId)
+           activeSessionIdRef.current = cachedRuntimeId
+           syncSessionStateToView(cachedRuntimeId, cachedViewState)
+diff --git a/apps/desktop/src/app/session/hooks/use-session-actions.test.tsx b/apps/desktop/src/app/session/hooks/use-session-actions.test.tsx
+--- a/apps/desktop/src/app/session/hooks/use-session-actions.test.tsx
++++ b/apps/desktop/src/app/session/hooks/use-session-actions.test.tsx
+@@ -96,6 +96,7 @@
+ import { $removedSessionIds, $sessionMutationsInFlight } from '@/store/session-removal'
+ import { requestForSessionProfile, type SessionProfileRoute } from '@/store/session-request-router'
+ import {
++  $sessionStates,
+   $sessionTiles,
+   clearAllSessionStates,
+   dropSessionState,
+@@ -3154,6 +3155,80 @@
+ 
+     expect($activeSessionId.get()).toBe('rt-B')
+     expect(textOf(PRIMARY_SESSION_VIEW.$messages.get())).not.toContain('A streaming reply')
++  })
++
++  it('keeps eight proven rows through a released warm binding', async () => {
++    const { harness, requestGateway } = await mountWithStreamingForegroundAndWarmTarget()
++    const rows = Array.from({ length: 8 }, (_, i) => ({
++      ...turnB[i % 2]!,
++      id: 'target-' + i,
++      parts: [{ type: 'text' as const, text: 'History B ' + i }]
++    }))
++    act(() => {
++      setSessions([
++        storedSession({ id: 'stored-A', message_count: 2, profile: 'default' }),
++        storedSession({ id: 'stored-B', message_count: 8, profile: 'default' })
++      ])
++    })
++    vi.mocked(getLatestSessionMessages).mockResolvedValue({
++      session_id: 'stored-B',
++      messages: rows.map((row, i) => ({ content: row.parts[0]!.text, role: row.role, timestamp: i + 1 }))
++    } as never)
++    requestGateway.mockResolvedValue({
++      session_id: 'rt-B', session_key: 'stored-B', resumed: 'stored-B', message_count: 8,
++      messages: [], messages_omitted: true, running: false, info: {}
++    } as never)
++
++    // Publishing another settled state for an inactive runtime releases its rows.
++    act(() => {
++      harness.cache.updateSessionState(
++        'rt-B',
++        state => ({
++          ...state,
++          messages: rows,
++          transcriptProvenance: createPersistedDisplayTranscriptProvenance({
++            lineageRootId: null, scope: 'default', storedSessionId: 'stored-B'
++          })
++        }),
++        'stored-B'
++      )
++    })
++    expect($sessionStates.get()['rt-B']?.messages).toHaveLength(0)
++    expect(harness.cache.sessionStateByRuntimeIdRef.current.get('rt-B')?.messages).toBe(rows)
++    const gatewayReady = deferred<void>()
++    vi.mocked(ensureGatewayProfile).mockReturnValueOnce(gatewayReady.promise)
++    let pending!: ReturnType<typeof harness.resume>
++    act(() => {
++      pending = harness.resume('stored-B', true)
++    })
++    const view = PRIMARY_SESSION_VIEW.$messages
++    expect(view.get()).toBe(rows)
++    expect($activeSessionId.get()).toBeNull()
++    const counts = [view.get().length]
++    const observed: string[][] = []
++    const off = view.listen(messages => {
++      counts.push(messages.length)
++      observed.push(messages.map(message => textOf([message])))
++    })
++    try {
++      streamIntoA(harness)
++      await act(async () => {
++        gatewayReady.resolve()
++        await pending
++      })
++      expect($activeSessionId.get()).toBe('rt-B')
++      expect(requestGateway.mock.calls.filter(([method]) => method === 'session.activate')).toHaveLength(1)
++      expect(requestGateway.mock.calls.some(([method]) => method === 'session.resume')).toBe(false)
++      expect(textOf(view.get())).toContain('History B 7')
++      expect(observed.flat().join('')).not.toContain('A streaming reply')
++      expect(counts).toEqual(counts.map(() => 8))
++      for (const snapshot of [...observed, view.get().map(message => textOf([message]))]) {
++        rows.forEach((row, i) => expect(snapshot[i]).toContain(row.parts[0]!.text))
++      }
++      expect(view.get()).toHaveLength(8)
++    } finally {
++      off()
++    }
+   })
+ 
+   it('paints a proven warm target at entry, never the outgoing live turn', async () => {

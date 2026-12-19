@@ -37,6 +37,8 @@ class Endpoint(unittest.TestCase):
    def resolve_resume_session_id(self,sid):case.calls.append(('resolve',sid));return case.canonical
    def _resume_lineage_ids(self,sid):return [sid] if sid=='s' else ['s',sid]
    def _read_one(self,sql,args):
+    if 'SUM(transcript_revision)' in sql:
+     return (len(case.raw), max((row['id'] for row in case.raw), default=0),case.revision)
     return (len(case.raw), max((row['id'] for row in case.raw), default=0),
      sum(row['id']<=args[0] for row in case.raw), case.unsupported,case.revision)
    @contextmanager
@@ -149,6 +151,42 @@ class Endpoint(unittest.TestCase):
   self.canonical='missing'
   with self.assertRaises(HTTPException) as caught:api.read_turn_timeline('s')
   self.assertEqual(caught.exception.status_code,404)
+ def test_page_version_changes_when_rewind_only_marks_messages_inactive(self):
+  import sqlite3
+  db=sqlite3.connect(':memory:')
+  self.addCleanup(db.close)
+  db.executescript('''
+   CREATE TABLE sessions (id TEXT, transcript_revision INTEGER);
+   INSERT INTO sessions VALUES ('s',0);
+   CREATE TABLE messages (id INTEGER, session_id TEXT, active INTEGER, compacted INTEGER);
+   INSERT INTO messages VALUES (1,'s',1,0),(2,'s',1,0),(3,'s',1,0),(4,'s',1,0);
+  ''')
+  reader=types.SimpleNamespace(_resume_lineage_ids=lambda sid:[sid],
+   _read_one=lambda sql,args:db.execute(sql,args).fetchone())
+  def version():return api._history_version(reader,self.home,(1,1),'s')
+  first=version()
+  db.execute('UPDATE messages SET active=0 WHERE id>=3')
+  rewound=version()
+  self.assertNotEqual(first,rewound)
+  db.execute('UPDATE messages SET compacted=1 WHERE id=3')
+  self.assertNotEqual(rewound,version())
+ def test_complex_pagination_has_a_full_generation_without_append_permission(self):
+  self.unsupported=1
+  self.raw=[{'id':i,'role':'tool','content':'private'} for i in range(1,4)]
+  first=api.read_turn_timeline('s',limit=2,incremental=True)
+  tail=api.read_turn_timeline('s',offset=2,limit=2)
+  self.assertNotIn('checkpoint',first)
+  self.assertEqual(first['historyVersion'],tail['historyVersion'])
+  self.assertRegex(first['historyVersion'],r'^[0-9a-f]{64}$')
+  self.revision+=1
+  rewritten=api.read_turn_timeline('s',offset=2,limit=2)
+  self.assertNotEqual(first['historyVersion'],rewritten['historyVersion'])
+  self.raw.pop()
+  rewound=api.read_turn_timeline('s',offset=2,limit=2)
+  self.assertNotEqual(rewritten['historyVersion'],rewound['historyVersion'])
+  self.sessions['tip']={'id':'tip'};self.canonical='tip'
+  rotated=api.read_turn_timeline('s',offset=2,limit=2)
+  self.assertNotEqual(rewound['historyVersion'],rotated['historyVersion'])
  def test_receipt_helper_gets_only_this_readonly_db_and_body_fields_are_dropped(self):
   self.raw=[{'id':9,'role':'user','display_kind':'async_delegation_complete','content':'SECRET_RECEIPT'}]
   def projector(db,sid,rows,*,home):
@@ -156,6 +194,16 @@ class Endpoint(unittest.TestCase):
    return [{'row_id':9,'delegation_id':'deleg_x','content':'SECRET_RECEIPT','agents':[{'subagent_id':'worker','child_session_id':'child','task_name':'Saved name','goal':'SECRET_GOAL','task_index':0}]}]
   result=api.read_turn_timeline('s',receipt_projector=projector)
   self.assertEqual(result['receipts'][0]['agents'][0]['task_name'],'Saved name');self.assertNotIn('SECRET',json.dumps(result))
+ def test_partial_batch_does_not_replace_a_native_result_with_the_surviving_agent(self):
+  self.raw=[{'id':9,'role':'user','display_kind':'async_delegation_complete'}]
+  completed={'subagent_id':'worker','child_session_id':'child','status':'completed','task_index':0}
+  failed={'subagent_id':'missing','child_session_id':None,'status':'failed','task_index':1}
+  def projector(db,sid,rows,*,home):
+   return [{'row_id':9,'delegation_id':'deleg_x','agents':[completed,failed]}]
+  self.assertEqual(api.read_turn_timeline('s',receipt_projector=projector)['receipts'],[])
+  failed['child_session_id']='child2'
+  result=api.read_turn_timeline('s',receipt_projector=projector)
+  self.assertEqual(result['receipts'][0]['agents'],[completed,failed])
  def test_bad_parameters_rejected_before_db_open(self):
   for args in [('',0,400),('s',-1,400),('s',0,501),('s',True,400),('s',0,False),('x\0',0,400),('s',50001,1)]:
    with self.assertRaises(HTTPException) as caught:api.read_turn_timeline(*args)

@@ -1,5 +1,6 @@
 import { tooltipCopy } from './tooltip-copy.js'
 import { tooltipSurfaces } from './tooltips.js'
+import { interfaceTextEdits } from './dom-changes.js'
 
 const dialog = '[data-slot="dialog-content"]'
 const noticeCopy = [
@@ -9,7 +10,7 @@ const noticeCopy = [
   '[data-slot="aui_error-card"] :is(.aui-error-card-title, .aui-error-card-body)',
 ].join(', ')
 const literal = [
-  'pre, code, kbd, samp, svg, math, script, style, textarea',
+  'pre, code, kbd, samp, svg, math, script, style, textarea, a[href]',
   '[contenteditable]:not([contenteditable="false"]), .cm-editor, [data-terminal], [data-ref], [data-hcv-file-reference]',
 ].join(', ')
 const dash = '\u2014'
@@ -85,7 +86,7 @@ function translateNotice(value) {
 
 export function registerInterfaceCopy(ctx, active, decorateTooltip) {
   const root = document.documentElement
-  const edits = new Map()
+  const edits = interfaceTextEdits(ctx)
   let enabled = false
   let russian = false
   let themed = false

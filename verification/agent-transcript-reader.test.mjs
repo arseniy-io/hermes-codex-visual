@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
-import { agentSessionMetadata, mergeAgentTranscript } from '../source/agent-transcript-data.js'
+import { agentSessionMetadata, agentTranscriptBlocks, mergeAgentTranscript } from '../source/agent-transcript-data.js'
 
 const source = fs.readFileSync(new URL('../source/summary-agents.js', import.meta.url), 'utf8')
 const hook = source.slice(source.indexOf('function useChildResponse('), source.indexOf('function AgentDetail('))
+const responseSource = source.slice(source.indexOf('function savedResponse('), source.indexOf('function useChildResponse('))
+const savedResponse = new Function('agentTranscriptBlocks', responseSource + '\nreturn savedResponse')(agentTranscriptBlocks)
 
 function fixture({ rows = [], model = 'gpt-6.1-sol', effort = '', status = 'running', metadata,
   available = true, metadataPending = false, paging = true, failOnce = false } = {}) {
@@ -55,8 +57,7 @@ function fixture({ rows = [], model = 'gpt-6.1-sol', effort = '', status = 'runn
   invoke(() => [null, snapshot => updates.push(snapshot)], callback => { cleanup = callback() },
     current => ({ current }), observeWindowVisibility, host, window, IntersectionObserver, mergeAgentTranscript, agentSessionMetadata,
     agent => ['completed', 'failed', 'interrupted'].includes(agent.status), value => (value || 'default').trim().toLowerCase(),
-    value => value.filter(row => row.role === 'assistant' && (row.content || row.text))
-      .map(row => ({ text: row.content || row.text, timestamp: row.timestamp })),
+    savedResponse,
     { subagentId: 'worker', childSession: 'native-child', status, model, effort },
     JSON.stringify(['local', 'default', 'parent-runtime']), { current: { checkVisibility: () => visible } })
   const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)) }
@@ -66,6 +67,26 @@ function fixture({ rows = [], model = 'gpt-6.1-sol', effort = '', status = 'runn
     reveal(value = true) { visible = value; for (const callback of observerCallbacks) callback() },
     metadata(value) { resolveMetadata?.(value) }, close() { cleanup?.() } }
 }
+
+test('copy includes only the visible answers and comments in display order', async () => {
+  const rows = [
+    { role: 'user', content: 'task' },
+    { role: 'assistant', content: 'private', display_metadata: '{"model_only":true}' },
+    { role: 'assistant', content: 'summary', row_kind: 'compaction' },
+    { role: 'assistant', content: 'notice', display_kind: 'process_complete' },
+    { role: 'assistant', content: 'hidden', display_kind: 'hidden', display_commentary: ['trace'] },
+    { role: 'assistant', text: 'fallback', content: 'raw', display_content: 'Visible', timestamp: 5 },
+    { role: 'assistant', display_commentary: ['Progress'], content: [{ type: 'text', text: 'Done' }], timestamp: 6 },
+    { role: 'tool', content: 'tool output' },
+  ]
+  const f = fixture({ rows })
+  try {
+    await f.flush()
+    const visible = agentTranscriptBlocks(rows).filter(block => block.kind === 'assistant')
+    assert.deepEqual(visible.map(block => block.text), ['Visible', 'Progress', 'Done'])
+    assert.deepEqual(f.snapshot.messages, visible.map(({ text, timestamp }) => ({ text, timestamp })))
+  } finally { f.close() }
+})
 
 test('canonical parent proof precedes full paged REST and recovers saved effort for an already known model', async () => {
   const rows = Array.from({ length: 205 }, (_, index) => ({ message_uid: 'row-' + index,
@@ -175,4 +196,28 @@ test('a temporary read error retries while a completed agent transcript is visib
     assert.equal(f.snapshot.rows[0].message_uid, 'saved')
     assert.equal(f.requests.filter(request => request.method === 'session.transcript').length, 2)
   } finally { f.close() }
+})
+
+test('long histories show the first page, bound total work and keep an idle poll invisible', async () => {
+  for (const count of [100, 1000, 5000]) {
+    const rows = Array.from({ length: count }, (_, index) => ({ message_uid: 'row-' + index,
+      role: index ? 'assistant' : 'user', content: 'Step ' + index }))
+    const f = fixture({ rows, effort: 'max' })
+    try {
+      await f.flush()
+      assert.equal(f.updates[0].rows.length, 100)
+      assert.equal(f.updates[0].complete, false)
+      assert.equal(f.snapshot.complete, true)
+      assert.deepEqual(f.snapshot.rows, rows)
+      assert(f.updates.reduce((sum, update) => sum + update.rows.length, 0) <= 3 * count)
+      const loaded = f.snapshot
+      rows[count - 1] = structuredClone(rows[count - 1])
+      await f.poll(); await f.flush()
+      assert.equal(f.snapshot, loaded)
+      rows.push({ message_uid: 'new', role: 'assistant', content: 'Live update' })
+      await f.poll(); await f.flush()
+      assert.deepEqual(f.snapshot.rows, rows)
+      assert.equal(loaded.rows.length, count)
+    } finally { f.close() }
+  }
 })

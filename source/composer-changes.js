@@ -170,7 +170,7 @@ export function registerComposerChanges(ctx, active) {
     }
     if (fence.blocked) return false
     if (fence.epoch !== epoch || fence.authority !== String(event.authority_epoch)) {
-      fence.blocked = true; turns.delete(address); schedule(); return false
+      fence.blocked = true; turns.delete(address); turnChanged(address); return false
     }
     if (event.seq <= fence.seq) return false
     if (startsTurn) {
@@ -200,7 +200,8 @@ export function registerComposerChanges(ctx, active) {
   anchor.append(chip, popover)
   rail.append(anchor)
 
-  let currentKey, currentSnapshot, numberLocale, formatter, frame, sizeAnimation
+  let currentKey, currentSnapshot, numberLocale, formatter, frame, sizeAnimation, stopBusy
+  let busy = false, watchingDock = false
   function closeFiles() {
     popover.hidden = true
     chip.setAttribute('aria-expanded', 'false')
@@ -270,11 +271,20 @@ export function registerComposerChanges(ctx, active) {
 
   function sync() {
     frame = 0
-    if (!root.matches(active) || !contrast.matches) return hide()
     const session = host.state.activeSessionId.get()
     const address = key(...scope(), session)
     const snapshot = turns.get(address)?.snapshot
-    if (!(snapshot?.added || snapshot?.removed) || !host.state.busyBySession.get()[session]) return hide()
+    const hasChanges = Boolean(snapshot?.added || snapshot?.removed)
+    if (hasChanges && !stopBusy) stopBusy = host.state.busyBySession.listen(onBusyChange)
+    if (!hasChanges && stopBusy) { stopBusy(); stopBusy = undefined }
+    busy = hasChanges && Boolean(host.state.busyBySession.get()[session])
+    if (busy !== watchingDock) {
+      watchingDock = busy
+      if (busy) observer.observe(root, { childList: true, subtree: true, attributes: true,
+        attributeFilter: ['data-hermes-theme', 'data-hermes-codex-visual', 'lang', 'data-pane-hidden', 'data-popped-out', 'inert', 'hidden', 'aria-hidden'] })
+      else observer.disconnect()
+    }
+    if (!busy || !root.matches(active) || !contrast.matches) return hide()
     const dock = document.querySelector(dockSelector)
     if (!dock) return hide()
     const requests = dock.closest('[data-chat-surface]').querySelectorAll(blockingRequests)
@@ -286,7 +296,7 @@ export function registerComposerChanges(ctx, active) {
       formatter = new Intl.NumberFormat(locale)
       numberLocale = locale
     }
-    const oldWidth = rail.isConnected ? chip.getBoundingClientRect().width : 0
+    const oldWidth = rail.isConnected && motion.matches ? chip.getBoundingClientRect().width : 0
     sizeAnimation?.cancel()
     const plus = formatter.format(snapshot.added)
     const minus = formatter.format(snapshot.removed)
@@ -300,18 +310,25 @@ export function registerComposerChanges(ctx, active) {
     currentSnapshot = snapshot
     if (!popover.hidden) renderFiles()
     if (!rail.isConnected) dock.prepend(rail)
-    const width = chip.getBoundingClientRect().width
-    if (oldWidth && width && width !== oldWidth && motion.matches) {
+    const width = oldWidth ? chip.getBoundingClientRect().width : 0
+    if (width && width !== oldWidth) {
       sizeAnimation = chip.animate([{ width: oldWidth + 'px' }, { width: width + 'px' }],
         { duration: 200, easing: 'ease-out' })
     }
   }
   const schedule = () => { if (!frame) frame = requestAnimationFrame(sync) }
+  function turnChanged(address) {
+    if (address === key(...scope(), host.state.activeSessionId.get())) schedule()
+  }
+  function onBusyChange() {
+    const session = host.state.activeSessionId.get()
+    if (busy !== Boolean(host.state.busyBySession.get()[session])) schedule()
+  }
   ctx.onEvent('message.start', event => {
     const address = eventKey(event)
     if (!acceptFrame(event, address, true)) return
+    if (turns.get(address)?.snapshot) turnChanged(address)
     turns.set(address, { revision: 0 })
-    schedule()
   })
   ctx.onEvent('hcv.turn_diff', event => {
     const address = eventKey(event), turn = turns.get(address), value = event.payload
@@ -321,13 +338,13 @@ export function registerComposerChanges(ctx, active) {
     if (!Number.isSafeInteger(value.revision) || value.revision !== turn.revision + 1 ||
         !owner.every(id => typeof id === 'string' && id.length > 0)) {
       turn.snapshot = null
-      schedule()
+      turnChanged(address)
       return
     }
     const identity = JSON.stringify([value.source, ...owner])
     if (turn.bridge && turn.bridge !== identity) {
       turn.snapshot = null
-      schedule()
+      turnChanged(address)
       return
     }
     turn.bridge = identity
@@ -335,11 +352,11 @@ export function registerComposerChanges(ctx, active) {
     const parsed = readTurnDiff(value.diff)
     turn.snapshot = parsed ? { ...parsed,
       snapshotId: 'live:' + JSON.stringify([address, value.hermesTurnId, value.revision]) } : null
-    schedule()
+    turnChanged(address)
   })
   for (const type of ['message.complete', 'message.error']) ctx.onEvent(type, event => {
     const address = eventKey(event), turn = turns.get(address)
-    if (turn && acceptFrame(event, address) && turns.delete(address)) schedule()
+    if (turn && acceptFrame(event, address) && turns.delete(address)) turnChanged(address)
   })
   ctx.onEvent('session.replay_gap', event => {
     const address = eventKey(event)
@@ -347,15 +364,13 @@ export function registerComposerChanges(ctx, active) {
     const fence = fences.get(address)
     if (fence) fence.blocked = true
     else if (fences.size < 64) fences.set(address, { blocked: true })
-    turns.delete(address); schedule()
+    turns.delete(address); turnChanged(address)
   })
   ctx.onEvent('gateway.reconnecting', () => {
     for (const fence of fences.values()) fence.blocked = true
     turns.clear(); schedule()
   })
   const observer = new MutationObserver(records => {
-    const session = host.state.activeSessionId.get()
-    if (!rail.isConnected && !turns.get(key(...scope(), session))?.snapshot) return
     if (records.some(record => {
       const target = record.target
       if (!(target instanceof Element)) return false
@@ -368,11 +383,9 @@ export function registerComposerChanges(ctx, active) {
       return [...record.removedNodes].some(node => node === rail || node.contains?.(rail)) || movedElementMatches(record, dockMounts)
     })) schedule()
   })
-  observer.observe(root, { childList: true, subtree: true, attributes: true,
-    attributeFilter: ['data-hermes-theme', 'lang', 'data-pane-hidden', 'data-popped-out', 'inert', 'hidden', 'aria-hidden'] })
-  const stops = [host.state.busyBySession, host.state.activeSessionId, host.state.connectionId, host.state.profile].map(atom => atom.listen(schedule))
+  const stops = [host.state.activeSessionId, host.state.connectionId, host.state.profile].map(atom => atom.listen(schedule))
   contrast.addEventListener('change', schedule)
-  ctx.onDispose(() => { cancelAnimationFrame(frame); observer.disconnect(); contrast.removeEventListener('change', schedule); stops.forEach(stop => stop()); turns.clear(); fences.clear(); hide() })
+  ctx.onDispose(() => { cancelAnimationFrame(frame); observer.disconnect(); stopBusy?.(); contrast.removeEventListener('change', schedule); stops.forEach(stop => stop()); turns.clear(); fences.clear(); hide() })
 }
 
 

@@ -1,3 +1,5 @@
+import { interfaceTextEdits, restoreTextEdits } from './dom-changes.js'
+
 // Exact descriptions shipped by the Hermes catalog. Matching the full text
 // prevents an old translation from misrepresenting a changed server entry.
 // Names, links and arbitrary descriptions supplied by servers are untouched.
@@ -125,18 +127,26 @@ export function registerMcpCatalogRussian(ctx) {
   const root = document.documentElement
   const target = '[data-slot="connector-row-card"] p.line-clamp-2, [data-slot="dialog-content"] [data-slot="dialog-description"], [data-slot="dialog-content"] p'
   const changes = new Map()
+  const edits = interfaceTextEdits(ctx)
   let watching = false
 
+  const tools = '[data-slot="tools-list"], [data-slot="tools-summary"]'
   function update(element) {
+    if (element.closest(tools)) return
     if (!element.isConnected || element.childElementCount || element.childNodes.length !== 1) return
     const node = element.firstChild
     if (!node || node.nodeType !== Node.TEXT_NODE) return
     const previous = changes.get(node)
     if (previous?.shown === node.data) return
     if (previous) changes.delete(node)
-    const original = node.data
-    const shown = translateMcpMetric(translateMcpCatalogDescription(original))
-    if (shown === original) return
+    // On en -> ru the still-mounted card can show the interface's short dash.
+    // Match only the original catalog string, then own its restoration.
+    const edit = edits.get(node)
+    const original = edit?.shown === node.data ? edit.original : node.data
+    const translated = translateMcpMetric(translateMcpCatalogDescription(original))
+    if (translated === original) return
+    const shown = translated.replaceAll('\u2014', '-')
+    if (edit) edits.delete(node)
     changes.set(node, { original, shown })
     node.data = shown
   }
@@ -146,7 +156,7 @@ export function registerMcpCatalogRussian(ctx) {
     if (!element?.isConnected) return
     // Individual tools are supplied by servers, not by the catalog. A large
     // tool list can change on every scroll, so don't traverse those rows.
-    if (element.closest('[data-slot="tools-list"], [data-slot="tools-summary"]')) return
+    if (element.closest(tools)) return
     if (element.matches(target)) update(element)
     if (node.nodeType === Node.ELEMENT_NODE) element.querySelectorAll(target).forEach(update)
   }
@@ -160,13 +170,12 @@ export function registerMcpCatalogRussian(ctx) {
         for (const node of record.addedNodes) visit(node)
       }
     }
-    if (removed) for (const node of changes.keys()) if (!node.isConnected) changes.delete(node)
+    if (removed) restoreTextEdits(changes, true)
   })
 
   function stop() {
     content.disconnect()
-    for (const [node, { original, shown }] of changes) if (node.data === shown) node.data = original
-    changes.clear()
+    restoreTextEdits(changes)
   }
 
   function sync() {

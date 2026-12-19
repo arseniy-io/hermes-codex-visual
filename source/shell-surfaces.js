@@ -1,4 +1,4 @@
-import { mountStyle } from './style-scope.js'
+import { mountCSS, mountStyle } from './style-scope.js'
 import { codexIconRules, codexReference as codex } from './codex-reference.js'
 
 export function registerShellSurfaces(ctx, active) {
@@ -42,6 +42,41 @@ export function registerShellSurfaces(ctx, active) {
   /* A solo Files rail should take no width when collapsed. The titlebar
      button still restores the native zone. Leave shared tab strips intact. */
   ${filesTrack} { display: none; }
+  ${footer} {
+    block-size: 26px;
+    padding: 2px 6px;
+    font-family: var(--hcv-ui-font);
+  }
+  ${statusActions} {
+    border-radius: 7px;
+    font-size: 11px;
+    line-height: 16px;
+  }
+  ${statusActions}:is([aria-expanded="true"], [aria-pressed="true"], [data-state="open"]) {
+    background-color: var(--hcv-selected);
+    color: var(--hcv-text);
+  }
+  ${profiles} { font-family: var(--hcv-ui-font); }
+  ${profiles} button { border-radius: 7px; }
+  :is(${statusActions}, ${profiles} button):focus-visible {
+    outline: 2px solid var(--hcv-focus);
+    outline-offset: -2px;
+  }
+}
+@media (forced-colors: none) and (hover: hover) {
+  ${statusActions}:hover:not(:disabled, [aria-disabled="true"]) {
+    background-color: var(--hcv-hover-menu);
+  }
+}
+@media (forced-colors: none) and (prefers-reduced-motion: no-preference) {
+  ${statusActions} {
+    transition: background-color var(--hcv-enter-time) var(--hcv-ease), color var(--hcv-enter-time) var(--hcv-ease);
+  }
+}
+`
+  mountStyle(ctx, sheet)
+  mountCSS(ctx, 'data-hcv-shell-panels', `
+@media (forced-colors: none) {
   ${panel} {
     background-color: var(--hcv-sidebar);
     border-color: var(--hcv-hairline);
@@ -111,7 +146,41 @@ export function registerShellSurfaces(ctx, active) {
   ${panelActions} { border-radius: 7px; }
   ${codexIconRules(`${panel} [data-project-tree] .codicon-folder`, 'folder')}
   ${codexIconRules(`${panel} [data-project-tree] .codicon-folder-opened`, 'folderOpen')}
-
+  :is(${openFolder}, ${panelActions}, ${reviewPicker}, ${askForPr}):focus-visible {
+    outline: 2px solid var(--hcv-focus);
+    outline-offset: -2px;
+  }
+}
+@media (forced-colors: none) and (hover: hover) {
+  :is(${openFolder}, ${panelActions}):hover:not(:disabled, [aria-disabled="true"]) {
+    background-color: var(--hcv-hover-menu);
+  }
+  :is(${reviewPicker}, ${askForPr}):is(:hover, [data-state="open"]):not(:disabled) {
+    background-color: var(--hcv-hover-menu);
+    color: var(--hcv-text);
+  }
+  ${rows}:hover:not([aria-selected="true"]) { background-color: var(--hcv-hover); }
+}
+@media (forced-colors: none) and (prefers-reduced-motion: no-preference) {
+  ${panelEntrance} {
+    opacity: 1;
+    translate: 0 0;
+    transition: opacity ${codex.summaryTime} var(--hcv-enter), translate ${codex.summaryTime} var(--hcv-enter);
+  }
+  :is(${panel}.border-r, ${overlay}.left-0) { --hcv-pane-enter-x: -8px; }
+  @starting-style {
+    ${panelEntrance} { opacity: .2; translate: var(--hcv-pane-enter-x, 8px) 0; }
+  }
+  ${openFolder} {
+    transition: background-color var(--hcv-enter-time) var(--hcv-ease), color var(--hcv-enter-time) var(--hcv-ease);
+  }
+}
+`, {
+    surface: 'aside[class~="before:pointer-events-none"][class~="pt-(--titlebar-height)"], [data-narrow-overlay="files"], [data-narrow-overlay="review"]',
+    retainAfterFirstUse: true,
+  })
+  mountCSS(ctx, 'data-hcv-shell-preview-toolbar', `
+@media (forced-colors: none) {
   ${previewToolbar} {
     block-size: auto;
     min-block-size: 32px;
@@ -135,23 +204,19 @@ export function registerShellSurfaces(ctx, active) {
     text-decoration: none;
   }
   ${codexIconRules(`${previewActions} > svg.tabler-icon-pencil`, 'edit')}
-
-  ${footer} {
-    block-size: 26px;
-    padding: 2px 6px;
-    font-family: var(--hcv-ui-font);
+  ${previewActions}:focus-visible {
+    outline: 2px solid var(--hcv-focus);
+    outline-offset: -2px;
   }
-  ${statusActions} {
-    border-radius: 7px;
-    font-size: 11px;
-    line-height: 16px;
+}
+@media (forced-colors: none) and (hover: hover) {
+  ${previewActions}:not(.bg-primary):hover:not(:disabled, [aria-disabled="true"]) {
+    background-color: var(--hcv-hover-menu);
   }
-  ${statusActions}:is([aria-expanded="true"], [aria-pressed="true"], [data-state="open"]) {
-    background-color: var(--hcv-selected);
-    color: var(--hcv-text);
-  }
-  ${profiles} { font-family: var(--hcv-ui-font); }
-  ${profiles} button { border-radius: 7px; }
+}
+`, { surface: '.flex.h-7.shrink-0.items-center.justify-end.gap-3', retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-shell-gateway', `
+@media (forced-colors: none) {
   ${gateway} > .text-sm { font-family: var(--hcv-ui-font); }
   ${gateway} > .text-sm > .flex:first-child { padding: 10px 12px; gap: 8px; }
   ${gateway} > .text-sm > .flex:first-child > div:first-child { gap: 4px; font-size: 12px; line-height: 15px; }
@@ -165,7 +230,25 @@ export function registerShellSurfaces(ctx, active) {
   ${gatewayTools} { inline-size: 24px; block-size: 24px; border-radius: 999px; }
   ${codexIconRules(`${gatewayTools} > svg.tabler-icon-refresh:not(.animate-spin)`, 'refresh')}
   ${codexIconRules(`${gatewayTools} > svg.tabler-icon-layout-dashboard`, 'system')}
-
+  ${gatewayTools}:focus-visible {
+    outline: 2px solid var(--hcv-focus);
+    outline-offset: -2px;
+  }
+}
+@media (forced-colors: none) and (hover: hover) {
+  ${gatewayTools}:hover:not(:disabled, [aria-disabled="true"]) {
+    background-color: var(--hcv-hover-menu);
+  }
+  ${gatewayTools}:has(> svg.tabler-icon-power):hover { color: var(--destructive); }
+}
+@media (forced-colors: none) and (prefers-reduced-motion: no-preference) {
+  ${gatewayTools} {
+    transition: background-color var(--hcv-enter-time) var(--hcv-ease), color var(--hcv-enter-time) var(--hcv-ease);
+  }
+}
+`, { surface: '[data-slot="dropdown-menu-content"] svg.tabler-icon-power', retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-shell-layouts', `
+@media (forced-colors: none) {
   ${layouts} {
     border-color: var(--hcv-hairline);
     border-radius: 16px;
@@ -193,43 +276,20 @@ export function registerShellSurfaces(ctx, active) {
     letter-spacing: normal;
     text-transform: none;
   }
-
-  :is(${openFolder}, ${panelActions}, ${previewActions}, ${statusActions}, ${profiles} button, ${gatewayTools}, ${layouts} button, ${reviewPicker}, ${askForPr}):focus-visible {
+  ${layouts} button:focus-visible {
     outline: 2px solid var(--hcv-focus);
     outline-offset: -2px;
   }
 }
-@media (forced-colors: none) and (hover: hover) {
-  :is(${openFolder}, ${panelActions}, ${previewActions}:not(.bg-primary), ${statusActions}, ${gatewayTools}):hover:not(:disabled, [aria-disabled="true"]) {
-    background-color: var(--hcv-hover-menu);
-  }
-  :is(${reviewPicker}, ${askForPr}):is(:hover, [data-state="open"]):not(:disabled) {
-    background-color: var(--hcv-hover-menu);
-    color: var(--hcv-text);
-  }
-  ${gatewayTools}:has(> svg.tabler-icon-power):hover { color: var(--destructive); }
-  ${rows}:hover:not([aria-selected="true"]) { background-color: var(--hcv-hover); }
-}
 @media (forced-colors: none) and (prefers-reduced-motion: no-preference) {
-  ${panelEntrance} {
-    opacity: 1;
-    translate: 0 0;
-    transition: opacity ${codex.summaryTime} var(--hcv-enter), translate ${codex.summaryTime} var(--hcv-enter);
-  }
-  :is(${panel}.border-r, ${overlay}.left-0) { --hcv-pane-enter-x: -8px; }
   ${layouts} {
     opacity: 1;
     scale: 1;
     transition: opacity var(--hcv-enter-time) var(--hcv-enter), scale var(--hcv-enter-time) var(--hcv-enter);
   }
   @starting-style {
-    ${panelEntrance} { opacity: .2; translate: var(--hcv-pane-enter-x, 8px) 0; }
     ${layouts} { opacity: 0; scale: .98; }
   }
-  :is(${openFolder}, ${statusActions}, ${gatewayTools}) {
-    transition: background-color var(--hcv-enter-time) var(--hcv-ease), color var(--hcv-enter-time) var(--hcv-ease);
-  }
 }
-`
-  mountStyle(ctx, sheet)
+`, { surface: 'div[class~="w-[26rem]"][class~="z-50"], .cursor-grab.outline-dashed', retainAfterFirstUse: true })
 }

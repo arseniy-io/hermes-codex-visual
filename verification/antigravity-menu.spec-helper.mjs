@@ -51,9 +51,14 @@ export async function verifyAntigravityModels({ page, expect, screenshot, sandbo
   const model = key => list.locator('[data-hcv-antigravity-model="' + key + '"]')
   const submenu = page.locator('[data-slot="dropdown-menu-sub-content"]:visible')
   const search = list.getByRole('textbox', { name: 'Поиск моделей' })
-  const portal = () => page.locator('[data-slot="dropdown-menu-content"]:visible').filter({
-    has: page.getByRole('menuitemradio'),
-  })
+  const effort = composer.getByTestId('reasoning-pill')
+  const options = page.locator('[data-slot="dropdown-menu-content"][data-hcv-model-options]:visible')
+  const levels = options.getByRole('menuitemradio')
+  const close = async () => {
+    await page.keyboard.press('Escape')
+    await expect(options).toHaveCount(0)
+    await expect(list).toHaveCount(0)
+  }
   const selected = row => row.locator(':scope > .codicon-check')
   const readModel = () => pill.evaluate(node => {
     const key = Object.keys(node).find(key => key.startsWith('__reactFiber$'))
@@ -72,10 +77,10 @@ export async function verifyAntigravityModels({ page, expect, screenshot, sandbo
 
   await open()
   await expect(list.locator('[data-hcv-antigravity-model]')).toHaveCount(9)
-  await expect(model('claude-sonnet-5-5').getByText('Sonnet 5.5', { exact: true })).toBeVisible()
+  await expect(model('claude-sonnet-5-5').getByText('Claude Sonnet 5.5', { exact: true })).toBeVisible()
   await expect(model('gemini-4-neon').getByText('Gemini 4 Neon', { exact: true })).toBeVisible()
   await expect(list.getByText('Mock Variant', { exact: true })).toBeVisible()
-  await screenshot('antigravity-groups.png')
+  await screenshot('antigravity-groups.png', { clip: await list.boundingBox(), animations: 'allow' })
 
   const refreshSamples = await list.evaluate(async (menu, rawModels) => {
     const client = globalThis.__HERMES_PLUGIN_SDK__.queryClient
@@ -128,62 +133,76 @@ export async function verifyAntigravityModels({ page, expect, screenshot, sandbo
   }, legacyModels)
   expect(refreshSamples).toEqual({
     modelCounts: [9, 9, 9], sameRows: true, maxShift: 0, removedRows: 0,
-    sameTitles: true, removedTitles: 0, visibleLabels: ['Orchestrator', 'Opus 5.5', 'Gemini 3.8'],
+    sameTitles: true, removedTitles: 0, visibleLabels: ['Orchestrator', 'Claude Opus 5.5', 'Gemini 3.8 Flash'],
   })
   console.log('HCV_ANTIGRAVITY_REFRESH_STABILITY', JSON.stringify(refreshSamples))
 
-  // A legacy exact ID resolves to its family, and a native star survives leaving search.
+  // A legacy exact ID resolves to its family. Native stars stay hidden during search.
   await search.fill('claude-sonnet-5-5-low')
   await expect(model('claude-sonnet-5-5')).toHaveCount(1)
   const star = model('claude-sonnet-5-5').locator('button[aria-pressed]')
-  await star.click()
+  await expect(star).toHaveCSS('display', 'none')
   await search.fill('')
-  await expect(star).toHaveAttribute('aria-pressed', 'true')
+  await expect(star).toHaveCSS('display', 'none')
   await expect(list.locator('[data-hcv-antigravity-model]')).toHaveCount(9)
 
   const neon = model('gemini-4-neon')
-  await neon.getByText('Gemini 4 Neon', { exact: true }).click()
+  const pick = async (row, family) => {
+    await row.click()
+    await expect(list).toHaveCount(0)
+    await expect.poll(readModel).toEqual([expect.stringMatching('^' + family + '(?:-|$)'), 'antigravity-oauth'])
+    await effort.click()
+    await expect(options).toBeVisible()
+    await expect(options.getByRole('switch')).toHaveCount(0)
+    await expect(options.locator('[data-hcv-speed-option]:visible')).toHaveCount(0)
+  }
+  const shortLevels = ['Low', 'Medium', 'High']
+  const allLevels = [...shortLevels, 'Extra High']
+  for (const [family, expected] of [['gemini-4-carbon', shortLevels], ['gemini-4-hydrogen', allLevels]]) {
+    await pick(model(family), family)
+    await expect(levels).toHaveText(expected)
+    await close()
+    await open()
+  }
+  await pick(neon, 'gemini-4-neon')
   await expect.poll(readModel).toEqual(['gemini-4-neon-medium', 'antigravity-oauth'])
-  await open()
-  await neon.hover()
-  await expect(submenu.getByRole('menuitemradio')).toHaveCount(4)
-  await expect(submenu.getByRole('switch')).toHaveCount(0)
-  const extra = submenu.getByRole('menuitemradio', { name: 'Очень высокое', exact: true })
+  await expect(levels).toHaveText(allLevels)
+  const extra = options.getByRole('menuitemradio', { name: 'Extra High', exact: true })
   await extra.click()
   await expect.poll(readModel).toEqual(['gemini-4-neon-xhigh', 'antigravity-oauth'])
-  await expect(selected(neon)).toBeVisible()
-  await neon.hover()
   await expect(extra).toHaveAttribute('aria-checked', 'true')
-  await expect(composer.getByTestId('reasoning-pill')).toHaveText('Очень высокое')
+  await expect(effort).toHaveText('Extra High')
+  await expect(pill).not.toContainText(/(?:Medium|High|Xhigh)/i)
+  await screenshot('gemini-neon-efforts.png', { clip: await options.boundingBox(), animations: 'allow' })
+  await close()
+  await open()
+  await expect(selected(neon)).toBeVisible()
   await search.fill('high')
   await expect(neon).toHaveCount(1)
-  await search.fill('')
-
-  // The effort pill and the submenu route to the same exact model IDs.
-  await page.keyboard.press('Escape')
-  await page.keyboard.press('Escape')
-  const effort = composer.getByTestId('reasoning-pill')
+  await close()
   await effort.click()
-  const high = portal().getByRole('menuitemradio', { name: 'Высокое', exact: true })
+  const high = options.getByRole('menuitemradio', { name: 'High', exact: true })
   await high.press('Enter')
   await expect.poll(readModel).toEqual(['gemini-4-neon-high', 'antigravity-oauth'])
   await expect(high).toHaveAttribute('aria-checked', 'true')
-  await page.keyboard.press('Escape')
+  await close()
 
   await open()
   await search.fill('Orchestrator')
   const orchestrator = model('gemini-pro-orchestrator')
   await expect(orchestrator).toHaveCount(1)
-  await orchestrator.hover()
-  await expect(submenu.getByRole('menuitemradio')).toHaveCount(3)
-  await expect(submenu.getByRole('menuitemradio', { name: 'Neon', exact: true })).toBeVisible()
-  await screenshot('antigravity-orchestrator.png')
-  await submenu.getByRole('menuitemradio', { name: 'Argon', exact: true }).click()
+  await pick(orchestrator, 'gemini-pro-orchestrator')
+  await expect(levels).toHaveCount(3)
+  await expect(options.getByRole('menuitemradio', { name: 'Neon', exact: true })).toBeVisible()
+  await screenshot('antigravity-orchestrator.png', { clip: await options.boundingBox(), animations: 'allow' })
+  await options.getByRole('menuitemradio', { name: 'Argon', exact: true }).click()
   await expect.poll(readModel).toEqual(['gemini-pro-orchestrator-argon', 'antigravity-oauth'])
+  await expect(pill).toHaveText('Orchestrator')
+  await expect(effort).toHaveText('Argon')
+  await close()
+  await open()
   await expect(selected(orchestrator)).toBeVisible()
-  await page.keyboard.press('Escape')
-  await page.keyboard.press('Escape')
-  await expect(list).toHaveCount(0)
+  await close()
   // Earlier chats can each keep their own copy of the restored native catalog.
   await expect.poll(() => page.evaluate(() => {
     const sizes = globalThis.__HERMES_PLUGIN_SDK__.queryClient.getQueryCache()
@@ -196,27 +215,101 @@ export async function verifyAntigravityModels({ page, expect, screenshot, sandbo
   // The fixture connector still reports its old shortlist. Only the new CLI
   // catalog decides which planners and levels still exist.
   const filename = path.join(sandbox.hermesHome, 'plugins', 'antigravity-oauth', 'models.tsv')
-  const refresh = () => list.getByRole('menuitem', { name: 'Обновить модели' }).click()
+  const refresh = async () => {
+    const button = list.getByRole('menuitem', { name: 'Обновить модели' })
+    await button.click()
+    // CLI and native model.options refresh independently. Wait for the
+    // latter to publish its provider rows before adding fixture data.
+    await expect(button).toBeEnabled({ timeout: 30000 })
+  }
   fs.writeFileSync(filename, catalog.filter(({ id }) => !id.includes('argon') && !id.endsWith('-xhigh'))
     .map(({ id, label }) => id + '\t' + label).join('\n') + '\n')
   await open()
   await refresh()
   await expect(model('gemini-4-argon')).toHaveCount(0)
   await expect(orchestrator).toHaveCount(1)
-  await orchestrator.hover()
-  await expect(submenu.getByRole('menuitemradio')).toHaveCount(2)
-  await neon.hover()
-  await expect(submenu.getByRole('menuitemradio')).toHaveCount(3)
-
-  await page.keyboard.press('Escape')
+  await pick(orchestrator, 'gemini-pro-orchestrator')
+  await expect(levels).toHaveCount(2)
+  await expect(options.getByRole('menuitemradio', { name: 'Argon', exact: true })).toHaveCount(0)
+  await close()
+  await open()
+  await pick(neon, 'gemini-4-neon')
+  await expect(levels).toHaveText(shortLevels)
+  await close()
   await open()
   fs.writeFileSync(filename, '')
   await refresh()
   await expect(list.locator('[data-hcv-antigravity-model]')).toHaveCount(0)
-  await list.getByText('Gemini 4 Neon', { exact: true }).hover()
-  await expect(submenu.getByText('Каталог Antigravity недоступен')).toBeVisible()
-  await expect(submenu.getByRole('menuitemradio')).toHaveCount(0)
-  await page.keyboard.press('Escape')
-  await page.keyboard.press('Escape')
+  await close()
+  await effort.click()
+  await expect(options.getByText('Каталог Antigravity недоступен')).toBeVisible()
+  await expect(levels).toHaveCount(0)
+  await close()
+
+  // The actual status chip is wrapped in Tip asChild. Let the host mount
+  // it from quota data, in the same list as both agy routes and GPT speed.
+  const live = [
+    ...catalog.filter(({ id }) => !id.includes('argon') && !id.includes('flash')),
+    ...efforts('gemini-helium', 'Gemini Helium', ['high', 'xhigh', 'medium', 'low']),
+  ]
+  fs.writeFileSync(filename, live.map(({ id, label }) => id + '\t' + label).join('\n') + '\n')
+  await open()
+  await refresh()
+  await expect(model('gemini-helium')).toHaveCount(1)
+  await list.evaluate(() => {
+    const client = globalThis.__HERMES_PLUGIN_SDK__.queryClient
+    const query = client.getQueryCache().findAll({ queryKey: ['model-options'] }).find(entry =>
+      entry.state.data?.providers?.some(row => row.slug === 'antigravity-oauth' && row.models.includes('gemini-helium-medium')))
+    const sol = 'gpt-6.1-sol-900k'
+    client.setQueryData(query.queryKey, data => ({
+      ...data,
+      providers: [
+        { name: 'agy-gemini', slug: 'custom:agy-gemini', models: ['gemini-4-neon-medium', 'gemini-4-neon-high'] },
+        { name: 'ChatGPT or Codex Subscription', slug: 'openai-codex', models: [sol],
+          capabilities: { [sol]: { reasoning: true, fast: true, ultrafast: false } },
+          usage: { windows: [{ label: 'Weekly', used_percent: 100, resets_at: new Date(Date.now() + 86400000).toISOString() }] } },
+        ...data.providers.filter(row => row.slug !== 'openai-codex'),
+      ],
+    }))
+  })
+  const bridge = list.locator('[data-slot="dropdown-menu-group"]').filter({
+    has: page.locator('[data-hcv-provider-label="Gemini"]'),
+  })
+  await expect(bridge.locator('[data-hcv-antigravity-model]')).toHaveCount(5)
+  const chip = list.locator('[class~="group/label"] > [data-slot="tooltip-trigger"].tabular-nums').filter({ hasText: '0%' })
+  await expect(chip).toHaveCount(1)
+  await expect(chip).toHaveCSS('display', 'none')
+  const localNeon = bridge.locator('[data-hcv-antigravity-model="gemini-4-neon"]')
+  const sol = list.locator('[data-slot="dropdown-menu-sub-trigger"]').filter({ hasText: /GPT[- ]6\.1[- ]sol[- ]900k/i })
+  await search.click()
+  await bridge.evaluate(group => { group.parentElement.scrollTop = 0 })
+  const headers = list.locator('[class~="group/label"] > span.truncate')
+  await expect.poll(() => headers.evaluateAll(nodes => nodes.slice(0, 2).map(node => node.dataset.hcvProviderLabel))).toEqual(['GPT', 'Gemini'])
+  await expect(localNeon).toBeInViewport({ ratio: 0.99 })
+  await expect(sol).toBeInViewport({ ratio: 0.99 })
+  for (const row of [sol, ...['gemini-4-carbon', 'gemini-helium', 'gemini-4-hydrogen', 'gemini-4-neon']
+    .map(key => bridge.locator('[data-hcv-antigravity-model="' + key + '"]'))]) {
+    await row.hover({ position: { x: 48, y: 14 } })
+    await expect(row).toHaveAttribute('data-state', 'closed')
+    await expect(search).toBeFocused()
+    await expect(row.locator(':scope > .codicon-chevron-right')).toBeHidden()
+  }
+  await page.waitForTimeout(220)
+  await expect(submenu).toHaveCount(0)
+  await screenshot('agy-gemini-list.png', { clip: await list.boundingBox(), animations: 'allow' })
+  await localNeon.click()
+  await expect(list).toHaveCount(0)
+  await expect.poll(readModel).toEqual([expect.stringMatching(/^gemini-4-neon-/), expect.stringMatching(/^(custom:)?agy-gemini$/)])
+  await effort.click()
+  await expect(levels).toHaveText(allLevels)
+  await expect(options.getByRole('switch')).toHaveCount(0)
+  await expect(options.locator('[data-hcv-speed-option]:visible')).toHaveCount(0)
+  await screenshot('agy-gemini-neon.png', { animations: 'allow' })
+  await extra.click()
+  await expect.poll(readModel).toEqual(['gemini-4-neon-xhigh', expect.stringMatching(/^(custom:)?agy-gemini$/)])
+  await expect(effort).toHaveText('Extra High')
+  await expect(extra).toHaveAttribute('aria-checked', 'true')
+  await close()
+  console.log('HCV_AGY_GEMINI: GPT then Gemini, four Gemini families and planner, quota hidden, no side menu, separate Neon efforts')
   console.log('HCV_ANTIGRAVITY_MODEL_CATALOG: 27 variants in 9 native rows, exact Gemini 4 and Orchestrator IDs, catalog refresh and fallback')
 }

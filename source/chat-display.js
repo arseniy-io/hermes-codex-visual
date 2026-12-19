@@ -1,11 +1,14 @@
 import { host } from '@hermes/plugin-sdk'
-import { chatStyles, mountStyle } from './style-scope.js'
+import { chatStyles, mountCSS, mountStyle } from './style-scope.js'
 import { codexIconRules, codexMask } from './codex-reference.js'
 import { registerMessageActions } from './message-actions.js'
 import { committedFiber } from './sidebar-recents.js'
 import { registerProjectChatWelcome } from './chat-welcome.js'
 import { createComposerClearanceMetrics } from './composer-clearance.js'
 import { registerComposerSendClearance } from './composer-send-clearance.js'
+import { nativeSessionView, readFocusedSession } from './sidebar-session-state.js'
+import { createChatReadingOffset } from './chat-reading-offset.js'
+import { attachChatStreamFollow } from './chat-stream-follow.js'
 
 const viewportSelector = '[data-slot="aui_thread-viewport"]'
 const mainGroup = '[data-tree-group="grp-main"]'
@@ -33,22 +36,7 @@ const labels = {
   ru: { messageShowMore: 'Показать ещё', messageShowLess: 'Свернуть', cancelEdit: 'Отмена', sendEdit: 'Отправить' },
 }
 
-function displayStyles(active, chat) {
-  const viewport = `${active} ${chat} ${viewportSelector}`
-  const messageGroup = '[data-slot="aui_message-group"]'
-  const threadRows = `${viewport} > [data-slot="aui_thread-content"] > ${messageGroup}`
-  const bubble = `${viewport} ${promptSelector} ${bubbleSelector}:has(> ${clampSelector})`
-  const body = `${bubble} > ${clampSelector}`
-  const toggle = `${viewport} ${toggleSelector}`
-  const ellipsis = `${bubble} > [data-hcv-message-ellipsis]`
-  const frame = `${viewport} ${editSelector} [data-hcv-edit-controls]`
-  const docked = `${active} ${chat}:has([data-slot="composer-dock"]:not([data-popped-out]))`
-  const returningPrimary = `${active} ${chat}[data-composer-target="main"]:has([data-slot="aui_composer-clearance"]):not(:has([data-slot="composer-dock"][data-popped-out]))`
-  const measuredThread = `:is(${docked}, ${returningPrimary})`
-  // The same native control also points to pending approvals. Keep that
-  // distinct state and its label available.
-  const scrollJump = `${active} ${chat} [data-slot="composer-bounds"] > button.thread-jump-button:not([class~="border-primary/40"])`
-  const scrollJumpIcon = `${scrollJump} > .codicon-arrow-down`
+function errorDisplayStyles(active, chat) {
   // The inline error belongs to an assistant turn. The global alert stack
   // and other notices have their own markup and styles.
   const replyError = `${active} ${chat} [data-slot="aui_assistant-message-content"] > [role="alert"]:has(> div > .aui-error-action)`
@@ -64,53 +52,8 @@ function displayStyles(active, chat) {
   const modernErrorTextButton = `${modernError} :is(.aui-error-btn, .aui-error-action, .aui-error-card-toggle, .aui-error-details-link)`
   const modernErrorClose = `${modernError} .aui-error-card-close`
   const modernErrorButton = `:is(${modernErrorTextButton}, ${modernErrorClose})`
-  const content = `${active} [data-tree-group] ${chat} ${viewportSelector} [data-slot="aui_thread-content"]`
-  const tileWelcome = `${active} [data-tree-group] ${chat}[data-composer-target^="tile:"] [data-hcv-project-welcome]`
-  const nativeIntro = '[data-slot="aui_intro"]:not([data-hcv-project-welcome]):only-child'
-  const projectIntro = '[data-hcv-project-welcome]:only-child'
-  const emptyBody = `${viewportSelector} > [data-slot="aui_thread-content"] > div > div`
-  const mainPlaceholder = `${docked}[data-composer-target="main"] ${emptyBody}:has(> ${nativeIntro})`
-  const tilePlaceholder = `${docked}[data-composer-target^="tile:"] ${emptyBody}:has(> ${projectIntro})`
-  const dockedBounds = `${docked}:not([data-hud-shell] *) [data-slot="composer-bounds"]`
   return `
-  /* Codex 26.1111.2228.0: the default thread inset is 8 × 4px. Hermes
-     otherwise resolves its titlebar-based inset to zero in a project tab. */
-  ${content}:has(> [data-slot="aui_message-group"]) {
-    padding-block-start: 32px;
-  }
-  /* Hermes adds 4px inside the user row; Codex's message row starts at the
-     thread inset, so do not count that padding again on the first row. */
-  ${content} > [data-slot="aui_message-group"]:first-of-type > [data-slot="aui_turn-pair"] > ${promptSelector} {
-    padding-block-start: 0;
-  }
-  ${content}[class*="--titlebar-height)+0.75rem"]:has(> [data-slot="aui_message-group"]) {
-    padding-block-start: max(32px, calc(var(--titlebar-height) + .75rem));
-  }
-  [data-hcv-project-welcome] { display: none; }
-  /* Let another owner's empty state, such as a bot's, take precedence. */
-  ${tileWelcome}:only-child { display: flex !important; }
-
 @media (forced-colors: none) {
-  /* Shield the transcript at the 22px lower corners and through the gutter. */
-  ${dockedBounds}::after {
-    content: '';
-    position: absolute;
-    z-index: 1;
-    inset-inline: 1rem;
-    inset-block-end: 0;
-    block-size: calc(22px + var(--composer-shell-pad-block-end));
-    background-color: var(--ui-chat-surface-background);
-    pointer-events: none;
-  }
-  /* The native viewport shrinks when rows are added above the editor. Put
-     their height back into the welcome's centering only. The native matching
-     top and bottom padding cancel at full height and overflow in short panes. */
-  ${mainPlaceholder}, ${tilePlaceholder} {
-    padding-block-start: var(--hcv-composer-above-surface, 0px);
-  }
-  ${mainPlaceholder} > ${nativeIntro}, ${tilePlaceholder} > ${projectIntro} {
-    padding-block-end: 0;
-  }
   /* Use the full response width and the same 1px inset as turn changes. */
   ${modernError} {
     --hcv-error-button-radius: 10px;
@@ -244,6 +187,59 @@ function displayStyles(active, chat) {
   @media (hover: hover) {
     ${errorControls}:hover:not(:disabled) { background: var(--hcv-hover-menu); color: var(--hcv-text); }
   }
+}
+`
+}
+
+function displayStyles(active, chat) {
+  const viewport = `${active} ${chat} ${viewportSelector}`
+  const messageGroup = '[data-slot="aui_message-group"]'
+  const threadRows = `${viewport} > [data-slot="aui_thread-content"] > ${messageGroup}`
+  const docked = `${active} ${chat}:has([data-slot="composer-dock"]:not([data-popped-out]))`
+  const returningPrimary = `${active} ${chat}[data-composer-target="main"]:has([data-slot="aui_composer-clearance"]):not(:has([data-slot="composer-dock"][data-popped-out]))`
+  const measuredThread = `:is(${docked}, ${returningPrimary})`
+  const tileWelcome = `${active} [data-tree-group] ${chat}[data-composer-target^="tile:"] [data-hcv-project-welcome]`
+  const nativeIntro = '[data-slot="aui_intro"]:not([data-hcv-project-welcome]):only-child'
+  const projectIntro = '[data-hcv-project-welcome]:only-child'
+  const emptyBody = `${viewportSelector} > [data-slot="aui_thread-content"] > div > div`
+  const dockedOwner = threadStyleOwner(active, chat, 2)
+  const mainPlaceholder = `${dockedOwner}[data-composer-target="main"] ${emptyBody}:has(> ${nativeIntro})`
+  const tilePlaceholder = `${dockedOwner}[data-composer-target^="tile:"] ${emptyBody}:has(> ${projectIntro})`
+  const dockedBounds = `${dockedOwner}:not([data-hud-shell] *) [data-slot="composer-bounds"]`
+  return `
+  [data-hcv-project-welcome] { display: none; }
+  /* Let another owner's empty state, such as a bot's, take precedence. */
+  ${tileWelcome}:only-child { display: flex !important; }
+
+@media (forced-colors: none) {
+  /* Hermes restores scroll during mount. Name the surface synchronously,
+     without passing new properties to every turn. A dock also needs the
+     measured rules, so it wins over the low-specificity restore case.
+     Both theme palettes define --hcv-chat. No size containment is needed. */
+  :where(${measuredThread}) { container-name: hcv-measured; }
+  ${docked} { container-name: hcv-measured hcv-docked; }
+  @container hcv-docked style(--hcv-chat) {
+    /* Shield the transcript at the 22px lower corners and through the gutter. */
+    ${dockedBounds}::after {
+      content: '';
+      position: absolute;
+      z-index: 1;
+      inset-inline: 1rem;
+      inset-block-end: 0;
+      block-size: calc(22px + var(--composer-shell-pad-block-end));
+      background-color: var(--ui-chat-surface-background);
+      pointer-events: none;
+    }
+    /* The native viewport shrinks when rows are added above the editor. Put
+       their height back into the welcome's centering only. The native matching
+       top and bottom padding cancel at full height and overflow in short panes. */
+    ${mainPlaceholder}, ${tilePlaceholder} {
+      padding-block-start: var(--hcv-composer-above-surface, 0px);
+    }
+    ${mainPlaceholder} > ${nativeIntro}, ${tilePlaceholder} > ${projectIntro} {
+      padding-block-end: 0;
+    }
+  }
 
   /* Codex 26.1111.2228.0: 344734.3322725bda.js uses native thin gutters.
      The overflow-y-auto rules in 66582da7ee6b.css use the border tokens. */
@@ -264,6 +260,8 @@ function displayStyles(active, chat) {
   /* Dock measurements are consumed above the rows or by their sibling
      clearance. Changing them need not restyle the contents of each turn. */
   ${threadRows} {
+    --composer-measured-height: initial;
+    --composer-surface-measured-height: initial;
     --hcv-composer-dock-height: initial;
     --hcv-composer-surface-height: initial;
     --hcv-composer-above-surface: initial;
@@ -278,6 +276,93 @@ function displayStyles(active, chat) {
     opacity: 0;
     overflow-anchor: none;
   }
+  /* Desktop sets a 0.01ms transition duration globally for reduced motion.
+     Even that can expose unrestored rows before the first opacity update. */
+  @media (prefers-reduced-motion: reduce) {
+    ${active} ${chat}[data-session-switching] ${viewportSelector} {
+      transition-property: none;
+    }
+  }
+  @media (prefers-contrast: more) {
+    ${viewport}, ${viewport}:is(:hover, :active) { scrollbar-color: CanvasText Canvas; }
+  }
+  /* Codex leaves the in-flow action row below the bubble, then 16px
+     between the user message and the response. Avoid counting Hermes's
+     additional bottom padding as a second conversation gap. */
+  ${viewport} [data-slot="aui_turn-pair"] { row-gap: 16px; }
+  ${viewport} [data-slot="aui_turn-pair"] > ${promptSelector} { padding-block-end: 0; }
+  ${active} ${mainGroup} [data-pane-hidden] ${viewportSelector}[${suspendedTranscript}] > [data-slot="aui_thread-content"] {
+    content-visibility: hidden;
+  }
+  /* Codex scrolls the user turn with the transcript. Hermes's clip observer
+     can still see the old overlap for a frame on theme changes. */
+  ${viewport} [data-slot="aui_user-message-root"] {
+    position: relative;
+    top: auto;
+  }
+  ${viewport} [data-sticky-prompt-clip] {
+    clip-path: none;
+  }
+  /* Codex Gjet.F (632620.21f2e5d141.js): 32px below the transcript,
+     followed by one measured-footer spacer. Recompute Hermes' viewport calc
+     on its owning surface: the :root definition has already substituted the
+     root fallback sizes before the native per-surface metrics are inherited.
+     Private exact metrics avoid the native 8px measurement buckets. */
+  ${returningPrimary} {
+    --hcv-restored-dock-height: var(--hcv-last-composer-dock-height);
+    --hcv-restored-surface-height: var(--hcv-last-composer-surface-height);
+  }
+  ${measuredThread} {
+    --thread-viewport-height: max(0px, calc(100% - var(--hcv-composer-dock-height, var(--hcv-restored-dock-height, var(--composer-measured-height))) + var(--hcv-composer-surface-height, var(--hcv-restored-surface-height, var(--composer-surface-measured-height)))));
+  }
+  @container hcv-measured style(--hcv-chat) {
+    ${threadStyleOwner(active, chat, 4)} [data-slot="aui_thread-content"] {
+      --thread-last-message-clearance: calc(var(--hcv-composer-surface-height, var(--hcv-restored-surface-height, var(--composer-surface-measured-height))) + 32px);
+    }
+  }
+}
+`
+}
+
+// Match the original specificity on descendants. The dock adds two
+// attributes and the stronger main-chat restoration condition adds four.
+function threadStyleOwner(active, chat, weight) {
+  return `${active} ${chat}${'[data-chat-surface]'.repeat(weight)}`
+}
+
+function messageGroupDisplayStyles(active, chat) {
+  const content = `${active} [data-tree-group] ${chat} ${viewportSelector} [data-slot="aui_thread-content"]`
+  return `
+  /* Codex 26.1111.2228.0: the default thread inset is 8 × 4px. Hermes
+     otherwise resolves its titlebar-based inset to zero in a project tab. */
+  ${content}:has(> [data-slot="aui_message-group"]) {
+    padding-block-start: 32px;
+  }
+  /* Hermes adds 4px inside the user row; Codex's message row starts at the
+     thread inset, so do not count that padding again on the first row. */
+  ${content} > [data-slot="aui_message-group"]:first-of-type > [data-slot="aui_turn-pair"] > ${promptSelector} {
+    padding-block-start: 0;
+  }
+  ${content}[class*="--titlebar-height)+0.75rem"]:has(> [data-slot="aui_message-group"]) {
+    padding-block-start: max(32px, calc(var(--titlebar-height) + .75rem));
+  }
+@media (forced-colors: none) {
+  @container hcv-measured style(--hcv-chat) {
+    ${threadStyleOwner(active, chat, 4)} [data-slot="aui_thread-content"] > [data-slot="aui_message-group"]:nth-last-child(1 of :where([data-slot="aui_message-group"])) {
+      padding-block-end: 0;
+    }
+  }
+}
+`
+}
+
+function jumpDisplayStyles(active, chat) {
+  // The same native control also points to pending approvals. Keep that
+  // distinct state and its label available.
+  const scrollJump = `${active} ${chat} [data-slot="composer-bounds"] > button.thread-jump-button:not([class~="border-primary/40"])`
+  const scrollJumpIcon = `${scrollJump} > .codicon-arrow-down`
+  return `
+@media (forced-colors: none) {
   /* wqAy.R and vFsk.w in Codex 344734.3322725bda.js. Keep Hermes's
      measured dock height so the gap also clears its status stack. */
   ${scrollJump} {
@@ -307,47 +392,18 @@ function displayStyles(active, chat) {
   @media (prefers-reduced-motion: reduce) {
     ${scrollJump} { transition: none; }
   }
-  @media (prefers-contrast: more) {
-    ${viewport}, ${viewport}:is(:hover, :active) { scrollbar-color: CanvasText Canvas; }
-  }
-  /* Codex leaves the in-flow action row below the bubble, then 16px
-     between the user message and the response. Avoid counting Hermes's
-     additional bottom padding as a second conversation gap. */
-  ${viewport} [data-slot="aui_turn-pair"] { row-gap: 16px; }
-  ${viewport} [data-slot="aui_turn-pair"] > ${promptSelector} { padding-block-end: 0; }
-  ${active} ${mainGroup} [data-pane-hidden] ${viewportSelector}[${suspendedTranscript}] > [data-slot="aui_thread-content"] {
-    content-visibility: hidden;
-  }
-  /* Codex scrolls the user turn with the transcript. Hermes's clip observer
-     can still see the old overlap for a frame on theme changes. */
-  ${viewport} [data-slot="aui_user-message-root"] {
-    position: relative;
-    top: auto;
-  }
-  ${viewport} [data-sticky-prompt-clip] {
-    clip-path: none;
-  }
-  /* Codex Gjet.F (632620.21f2e5d141.js): 32px below the transcript,
-     followed by one measured-footer spacer. Recompute Hermes' viewport calc
-     on its owning surface: the :root definition has already substituted the
-     root fallback sizes before the native per-surface metrics are inherited.
-     Private exact metrics avoid the native 8px measurement buckets. */
-  ${docked} [data-slot="aui_thread-content"] {
-    --thread-last-message-clearance: calc(var(--composer-surface-measured-height) + 4px);
-  }
-  ${returningPrimary} {
-    --hcv-restored-dock-height: var(--hcv-last-composer-dock-height);
-    --hcv-restored-surface-height: var(--hcv-last-composer-surface-height);
-  }
-  ${measuredThread} {
-    --thread-viewport-height: max(0px, calc(100% - var(--hcv-composer-dock-height, var(--hcv-restored-dock-height, var(--composer-measured-height))) + var(--hcv-composer-surface-height, var(--hcv-restored-surface-height, var(--composer-surface-measured-height)))));
-  }
-  ${measuredThread} [data-slot="aui_thread-content"] {
-    --thread-last-message-clearance: calc(var(--hcv-composer-surface-height, var(--hcv-restored-surface-height, var(--composer-surface-measured-height))) + 32px);
-  }
-  ${measuredThread} [data-slot="aui_thread-content"] > [data-slot="aui_message-group"]:not(:has(~ [data-slot="aui_message-group"])) {
-    padding-block-end: 0;
-  }
+}
+`
+}
+
+function bubbleDisplayStyles(active, chat) {
+  const viewport = `${active} ${chat} ${viewportSelector}`
+  const bubble = `${viewport} ${promptSelector} ${bubbleSelector}:has(> ${clampSelector})`
+  const body = `${bubble} > ${clampSelector}`
+  const toggle = `${viewport} ${toggleSelector}`
+  const ellipsis = `${bubble} > [data-hcv-message-ellipsis]`
+  return `
+@media (forced-colors: none) {
   ${bubble} {
     --human-msg-line-height: ${relaxed};
     line-height: ${relaxed};
@@ -402,6 +458,25 @@ function displayStyles(active, chat) {
     mask: ${codexMask('down')} center / contain no-repeat;
   }
   ${toggle}[aria-expanded="true"]::after { rotate: 180deg; }
+  @media (hover: hover) and (pointer: fine) {
+    ${toggle}:hover { color: var(--hcv-muted); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    ${body}${previewSelector} { transition: max-height ${transitionMs}ms cubic-bezier(.23, 1, .32, 1); }
+    ${ellipsis} {
+      transition: block-size ${transitionMs}ms cubic-bezier(.23, 1, .32, 1), opacity 120ms var(--hcv-ease);
+    }
+    ${toggle}::after { transition: rotate 150ms var(--hcv-ease); }
+  }
+}
+`
+}
+
+function editDisplayStyles(active, chat) {
+  const viewport = `${active} ${chat} ${viewportSelector}`
+  const frame = `${viewport} ${editSelector} [data-hcv-edit-controls]`
+  return `
+@media (forced-colors: none) {
   /* y5H2 uses rounded-3xl and 12px padding; see 9ec44337a842.css. */
   ${viewport} ${editSelector} .composer-human-message-container {
     --hcv-edit-radius: 20px;
@@ -471,16 +546,6 @@ function displayStyles(active, chat) {
   ${frame} > :is([data-hcv-edit-cancel], [data-hcv-edit-send]):focus-visible {
     outline: 2px solid var(--hcv-focus);
     outline-offset: 2px;
-  }
-  @media (hover: hover) and (pointer: fine) {
-    ${toggle}:hover { color: var(--hcv-muted); }
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    ${body}${previewSelector} { transition: max-height ${transitionMs}ms cubic-bezier(.23, 1, .32, 1); }
-    ${ellipsis} {
-      transition: block-size ${transitionMs}ms cubic-bezier(.23, 1, .32, 1), opacity 120ms var(--hcv-ease);
-    }
-    ${toggle}::after { transition: rotate 150ms var(--hcv-ease); }
   }
 }
 `
@@ -560,10 +625,15 @@ export function registerChatDisplay(ctx, active) {
   const lastFollowing = new WeakMap()
   const readingViewports = new WeakSet()
   let selectedViewport = null
+  let streamFollow = null
   let previousViewport = null
   let suspendedViewport = null
   const layoutKey = (hash = location.hash) => JSON.stringify([hash, host.state.connectionId.get(), host.state.profile.get(),
     window.innerWidth, window.innerHeight, window.devicePixelRatio])
+  const readingOffset = window.navigation && createChatReadingOffset({
+    state: host.state, focus: () => readFocusedSession({ state: host.state }), layoutKey,
+    enabled: () => root.matches(active) && !forcedColors.matches,
+  })
   const composerMetrics = createComposerClearanceMetrics(() => {
     if (!window.navigation) return null
     const session = host.state.focusedStoredSessionId.get()
@@ -573,10 +643,21 @@ export function registerChatDisplay(ctx, active) {
   if (window.navigation) {
     // The navigation event is delivered before React commits the new chat.
     ctx.addEventListener(window.navigation, 'navigate', event => {
-      composerMetrics.restoreFallback(layoutKey(new URL(event.destination.url).hash))
+      streamFollow?.cancel()
+      const hash = new URL(event.destination.url).hash
+      readingOffset.navigate(hash)
+      composerMetrics.restoreFallback(layoutKey(hash))
     })
   }
-  const recheckLayout = () => composerMetrics.restoreFallback(layoutKey())
+  if (readingOffset) {
+    ctx.addEventListener(window, 'blur', readingOffset.reset)
+    ctx.onDispose(readingOffset.reset)
+  }
+  const recheckLayout = () => {
+    readingOffset?.reset()
+    streamFollow?.cancel()
+    composerMetrics.restoreFallback(layoutKey())
+  }
   ctx.addEventListener(window, 'resize', recheckLayout)
   ctx.onDispose(host.state.connectionId.subscribe(recheckLayout))
   ctx.onDispose(host.state.profile.subscribe(recheckLayout))
@@ -585,10 +666,26 @@ export function registerChatDisplay(ctx, active) {
   let transcriptChanged = false
   const stylesheet = document.createElement('style')
   stylesheet.setAttribute('data-hcv-chat-display', '')
-  stylesheet.textContent = displayStyles(active, chat)
+  stylesheet.textContent = displayStyles(active, chat) + messageGroupDisplayStyles(active, chat)
   // Hermes restores scroll inside the commit that mounts this surface.
   // Geometry rules must already apply before any DOM observer can see it.
   mountStyle(ctx, stylesheet, { ...chatStyles, surface: null })
+  mountCSS(ctx, 'data-hcv-chat-error-display', errorDisplayStyles(active, chat), {
+    surface: '[data-slot="aui_error-card"], [data-slot="aui_assistant-message-content"] > [role="alert"]',
+    retainAfterFirstUse: true,
+  })
+  mountCSS(ctx, 'data-hcv-chat-jump-display', jumpDisplayStyles(active, chat), {
+    surface: 'button.thread-jump-button',
+    retainAfterFirstUse: true,
+  })
+  mountCSS(ctx, 'data-hcv-chat-bubble-display', bubbleDisplayStyles(active, chat), {
+    surface: '.sticky-human-clamp, [data-hcv-message-toggle]',
+    retainAfterFirstUse: true,
+  })
+  mountCSS(ctx, 'data-hcv-chat-edit-display', editDisplayStyles(active, chat), {
+    surface: '[data-slot="aui_edit-composer-root"]',
+    retainAfterFirstUse: true,
+  })
   ctx.i18n.register(labels)
 
   function label(state) {
@@ -787,6 +884,7 @@ export function registerChatDisplay(ctx, active) {
 
   function rememberReadingPosition(event) {
     const viewport = selectedViewport
+    readingOffset?.input(event, viewport)
     if (!viewport?.isConnected || viewport.closest(hiddenPane) || readingViewports.has(viewport)) return
     // Native follow can briefly reset on focus changes. Save intentional
     // reading activity or the current reading position before tab input.
@@ -830,6 +928,12 @@ export function registerChatDisplay(ctx, active) {
     sendClearance.sync(surfaces, sizes)
     if (transcriptChanged) messageActions(enabled)
     suspendOlderTranscript(surfaces)
+    if (streamFollow?.viewport === selectedViewport) streamFollow.refresh()
+    else {
+      streamFollow?.dispose()
+      streamFollow = selectedViewport ? attachChatStreamFollow(selectedViewport,
+        nativeSessionView(selectedViewport.closest(chat))?.view) : null
+    }
     composerMetrics.sync(surfaces, sizes, enabled)
     if (transcriptChanged) reconcileTranscript(enabled)
     transcriptChanged = false
@@ -899,6 +1003,7 @@ export function registerChatDisplay(ctx, active) {
     for (const state of editors.values()) state.dispose()
     editors.clear()
     composerMetrics.dispose(sizes)
+    streamFollow?.dispose()
     suspendOlderTranscript([])
     sizes.disconnect()
     stylesheet.remove()

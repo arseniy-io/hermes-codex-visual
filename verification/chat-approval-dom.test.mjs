@@ -11,7 +11,7 @@ const source = fs.readFileSync(process.env.HCV_APPROVAL_TEST_SOURCE || new URL('
   .replace(/^import[^\n]*\n/gm, '').replace('export function registerChatApproval', 'function registerChatApproval')
 const atom = value => {
   const listeners = new Set()
-  return { get: () => value, set: next => { value = next; for (const fn of listeners) fn(next) },
+  return { get: () => value, listenerCount: () => listeners.size, set: next => { value = next; for (const fn of listeners) fn(next) },
     listen: fn => { listeners.add(fn); return () => listeners.delete(fn) } }
 }
 const review = { version: 1, complete: true, reason: 'Уточнить правило', files: [
@@ -66,7 +66,7 @@ function setup({ primary = 'chat', focused = 'chat', owner = { profile: 'default
       const pending = [...frames.values()]; frames.clear(); for (const fn of pending) fn()
     }
   }
-  return { dom, document, host, request, calls, get card() { return card }, get button() { return button }, flush,
+  return { dom, document, host, request, calls, runtime: view.$runtimeId, get card() { return card }, get button() { return button }, flush,
     replaceCard() {
       const replacement = template.cloneNode(true)
       card.replaceWith(replacement)
@@ -130,6 +130,100 @@ test('showing a loaded hidden pane acknowledges the displayed review without ano
   try { e.setVisible(false); await e.flush(); assert.equal(e.calls.length, 1); assert.equal(e.button.disabled, true)
     e.setVisible(true); await e.flush(); assert.equal(e.calls.length, 2); assert.equal(e.button.disabled, false)
     assert.equal(e.calls[1].params.hcv_seen_request_id, 'request')
+  } finally { e.dispose() }
+})
+
+test('a kept-alive tab retains geometry but only acknowledges its review when shown', async () => {
+  const e = setup({ primary: 'primary-chat', focused: 'other-chat' })
+  try {
+    const pane = e.card.closest('[data-test-pane]')
+    pane.setAttribute('data-pane-hidden', '')
+    pane.setAttribute('inert', '')
+    await e.flush()
+    assert.equal(e.card.getClientRects().length, 1)
+    assert.equal(e.calls.length, 1)
+    assert.equal(e.button.disabled, true)
+    pane.removeAttribute('data-pane-hidden')
+    await e.flush()
+    assert.equal(e.calls.length, 1)
+    pane.removeAttribute('inert')
+    await e.flush()
+    assert.equal(e.calls.length, 2)
+    assert.equal(e.calls[1].params.hcv_seen_request_id, 'request')
+    assert.equal(e.button.disabled, false)
+  } finally { e.dispose() }
+})
+
+function switchingPane(e) {
+  const pane = e.card.closest('[data-test-pane]')
+  pane.setAttribute('data-chat-surface', '')
+  pane.setAttribute('data-session-switching', '')
+  const viewport = e.document.createElement('div')
+  viewport.dataset.slot = 'aui_thread-viewport'
+  viewport.append(e.card.parentElement)
+  pane.append(viewport)
+  return pane
+}
+
+test('switching a chat hides its viewport until native scroll restoration finishes', async () => {
+  const e = setup()
+  try {
+    const pane = switchingPane(e)
+    await e.flush()
+    assert.equal(e.calls.length, 1)
+    assert.equal(e.button.disabled, true)
+    pane.removeAttribute('data-session-switching')
+    await e.flush()
+    assert.equal(e.calls.length, 2)
+    assert.equal(e.calls[1].params.hcv_seen_request_id, 'request')
+    assert.equal(e.button.disabled, false)
+  } finally { e.dispose() }
+})
+
+for (const first of ['runtime', 'viewport']) {
+  test(`one acknowledgement after a chat switch with ${first} ready first`, async () => {
+    const e = setup()
+    try {
+      const pane = switchingPane(e)
+      e.runtime.set('previous')
+      await e.flush()
+      assert.equal(e.calls.length, 0)
+      assert.equal(e.button.disabled, true)
+      assert.equal(e.runtime.listenerCount(), 1)
+      if (first === 'runtime') e.runtime.set('chat')
+      else pane.removeAttribute('data-session-switching')
+      await e.flush()
+      assert.equal(e.calls.length, first === 'runtime' ? 1 : 0)
+      assert.equal(e.button.disabled, true)
+      if (first === 'runtime') pane.removeAttribute('data-session-switching')
+      else e.runtime.set('chat')
+      await e.flush()
+      assert.equal(e.button.disabled, false)
+      pane.setAttribute('data-pane-hidden', '')
+      await e.flush()
+      pane.removeAttribute('data-pane-hidden')
+      e.runtime.set('chat')
+      await e.flush()
+      assert.deepEqual(e.calls.map(({ params }) => [params.session_id, params.hcv_seen_request_id]),
+        [['chat', undefined], ['chat', 'request']])
+    } finally { e.dispose() }
+    assert.equal(e.runtime.listenerCount(), 0)
+  })
+}
+
+test('removing a pending approval pane stops listening to its runtime', async () => {
+  const e = setup()
+  try {
+    const pane = switchingPane(e)
+    e.runtime.set(null)
+    await e.flush()
+    assert.equal(e.runtime.listenerCount(), 1)
+    pane.remove()
+    await e.flush()
+    assert.equal(e.runtime.listenerCount(), 0)
+    e.runtime.set('chat')
+    await e.flush()
+    assert.equal(e.calls.length, 0)
   } finally { e.dispose() }
 })
 
@@ -199,3 +293,34 @@ for (const pendingStep of ['review', 'acknowledgement']) {
     } finally { e.dispose() }
   })
 }
+
+test('native busy changes cannot unlock the request before both review and receipt arrive', async () => {
+  const pending = deferred(), seen = deferred()
+  const f = setup({ nativeBusy: true, rpc: (_, params) => params.hcv_seen_request_id ? seen.promise : pending.promise })
+  try {
+    let count = 0
+    const observer = new f.dom.window.MutationObserver(records => { count += records.length })
+    observer.observe(f.button, { attributes: true, attributeFilter: ['disabled'] })
+    await f.flush()
+    for (const busy of [false, true, false]) {
+      f.setNativeBusy(busy)
+      await f.flush()
+      assert(f.button.disabled)
+    }
+    pending.resolve({ approvals: [{ request_id: f.request.requestId, hcv_review: review }] })
+    await f.flush()
+    assert(f.button.disabled)
+    f.setNativeBusy(true)
+    seen.resolve({ hcv_review_seen: true })
+    await f.flush()
+    assert(f.button.disabled)
+    f.setNativeBusy(false)
+    await f.flush()
+    assert.equal(f.button.disabled, false)
+    const settled = count
+    await f.flush()
+    assert.equal(count, settled)
+    assert.equal(f.calls.length, 2)
+    observer.disconnect()
+  } finally { f.dispose() }
+})

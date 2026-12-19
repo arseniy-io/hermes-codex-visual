@@ -13,7 +13,6 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
-HERE = Path(__file__).resolve().parent
 from gateway import hcv_tree_owner as owner
 from gateway.session_contract import AdmissionReceipt, SessionActor, SessionHandle, SessionRef, Submission
 from hermes_constants import hermes_home_key
@@ -69,7 +68,7 @@ class Authority:
 
 @contextmanager
 def case():
-    with tempfile.TemporaryDirectory(prefix='owner-', dir=HERE) as folder:
+    with tempfile.TemporaryDirectory(prefix='hcv-owner-') as folder:
         authority = Authority(Path(folder))
         actor = SessionActor('human', authority.profile_id,
                              frozenset({'session:read', 'session:submit', 'session:control'}), 'socket')
@@ -91,6 +90,39 @@ def case():
 
 
 class OwnerTest(unittest.TestCase):
+    def test_legacy_or_missing_child_receipt_only_allows_new_instruction(self):
+        async def run():
+            for state in ('timeout', 'stopping', 'resuming'):
+                with case() as (a, actor, ref, conn, cp):
+                    cp.update(state=state, nodes=[{'stored_id': 'child'}])
+                    owner._store(a).write(cp)
+                    saved = await owner.tree_status(conn, ref, {})
+                    self.assertEqual(saved['state'], 'recovery')
+                    self.assertTrue(owner.claim_paused(a, ref))
+                    self.assertEqual(owner._read(a, 'root'), cp)
+                    with self.assertRaises(rt.RuntimeStoreError):
+                        await owner.continue_tree(conn, ref, {'checkpoint_id': 'paused'})
+                    self.assertEqual(a.submits, 0)
+                    async with owner.user_submission_scope(conn, ref) as result:
+                        result['value'] = await a.submit(actor, Submission('replace', ref, {'text': 'New plan'}, 'queue'))
+                        self.assertTrue(owner.claim_paused(a, ref))
+                    self.assertFalse(owner.claim_paused(a, ref))
+                    self.assertEqual(a.submits, 1)
+        asyncio.run(run())
+
+    def test_replacement_does_not_dispatch_an_abandoned_synthetic_resume(self):
+        async def run():
+            with case() as (a, actor, ref, conn, cp):
+                old = await a.submit(actor, Submission('hcv-tree-continue-paused-0', ref, {'text': owner.CONTINUE}, 'queue'))
+                await a.submit(actor, Submission('manual', ref, {'text': 'Keep this'}, 'queue'))
+                self.assertTrue(owner.claim_paused(a, ref))
+                async with owner.user_submission_scope(conn, ref) as result:
+                    result['value'] = await a.submit(actor, Submission('replace', ref, {'text': 'New plan'}, 'queue'))
+                self.assertEqual(rt.get_session_admission(a.db, admission_id=old.admission_id)['outcome'], 'cancelled')
+                self.assertEqual([x['request_id'] for x in rt.list_session_admissions(a.db, session_id='root')],
+                                 ['manual', 'replace'])
+        asyncio.run(run())
+
     def test_refused_submit_and_exact_old_retry_preserve_pause(self):
         async def run():
             with case() as (a, actor, ref, conn, cp):

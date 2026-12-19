@@ -39,8 +39,8 @@ const detail = (item = skill, scope = 'scope-default') => ({ ...item, scope, sig
   changes: [{ name: 'check-post', file: 'SKILL.md', action: 'patch', before: 'full before', after: 'full after',
     fragments: [{ before: 'before', after: 'after' }] }] })
 
-function setup(rest) {
-  const dom = new JSDOM('<!doctype html><html lang="ru" data-hermes-theme="codex-workspace"><body><header data-hcv-sidebar-bar><span>Hermes</span><button data-hcv-notifications>Bell</button></header></body></html>', { url: 'https://fixture.local' })
+function setup(rest, { pretendToBeVisual = false } = {}) {
+  const dom = new JSDOM('<!doctype html><html lang="ru" data-hermes-theme="codex-workspace"><body><header data-hcv-sidebar-bar><span>Hermes</span><button data-hcv-notifications>Bell</button></header></body></html>', { url: 'https://fixture.local', pretendToBeVisual })
   const names = ['document', 'window', 'localStorage', 'MutationObserver']
   const before = new Map(names.map(name => [name, globalThis[name]]))
   for (const name of names) globalThis[name] = name === 'document' ? dom.window.document : name === 'window' ? dom.window : dom.window[name]
@@ -186,6 +186,42 @@ test('a pending explanation blocks the decision and navigation changes clear it'
     e.controller.open()
     assert.equal(e.model().section, 'proposals')
     assert.equal(e.model().filter, 'all')
+  } finally { e.cleanup() }
+})
+
+for (const late of [false, true]) test('hidden activity pauses explanation reads and resumes on return' +
+  (late ? ' when the pending response arrives after hiding' : ' with a poll already scheduled'), async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const pending = deferred()
+  let reads = 0
+  const e = setup(route => route === '/activity' ? snapshot() : ++reads === 1 ? pending.promise : detail(),
+    { pretendToBeVisual: true })
+  const hide = async hidden => {
+    document.documentElement.toggleAttribute('data-renderer-animations-paused', hidden)
+    await flush()
+  }
+  try {
+    await flush()
+    e.controller.open()
+    await flush()
+    const request = e.controller.inspect(skill)
+    assert.equal(reads, 1)
+    if (late) await hide(true)
+    pending.resolve({ ...detail(), explanation: { status: 'pending', text: '' } })
+    await request
+    if (!late) await hide(true)
+    t.mock.timers.tick(4000)
+    await flush()
+    assert.equal(reads, 1, 'a minimized window must not read the proposal again')
+    assert.equal(e.model().detail.explanation.status, 'pending')
+    await hide(false)
+    t.mock.timers.tick(2000)
+    await flush()
+    assert.equal(reads, 2)
+    assert.equal(e.model().detail.explanation.status, 'ready')
+    t.mock.timers.tick(2000)
+    await flush()
+    assert.equal(reads, 2, 'a ready explanation must stop the poll')
   } finally { e.cleanup() }
 })
 

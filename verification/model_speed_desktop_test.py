@@ -369,9 +369,10 @@ async def test_responses_menu_uses_session_account_and_fails_closed_for_ambiguou
         assert await options() == {'reasoning': True, 'fast': True, 'ultrafast': False, 'daybreak': True}
         assert requests == [(account_a, base)], 'cold session must warm its own account, not profile B'
         assert await options() == {'reasoning': True, 'fast': True, 'ultrafast': False, 'daybreak': True}
+        assert requests == [(account_a, base)], 'reopen must reuse a fresh account catalog'
         refreshed = await owner.dispatch({'id': 'refresh-responses', 'method': 'model.options', 'params': {'session_id': sid, 'refresh': True}})
         assert refreshed['result']['providers'][0]['capabilities']['gpt-6.2-sol']['fast'] is True
-        assert requests == [(account_a, base)], 'fresh cache must be reused on reopen and refresh'
+        assert requests == [(account_a, base)] * 2, 'reopen reuses the cache but explicit refresh must query this account'
         choices = await owner.dispatch({'id': 'response-choices', 'method': 'config.get', 'params': {
             'session_id': sid, 'key': 'service_tier'}})
         assert choices['result']['options'] == ['normal', 'fast', 'auto', 'cold']
@@ -711,6 +712,8 @@ async def test_actual_desktop_owner_model_tier_and_app_server_route(candidate, t
         assert normal['result']['value'] == 'normal'
         release.set()
         unavailable = await asyncio.wait_for(pending, timeout=2)
+        assert unavailable['result']['providers'][0]['models'] == []
+        assert unavailable['result']['providers'][0]['hcv_catalog'] == 'unavailable'
         assert unavailable['result']['providers'][0]['capabilities']['gpt-6.2-sol']['fast'] is False
         assert unavailable['result']['providers'][0]['capabilities']['gpt-6.2-sol']['ultrafast'] is False
         assert FakeAppServer.instances[-1].closed
@@ -795,3 +798,103 @@ async def test_actual_desktop_owner_model_tier_and_app_server_route(candidate, t
     finally:
         await owner.close()
         store.close_all_db_handles()
+
+
+def test_picker_refresh_adds_and_removes_only_the_current_accounts_offers(candidate, monkeypatch):
+    import agent
+    from agent import model_metadata as metadata
+    tiers = load('hcv_picker_staged_tiers', CORE / 'agent/codex_service_tiers.py')
+    monkeypatch.setattr(agent, 'codex_service_tiers', tiers)
+    monkeypatch.setattr(agent, 'hcv_model_speed', candidate.helper, raising=False)
+    base = 'https://chatgpt.com/backend-api/codex'
+    model = 'gpt-6.1-sol'
+    account = ('picker-a', base)
+    key = metadata._codex_oauth_token_fingerprint(*account)
+    other = metadata._codex_oauth_token_fingerprint('picker-b', base)
+    calls = []
+    offers = [{'slug': model, 'visibility': 'list', 'default_reasoning_level': 'high',
+               'supported_reasoning_levels': [{'effort': x} for x in ('minimal', 'low', 'high', 'max', 'ultra', 'bogus')],
+               'service_tiers': [{'id': 'priority'}]},
+              {'slug': 'reserve', 'visibility': 'hide', 'service_tiers': [{'id': 'ultrafast'}]},
+              {'slug': 'added', 'visibility': 'list', 'supported_reasoning_levels': [{'effort': 'medium'}]}]
+    tiers.remember_catalog(other, [{'slug': model, 'service_tiers': [{'id': 'ultrafast'}]}])
+    other_cache = tiers._catalogs[other]
+    def fetch(token, origin):
+        calls.append((token, origin))
+        tiers.remember_catalog(key, offers)
+    monkeypatch.setattr(metadata, '_fetch_codex_oauth_context_lengths_with_source', fetch)
+    def read(force=False):
+        catalog = candidate.helper.responses_catalog(account, force=force)
+        provider = {'slug': 'openai-codex', 'models': [model, model + '-900k', 'old'],
+                    'capabilities': {model: {'reasoning': True, 'ultrafast': True, 'daybreak': True}}}
+        payload = {'providers': [provider], 'model': 'old'}
+        candidate.helper.project_app_server_catalog(payload, 'openai-codex', catalog, app_server=False)
+        assert payload['model'] == 'old'
+        return provider
+    row = read()
+    assert row['models'] == [model, 'added'] and row['total_models'] == 2
+    assert row['hcv_catalog'] == 'ready'
+    assert row['hcv_efforts'][model] == {'levels': ['low', 'high', 'max'], 'default': 'high'}
+    assert row['capabilities'][model]['fast'] and not row['capabilities'][model]['ultrafast']
+    assert not row['capabilities']['added']['fast']
+    assert 'daybreak' not in row['capabilities'][model]
+    assert not row['capabilities'][model]['can_disable_reasoning']
+    assert read() == row and calls == [account]
+    offers[0]['service_tiers'].append({'id': 'ultrafast'})
+    offers[2]['available_access_programs'] = {'cyber': ['daybreak_blue']}
+    offers[0]['supported_reasoning_levels'] = [{'effort': 'medium'}]
+    upgraded = read(force=True)
+    assert upgraded['capabilities'][model]['ultrafast']
+    assert upgraded['capabilities']['added']['daybreak'] is True
+    assert upgraded['hcv_efforts'][model] == {'levels': ['medium'], 'default': 'medium'}
+    offers[0]['service_tiers'] = []
+    offers.pop()
+    snap = tiers._catalogs[key]
+    tiers._catalogs[key] = (snap[0], time.time() - candidate.helper._PICKER_TTL - 1, *snap[2:])
+    downgraded = read()
+    assert downgraded['models'] == [model]
+    assert not downgraded['capabilities'][model]['ultrafast'] and not downgraded['capabilities'][model]['fast']
+    assert calls == [account] * 3 and tiers._catalogs[other] is other_cache
+    monkeypatch.setattr(metadata, '_fetch_codex_oauth_context_lengths_with_source', lambda *_: None)
+    failed = read(force=True)
+    assert failed['hcv_catalog'] == 'unavailable' and failed['models'] == [] and failed['hcv_efforts'] == {}
+    assert not failed['capabilities'][model]['ultrafast']
+    assert candidate.helper.responses_cached_catalog(('picker-b', base))[model]['ultrafast']
+
+
+@pytest.mark.parametrize('app_server', [True, False])
+def test_picker_preserves_saved_context_variant_without_listing_it(candidate, app_server):
+    model = 'gpt-6.1-sol'
+    alias = model + '-900k'
+    invalid = 'gpt-5.5-900k'
+    catalog = {slug: {'catalog_model': slug, 'visible': True, 'efforts': ['high'],
+                      'default': 'high', 'fast': True, 'ultrafast': False, 'can_disable': False}
+               for slug in (model, 'gpt-5.5')}
+    for selected in (alias, invalid):
+        row = {'slug': 'openai-codex', 'models': [selected]}
+        payload = {'providers': [row], 'model': selected, 'provider': row['slug']}
+        candidate.helper.project_app_server_catalog(payload, row['slug'], catalog, app_server=app_server)
+        assert row['models'] == [model, 'gpt-5.5'] and row['total_models'] == 2
+        assert payload['model'] == selected
+        assert invalid not in row['capabilities'] and invalid not in row['hcv_efforts']
+        if selected == alias:
+            assert row['capabilities'][alias] == row['capabilities'][model]
+            assert row['hcv_efforts'][alias] == row['hcv_efforts'][model]
+
+
+def test_picker_app_server_visibility_and_explicit_levels(candidate):
+    class Client:
+        def request(self, method, params, timeout):
+            assert method == 'model/list'
+            return {'data': [
+                {'model': 'gpt-6.1-sol', 'id': 'alternate', 'hidden': False, 'serviceTiers': [{'id': 'priority'}],
+                 'supportedReasoningEfforts': [{'effort': 'low'}, {'effort': 'high'}, {'effort': 'invalid'}],
+                 'defaultReasoningEffort': 'low'},
+                {'id': 'hidden', 'hidden': True, 'serviceTiers': [{'id': 'ultrafast'}]}]}
+    catalog = candidate.helper.app_server_catalog(session=SimpleNamespace(_client=Client()))
+    provider = {'slug': 'openai-codex', 'models': ['old']}
+    candidate.helper.project_app_server_catalog({'providers': [provider]}, 'openai-codex', catalog)
+    assert provider['models'] == ['gpt-6.1-sol']
+    assert provider['hcv_efforts']['gpt-6.1-sol'] == {'levels': ['low', 'high'], 'default': 'low'}
+    assert provider['capabilities']['gpt-6.1-sol']['fast']
+    assert not provider['capabilities']['gpt-6.1-sol']['ultrafast']

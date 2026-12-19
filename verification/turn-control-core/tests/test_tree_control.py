@@ -196,6 +196,37 @@ def test_restart_during_resume_does_not_dispatch_twice_and_stale_generation_is_r
         adapter.close()
 
 
+def test_new_stop_after_recovery_skips_invalidated_attempt_only(tmp_path):
+    for state in ("resuming", "stopping", "timeout"):
+        adapter = Processes()
+        try:
+            store = Checkpoints(tmp_path)
+            controller = TreeControl(store, adapter)
+            previous = {"schema": 1, "owner": OWNER, "checkpoint_id": "old",
+                        "state": state, "nodes": [{"stored_id": "old-child"}]}
+            store.write(previous)
+            if state == "resuming":
+                with unittest.TestCase().assertRaisesRegex(Exception, "still being admitted"):
+                    controller.stop(OWNER)
+                with unittest.TestCase().assertRaisesRegex(Exception, "still being admitted"):
+                    controller.stop(OWNER, expected_checkpoint_id="old")
+            previous["invalidated_by_new_turn"] = True
+            store.write(previous)
+            with unittest.TestCase().assertRaisesRegex(Exception, "Stale Stop"):
+                controller.stop(OWNER, expected_checkpoint_id="old")
+            assert adapter.signals == 0
+            fresh = controller.stop(OWNER)
+            assert fresh["state"] == "stopped" and fresh["checkpoint_id"] != "old"
+            assert not fresh.get("invalidated_by_new_turn")
+            assert [node["stored_id"] for node in fresh["nodes"]] == ["child"]
+            assert adapter.signals == 1
+            with unittest.TestCase().assertRaisesRegex(Exception, "no longer current"):
+                controller.resume(OWNER, "old")
+            assert not adapter.resumes
+        finally:
+            adapter.close()
+
+
 def test_old_checkpoint_cannot_continue_or_stop_newer_prompt_on_same_stored_id(tmp_path):
     adapter = Processes()
     try:

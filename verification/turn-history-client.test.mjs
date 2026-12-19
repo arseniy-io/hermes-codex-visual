@@ -80,16 +80,83 @@ test('ordinary pagination stops asking for checkpoints when the first page lacks
     const query = new URL(request.path, 'http://localhost').searchParams
     const offset = Number(query.get('offset'))
     modes.push(query.get('incremental'))
-    return { sessionId: 'stored', rows: [offset], hasMore: offset < 2,
+    return { sessionId: 'stored', scope: 'home', historyVersion: 'all-segments', rows: [offset], hasMore: offset < 2,
       pagination: { offset, returned: 1, scanned: 1, nextOffset: offset + 1 } }
   })
   try {
     const owner = { sessionId: 'stored', scope: f.scope, connectionId: 'explicit', profile: 'owned', isCurrent: () => true }
     const full = await f.api.readTurnTimeline(owner)
     assert.deepEqual(full.rows, [0, 1, 2])
+    assert.equal(full.complete, true)
     assert.equal(full.checkpoint, null)
     assert.deepEqual(modes, ['true', null, null])
   } finally { f.dispose() }
+})
+
+test('rotated, rewound, missing and cross-profile generations never merge rows or receipts', async () => {
+  for (const mode of ['compaction', 'rewind', 'profile', 'legacy', 'append', 'complex']) {
+    let attempts = 0
+    const f = fixture(undefined, async request => {
+      const offset = Number(new URL(request.path, 'http://localhost').searchParams.get('offset'))
+      if (!offset) attempts++
+      const changed = offset > 0 || attempts > 1
+      const version = mode === 'legacy' ? undefined : mode === 'append' && attempts > 1 ? 'new' : offset ? 'new' : 'old'
+      const row = mode === 'append' && attempts > 1 ? 10 + offset : changed ? 3 : 1
+      return { sessionId: mode === 'compaction' && changed ? 'other' : 'stored', requestedSessionId: 'stored',
+        scope: mode === 'profile' && changed ? 'foreign' : 'home', rows: [row], receipts: [row],
+        ...(mode === 'complex' ? { historyVersion: version } : { checkpoint: version }),
+        hasMore: !offset, pagination: { offset, returned: 1, scanned: 1, nextOffset: offset + 1 } }
+    })
+    try {
+      const owner = { sessionId: 'stored', scope: f.scope, isCurrent: () => true }
+      const result = await f.api.readTurnTimeline(owner)
+      assert.equal(result.complete, mode === 'append', mode)
+      assert.equal(result.sessionId, 'stored')
+      assert.equal(result.historyScope, 'home')
+      assert.deepEqual(result.rows, mode === 'append' ? [10, 11] : attempts === 2 ? [3] : [1], mode)
+      assert.deepEqual(result.receipts, result.rows)
+      assert.ok(attempts <= 2)
+      if (!result.complete) assert.equal(result.checkpoint, null)
+    } finally { f.dispose() }
+  }
+})
+
+test('an appended response must prove the original server profile independently of the UI owner', async () => {
+  let call = 0
+  const f = fixture(undefined, async request => {
+    const offset = Number(new URL(request.path, 'http://localhost').searchParams.get('offset'))
+    call++
+    return { sessionId: 'stored', requestedSessionId: 'stored', scope: call === 1 ? 'initial' : 'new',
+      rows: [call], receipts: [], appended: Boolean(offset), checkpoint: 'v' + call, hasMore: false,
+      pagination: { offset, returned: 1, scanned: 1 } }
+  })
+  try {
+    const owner = { sessionId: 'stored', scope: f.scope, isCurrent: () => true }
+    const first = await f.api.readTurnTimeline(owner)
+    const refreshed = await f.api.readTurnTimeline(owner, { ...first, scope: f.scope })
+    assert.deepEqual(refreshed.rows, [3])
+    assert.equal(refreshed.historyScope, 'new')
+  } finally { f.dispose() }
+})
+
+test('10,000 rows fit exactly and the next row makes the timeline explicitly incomplete', async () => {
+  for (const size of [9999, 10000, 10001]) {
+    let pages = 0
+    const f = fixture(undefined, async request => {
+      pages++
+      const offset = Number(new URL(request.path, 'http://localhost').searchParams.get('offset'))
+      const returned = Math.min(400, size - offset)
+      return { sessionId: 'stored', scope: 'home', historyVersion: String(size), rows: Array.from({ length: returned }, (_, i) => i + offset),
+        hasMore: offset + returned < size, pagination: { offset, returned, scanned: returned, nextOffset: offset + returned } }
+    })
+    try {
+      const result = await f.api.readTurnTimeline({ sessionId: 'stored', scope: f.scope, isCurrent: () => true })
+      assert.equal(result.complete, size <= 10000)
+      assert.equal(result.rows.length, Math.min(10000, size))
+      assert.equal(result.reason, size > 10000 ? 'limit' : undefined)
+      assert.equal(pages, 25)
+    } finally { f.dispose() }
+  }
 })
 
 test('POST carries only saved identity and expected revision, never caller patch/cwd or an automatic retry', async () => {
@@ -101,7 +168,7 @@ test('POST carries only saved identity and expected revision, never caller patch
     const [path, options] = f.requests[0]
     assert.equal(path, '/turn-changes/apply')
     assert.deepEqual(options.body, { scope: 'profile-store-hash', sessionId: 'child', parentId: 'stored-parent',
-      snapshotId: 'snapshot-fixture', revision: 4, action: 'undo' })
+      turnId: 'user-uid', snapshotId: 'snapshot-fixture', revision: 4, action: 'undo' })
   } finally { f.dispose() }
 })
 
@@ -135,8 +202,8 @@ test('outcome captions use the active Codex locale, exact fallback and native SD
       f.api.notifySavedTurnOutcome(status ? { status } : null, action)
     }
     assert.deepEqual(f.notifications.map(item => item.message), [
-      'Некоторые изменения отменены', 'Не удалось отменить изменения', 'Не удалось отменить изменения',
-      'Некоторые изменения применены повторно', 'Не удалось повторно применить изменения', 'Не удалось повторно применить изменения',
+      'Некоторые изменения отменены', 'Не удалось отменить изменения', 'Результат не подтверждён. Сверьте файлы.',
+      'Некоторые изменения применены повторно', 'Не удалось повторно применить изменения', 'Результат не подтверждён. Сверьте файлы.',
     ])
     assert.ok(f.notifications.every(item => item.kind === 'error'))
     f.api.notifySavedTurnOutcome({ status: 'success' }, 'undo')
@@ -148,5 +215,9 @@ test('outcome captions use the active Codex locale, exact fallback and native SD
       id: 'turnDiffPatchAction', kind: 'success', message: 'Changes reapplied',
     })
     assert.ok(f.notifications.every(item => typeof item.message === 'string' && !('title' in item)))
+    f.api.notifySavedTurnOutcome({ status: 'ready' }, 'reconcile')
+    f.api.notifySavedTurnOutcome({ status: 'partial' }, 'reconcile')
+    assert.equal(f.notifications[8].message, 'Состояние файлов подтверждено')
+    assert.equal(f.notifications[9].message, 'Не удалось подтвердить состояние файлов. Проверьте изменения.')
   } finally { f.dispose() }
 })

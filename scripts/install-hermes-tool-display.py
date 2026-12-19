@@ -15,7 +15,7 @@ stage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(stage)
 
 
-def publish(path, data, *, new=False):
+def publish(path, data, *, new=False, on_publish=None):
     temporary = path.with_name(path.name + ".hcv-" + uuid.uuid4().hex + ".tmp")
     try:
         with temporary.open("xb") as output:
@@ -24,6 +24,8 @@ def publish(path, data, *, new=False):
             os.link(temporary, path)
         else:
             os.replace(temporary, path)
+        if on_publish is not None:
+            on_publish()
     finally:
         if temporary.exists():
             temporary.unlink()
@@ -59,19 +61,22 @@ def install(core, candidate, backup_root):
                 raise RuntimeError("Hermes changed during installation: " + name)
             if name not in originals and target.exists():
                 raise RuntimeError("A new helper appeared during installation: " + name)
-            publish(target, output[name], new=name not in originals)
-            written.append(name)
+            publish(target, output[name], new=name not in originals, on_publish=lambda name=name: written.append(name))
         for name, data in output.items():
             if stage.checked_path(core, name).read_bytes() != data:
                 raise RuntimeError("Installed content did not verify: " + name)
-    except Exception:
+    except Exception as error:
         for name in reversed(written):
-            target = stage.checked_path(core, name)
-            if target.read_bytes() == output[name]:
-                if name in originals:
+            try:
+                target = stage.checked_path(core, name)
+                if target.read_bytes() != output[name]:
+                    error.add_note(f"Changed during rollback, left untouched: {name}. Backup: {backup}")
+                elif name in originals:
                     publish(target, originals[name])
                 else:
                     target.unlink()
+            except (OSError, RuntimeError) as failure:
+                error.add_note(f"Could not restore {name}: {failure}. Backup: {backup}")
         raise
     return backup, output
 

@@ -82,7 +82,7 @@ export async function verifyMcpPage({ page, expect, screenshot }) {
         if (dialog) window.hcvMcpDialogFrames.push({
           time: Math.round(performance.now() - start),
           radius: getComputedStyle(dialog).borderTopLeftRadius,
-          styled: !!document.querySelector('style[data-hcv-interface-popups]'),
+          styled: !!document.querySelector('style[data-hcv-interface-dialogs]'),
         })
         if (performance.now() - start < 1300) requestAnimationFrame(frame)
       }

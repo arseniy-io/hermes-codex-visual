@@ -27,6 +27,45 @@ function fixture() {
   return { window, card, state, paint:()=>window.paintFiles(state,card), close:()=>dom.window.close() }
 }
 
+test('native changed files use the Russian singular for 21 files and plural for 11', () => {
+  const f = fixture()
+  try {
+    const list = f.card.children[1]
+    for (const [count, title] of [[11, 'Изменено 11 файлов'], [21, 'Изменён 21 файл'], [22, 'Изменено 22 файла']]) {
+      while (list.childElementCount < count) list.append(f.window.document.createElement('button'))
+      f.paint()
+      assert.equal(f.card.querySelector('[data-hcv-files-title]').textContent, title)
+    }
+    f.window.document.documentElement.lang = 'en'
+    f.paint()
+    assert.equal(f.card.querySelector('[data-hcv-files-title]').textContent, 'Edited 22 files')
+  } finally { f.close() }
+})
+
+test('the native file summary opens review and never offers to restore the conversation', () => {
+  const f = fixture()
+  try {
+    let reviews = 0
+    const header = f.card.firstElementChild
+    header.querySelector('button').addEventListener('click', () => reviews++)
+    f.paint()
+    assert.equal(header.querySelector('[data-hcv-files-checkpoint]'), null)
+    assert(!header.textContent.includes('Отменить'))
+    header.querySelector('[data-hcv-files-open]').click()
+    assert.equal(reviews, 1)
+    header.querySelector('[data-hcv-file-review]').click()
+    assert.equal(reviews, 2)
+    const list = f.card.children[1]
+    while (list.childElementCount > 1) list.lastElementChild.remove()
+    let files = 0
+    list.firstElementChild.addEventListener('click', () => files++)
+    f.paint()
+    header.querySelector('[data-hcv-files-open]').click()
+    assert.equal(files, 1)
+    assert.equal(reviews, 2)
+  } finally { f.close() }
+})
+
 test('the expanded list remains open when Hermes replaces its review control', () => {
   const f=fixture()
   try {

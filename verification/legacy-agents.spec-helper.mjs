@@ -26,6 +26,7 @@ export async function verifyLegacyAgentHistory({ page, expect, projectChat, scre
   assert.equal(probe.receipts.length, 2)
   const projected = probe.receipts.flatMap(receipt => receipt.agents)
   const icons = new Map()
+  const children = []
   for (const [index, item] of cases.entries()) {
     const canonical = projected.find(agent => agent.subagent_id === item.worker)
     assert(canonical, 'Expected actual backend receipt projection for ' + item.worker)
@@ -49,6 +50,9 @@ export async function verifyLegacyAgentHistory({ page, expect, projectChat, scre
     await row.locator(`[data-hcv-agent-link="${item.worker}"][data-hcv-agent-name]`).click()
     const detail = page.locator('[data-hcv-subagents-pane]:visible [data-hcv-subagent-detail]')
     await expect(detail.locator('h2')).toHaveText(item.name)
+    const stored = projected.find(agent => agent.subagent_id === item.worker)
+    children.push({ worker: stored.subagent_id, child: stored.child_session_id, saved: stored.task_name ?? null,
+      label: (await detail.locator('h2').textContent()).trim() })
     await expect(detail.locator('[data-hcv-subagent-model]')).toHaveText('GPT-6.1 Sol · Max')
     await expect(detail.locator('[data-hcv-agent-message="user"]').first()).toHaveText(item.goal)
     await expect(detail.locator('[data-hcv-agent-message="assistant"] .aui-md').last()).toHaveText(item.report)
@@ -65,7 +69,7 @@ export async function verifyLegacyAgentHistory({ page, expect, projectChat, scre
     await expect(row.locator('img')).toHaveAttribute('src', icons.get(item.worker))
   }
   await projectChat('Проверка каталога').click()
-  return { actualStoredReceipts: 2, childIdentityFromModelConfig: true, unnamedHistoryRetainsNoInventedName: true,
+  return { actualStoredReceipts: probe.receipts.length, children, childIdentityFromModelConfig: true, unnamedHistoryRetainsNoInventedName: true,
     stableCanonicalChildAvatars: true, nativeAncestryRpcAndRawChildTranscript: true,
     receiptRowIds: probe.receipts.map(receipt => receipt.row_id) }
 }

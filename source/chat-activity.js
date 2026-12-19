@@ -177,9 +177,11 @@ export function registerChatActivity(ctx, active) {
   const copy = `${output} > button[class~="group-hover/tool-block:opacity-100"]`
   const icons = [...new Set([...toolIcons.values(), 'activityIntegration', 'activityGithub', 'activityBrowser', 'chatSkill'])]
 
-  const style = document.createElement('style')
-  style.setAttribute('data-hcv-chat-activity-style', '')
-  style.textContent = `
+  // Text-only replies still need the native live region, streaming controls,
+  // message spacing and the disclosure animation for a completed turn.
+  const flowStyle = document.createElement('style')
+  flowStyle.setAttribute('data-hcv-chat-flow-style', '')
+  flowStyle.textContent = `
   /* The composer and sidebar report running turns. Keep the native live
      region for screen readers, and give its generic pulse no line in chat. */
   ${chat} ${quietStatus} {
@@ -187,8 +189,7 @@ export function registerChatActivity(ctx, active) {
     overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
   ${workingResponse} > ${assistant} > ${messageContent} > ${thinkingSelector},
-  ${workingResponse} > ${assistant} > div:has(> div > [data-slot="aui_msg-actions"]),
-  ${toolTimer} { display: none; }
+  ${workingResponse} > ${assistant} > div:has(> div > [data-slot="aui_msg-actions"]) { display: none; }
 @media (forced-colors: none) {
   ${chat} {
     --hcv-activity-foreground: light-dark(#1a1c1f, #dfdfdf);
@@ -199,6 +200,27 @@ export function registerChatActivity(ctx, active) {
     --hcv-activity-line: calc(var(--hcv-activity-font) * 1.5);
     --hcv-activity-mono: var(--hcv-mono-font);
   }
+  /* In Codex, separate conversation items use 16px. The smaller 4px gap is
+     for explicitly grouped items, not neighbouring agent/tool entries. */
+  ${chat} ${messageContent} { --turn-block-gap: 16px; --scaffold-block-gap: 16px; }
+  ${chat} ${messageContent} > ${flow} { margin-block-start: 16px; }
+  ${chat} ${messageContent} > ${flow}:nth-child(1 of ${flow}) { margin-block-start: 0; }
+  ${workingResponse} > ${assistant} > ${messageContent} > ${workingFlow}:nth-child(1 of ${workingFlow}) { margin-block-start: 0; }
+  ${chat} ${messageContent} > .aui-md + .aui-md { margin-block-start: var(--paragraph-gap); }
+  ${response} { row-gap: 16px; }
+  ${response} > ${assistant}[${emptyActivityOwner}] { display: none; }
+  ${turnToggle}[${disclosureMotion}="closing"][aria-expanded="true"]::after { transform: rotate(0deg); }
+  ${motionPanel} { box-sizing: border-box; min-block-size: 0; overflow: hidden; }
+  ${motionPanel}[${disclosureMotion}="closing"] { pointer-events: none; }
+}
+`
+  mountStyle(ctx, flowStyle)
+
+  const style = document.createElement('style')
+  style.setAttribute('data-hcv-chat-activity-style', '')
+  style.textContent = `
+  ${toolTimer} { display: none; }
+@media (forced-colors: none) {
   :is(${row}, ${summary}) {
     --conversation-tool-font-size: var(--hcv-activity-font);
     --conversation-scaffold-text: var(--hcv-activity-text);
@@ -222,15 +244,6 @@ export function registerChatActivity(ctx, active) {
   ${foldedRow}:not([${activityMember}]), ${foldedRow} > :first-child {
     padding: 0;
   }
-  /* In Codex, separate conversation items use 16px. The smaller 4px gap is
-     for explicitly grouped items, not neighbouring agent/tool entries. */
-  ${chat} ${messageContent} { --turn-block-gap: 16px; --scaffold-block-gap: 16px; }
-  ${chat} ${messageContent} > ${flow} { margin-block-start: 16px; }
-  ${chat} ${messageContent} > ${flow}:nth-child(1 of ${flow}) { margin-block-start: 0; }
-  ${workingResponse} > ${assistant} > ${messageContent} > ${workingFlow}:nth-child(1 of ${workingFlow}) { margin-block-start: 0; }
-  ${chat} ${messageContent} > .aui-md + .aui-md { margin-block-start: var(--paragraph-gap); }
-  ${response} { row-gap: 16px; }
-  ${response} > ${assistant}[${emptyActivityOwner}] { display: none; }
   ${group} { --tool-row-gap: 0px; }
   ${summary}[${commandRunHeader}] + [data-tool-ticker] { display: none; }
   ${children} {
@@ -315,9 +328,6 @@ export function registerChatActivity(ctx, active) {
   ${thoughtToggle}[aria-expanded] > span:nth-child(2) > .codicon-chevron-right { color: var(--hcv-activity-text); }
   ${thoughtToggle}:focus-visible > span:nth-child(2) > .codicon-chevron-right { color: var(--hcv-chat-prose, var(--hcv-text)); }
   ${codexIconRules(caret, 'turnDisclosure')}
-  ${turnToggle}[${disclosureMotion}="closing"][aria-expanded="true"]::after { transform: rotate(0deg); }
-  ${motionPanel} { box-sizing: border-box; min-block-size: 0; overflow: hidden; }
-  ${motionPanel}[${disclosureMotion}="closing"] { pointer-events: none; }
   ${overall} { opacity: 1; color: var(--hcv-activity-text); }
   ${overallToggle} { display: inline-flex; max-inline-size: 100%; text-align: start; cursor: pointer; }
   ${overallToggle}:is(:hover, :focus-visible) { color: var(--hcv-activity-foreground); }
@@ -437,7 +447,7 @@ export function registerChatActivity(ctx, active) {
   ${commandMotionStyles(chat)}
 }
 `
-  mountStyle(ctx, style, { surface: `${responseSelector}, [data-slot="tool-block"], ${thinkingSelector}, ${receiptSelector}, [data-hcv-agent-rows]` })
+  mountStyle(ctx, style, { surface: `[data-slot="tool-block"], [data-tool-summary], ${thinkingSelector}, ${receiptSelector}, [data-hcv-agent-rows]` })
 
   const syncFileDiff = fileDiffDisclosure(committedFiber)
   const pending = new Set()
@@ -773,6 +783,7 @@ export function registerChatActivity(ctx, active) {
     cancelAnimationFrame(frame)
     clearActivity()
     commandMotion.dispose()
+    flowStyle.remove()
     style.remove()
   })
   registerChatImages(ctx, active)

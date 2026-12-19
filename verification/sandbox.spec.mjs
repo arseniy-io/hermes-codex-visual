@@ -24,7 +24,7 @@ assert(
 )
 const desktop = fs.realpathSync(desktopPath)
 const fixtureDesktop = fs.realpathSync(process.env.HERMES_VISUAL_FIXTURE_DESKTOP || desktop)
-const repository = process.env.HERMES_VISUAL_TIMELINE_CORE ? fs.realpathSync(process.env.HERMES_VISUAL_TIMELINE_CORE) : path.resolve(desktop, '../..')
+let repository = process.env.HERMES_VISUAL_TIMELINE_CORE ? fs.realpathSync(process.env.HERMES_VISUAL_TIMELINE_CORE) : path.resolve(desktop, '../..')
 const fixtureRepository = path.resolve(fixtureDesktop, '../..')
 const feature = path.resolve(import.meta.dirname, '..')
 const pinnedRuntimeAudit = runtimeAuditMode(process.env) === 'pinned'
@@ -56,7 +56,12 @@ const styleScopeFocus = process.env.HERMES_VISUAL_FOCUS === 'style-scope'
 const commandPaletteFocus = process.env.HERMES_VISUAL_FOCUS === 'command-palette'
 const responsivenessFocus = process.env.HERMES_VISUAL_FOCUS === 'responsiveness'
 const performanceFocus = process.env.HERMES_VISUAL_FOCUS === 'deep-performance'
+const chatStreamPerformanceFocus = process.env.HERMES_VISUAL_FOCUS === 'chat-stream-performance'
 const sessionNavigationFocus = process.env.HERMES_VISUAL_FOCUS === 'session-navigation'
+if (sessionNavigationFocus && process.env.HERMES_VISUAL_NAVIGATION_OBSERVE === '1' &&
+    process.env.HERMES_VISUAL_NAVIGATION_STACK_ONLY === '1') {
+  throw new Error('Navigation observe and stack-only modes cannot be combined. Choose one so that a scenario runs.')
+}
 const sidebarWidthFocus = process.env.HERMES_VISUAL_FOCUS === 'sidebar-width'
 const projectCatalogFixFocus = process.env.HERMES_VISUAL_FOCUS === 'project-catalog-fix'
 const sidebarActivityFocus = process.env.HERMES_VISUAL_FOCUS === 'sidebar-activity'
@@ -83,6 +88,7 @@ const activityComposerFocus = process.env.HERMES_VISUAL_FOCUS === 'activity-comp
 const activityParityFocus = process.env.HERMES_VISUAL_FOCUS === 'activity-parity'
 const chatRhythmFocus = process.env.HERMES_VISUAL_FOCUS === 'chat-rhythm'
 const agentLifecycleFocus = process.env.HERMES_VISUAL_FOCUS === 'agent-lifecycle'
+const agentLegacyFocus = process.env.HERMES_VISUAL_FOCUS === 'agent-legacy'
 const activityBundlesFocus = process.env.HERMES_VISUAL_FOCUS === 'activity-bundles'
 const approvalFocus = process.env.HERMES_VISUAL_FOCUS === 'chat-approval'
 const markdownParityFocus = process.env.HERMES_VISUAL_FOCUS === 'markdown-parity'
@@ -143,13 +149,12 @@ function replyToFixture(res, request, content, tools) {
 }
 
 
-function stageCommentaryCore(packageDir, output) {
+function stageFixtureCore(packageDir, output, families) {
   if (!packageDir) return null
-  const families = ['hermes-model-speed', 'hermes-timeline']
   const manifests = families.map(family => path.join(packageDir, 'source', family, 'manifest.json'))
   const manifest = JSON.parse(fs.readFileSync(manifests[0], 'utf8'))
   const expected = manifest.files['agent/conversation_loop.py']?.candidate
-  if (!expected) return null
+  if (families.includes('hermes-model-speed') && !expected) return null
   const staged = path.join(output, 'staged')
   const run = (script, args) => {
     const result = spawnSync(pythonPath, ['-I', '-B', '-X', 'utf8', script, ...args], {
@@ -255,12 +260,15 @@ test(`${mode} native desktop smoke`, async () => {
   const chatFixture = delegateFocus ? chatParity.makeChatFixture() : null
   const personalQueue = personalQueueFocus ? await import('./personal-queue.spec-helper.mjs') : null
   const queueFixture = personalQueue?.personalQueueFixture()
-  if (personalQueueFocus) {
+  if (personalQueueFocus || agentLegacyFocus) {
     assert(mode === 'candidate' && pinnedRuntimeAudit && process.env.HERMES_VISUAL_TIMELINE_PACKAGE &&
-      process.env.HERMES_VISUAL_TIMELINE_CORE && process.env.HERMES_VISUAL_FIXTURE_PLUGIN,
-    'Personal queue verification requires the packaged plugin and its pinned core overlay')
+      process.env.HERMES_VISUAL_FIXTURE_PLUGIN,
+    'Queue and saved-agent verification require the packaged plugin and its pinned core overlay')
   }
   const performanceCheck = performanceFocus ? await import('./deep-performance.spec-helper.mjs') : null
+  const chatStreamPerformance = chatStreamPerformanceFocus ? await import('./chat-stream-performance.spec-helper.mjs') : null
+  if (chatStreamPerformance) assert(pinnedRuntimeAudit, 'Use the pinned chat stream benchmark runner')
+  const streamFixture = chatStreamPerformance?.makeChatStreamPerformance()
   const dictation = dictationFocus ? await import('./dictation.spec-helper.mjs') : null
   const videoCheck = videoParityFocus ? await import('./video-parity.spec-helper.mjs') : null
   const chatReference = process.env.HERMES_VISUAL_CHAT_REFERENCE === '1'
@@ -306,9 +314,10 @@ test(`${mode} native desktop smoke`, async () => {
     name: 'patch', args: { mode: 'replace', path: path.join(projectFolder, file),
       old_string: seedLine, new_string: [seedLine, ...lines].join('\n') },
   })
+  const fullFocus = process.env.HERMES_VISUAL_FOCUS === 'full'
   const fixtureTools = [
     { name: 'patch', args: { mode: 'replace', path: path.join(projectFolder, 'fixture-note.md'), old_string: '# Тестовый файл', new_string: '# Обновлённый тестовый файл' } },
-    ...newFiles.map(name => turnDiffFocus ? appendLines(name, [oneLine])
+    ...newFiles.map(name => turnDiffFocus || fullFocus ? appendLines(name, [oneLine])
       : { name: 'write_file', args: { path: path.join(projectFolder, name), content: 'Одна строка для проверки.\n' } }),
   ]
   const replyErrorCheck = replyErrorFocus ? await import('./reply-error.spec-helper.mjs') : null
@@ -316,7 +325,7 @@ test(`${mode} native desktop smoke`, async () => {
     ? await import('./kimi-menu.spec-helper.mjs') : null
   let rateLimitRequests = 0
   const kimiRequests = []
-  const kimiModelIds = ['k3', 'k3.1-pro', 'kimi-for-coding', 'kimi-for-coding-highspeed']
+  const kimiModelIds = ['k3', 'k3-256k', 'k3.1-pro', 'k3.1-pro-highspeed', 'kimi-for-coding', 'kimi-for-coding-highspeed']
   const mock = await startMockServer({
     extraModels: contextFocus || interfaceCopyFocus ? ['mock-wide'] : modelSpeedFocus || densityFocus ? ['mock-variant-preview'] : undefined,
     holdFirstStreamForPrompt: mode === 'candidate' ? prompt : undefined,
@@ -387,6 +396,7 @@ test(`${mode} native desktop smoke`, async () => {
         if (await composerFixture?.reply(request, (content, tools) => replyToFixture(res, request, content, tools))) return
         if (await chatFixture?.reply(request, (content, tools = []) => replyToFixture(res, request, content, tools))) return
         if (await queueFixture?.reply(request, (content, tools = []) => replyToFixture(res, request, content, tools))) return
+        if (streamFixture && await streamFixture.reply(res, request)) return
         const message = request.messages?.findLast((item) => item.role === 'user')?.content
         if (req.url === '/kimi/v1/chat/completions' && typeof message === 'string' && message.startsWith('HCV_KIMI_CHECK_')) {
           kimiRequests.push({
@@ -431,7 +441,9 @@ test(`${mode} native desktop smoke`, async () => {
               .some(item => item.role === 'tool')
             if (!afterTools) {
               const pidFile = path.join(projectFolder, neighbor ? 'hcv-neighbor-process.pid' : 'hcv-stopped-process.pid').replaceAll('\\', '/')
-              const command = `python -c "import os,time;from pathlib import Path;Path(r'${pidFile}').write_text(str(os.getpid()));time.sleep(180)"`
+              // A shell tool can filter the parent's PYTHONDONTWRITEBYTECODE.
+              // Keep the worker's Python startup from changing the pinned runtime.
+              const command = `python -B -c "import os,time;from pathlib import Path;Path(r'${pidFile}').write_text(str(os.getpid()));time.sleep(180)"`
               const tools = [{ name: 'terminal', args: { command, background: true } }]
               if (!neighbor) tools.unshift({ name: 'patch', args: { mode: 'replace',
                 path: path.join(projectFolder, 'fixture-note.md'), old_string: '# Тестовый файл', new_string: '# Сохранённая правка перед остановкой' } })
@@ -546,9 +558,19 @@ test(`${mode} native desktop smoke`, async () => {
 
   try {
     const commentaryCore = activityCenterFocus && mode === 'candidate'
-      ? stageCommentaryCore(process.env.HERMES_VISUAL_ACTIVITY_PACKAGE, path.join(sandbox.root, 'commentary-core'))
+      ? stageFixtureCore(process.env.HERMES_VISUAL_ACTIVITY_PACKAGE, path.join(sandbox.root, 'commentary-core'),
+        ['hermes-model-speed', 'hermes-timeline'])
       : null
     if (commentaryCore) commentaryFixture = activityCenter.makeCommentaryFixture()
+    const family = turnControlFocus || personalQueueFocus ? 'hermes-turn-control'
+      : agentLegacyFocus || savedTurnDiffFocus || (agentLifecycleFocus && process.env.HERMES_VISUAL_TIMELINE_PARITY === '1')
+        ? 'hermes-timeline' : null
+    if (family && mode === 'candidate' && !process.env.HERMES_VISUAL_TIMELINE_CORE) {
+      const staged = stageFixtureCore(process.env.HERMES_VISUAL_TIMELINE_PACKAGE,
+        path.join(sandbox.root, 'exact-core'), [family])
+      assert(staged?.overlay, 'The exact core overlay is required for ' + family)
+      repository = fs.realpathSync(staged.overlay)
+    }
     const runtimeRepository = commentaryCore?.overlay ?? repository
     fs.mkdirSync(path.join(projectFolder, '.git', 'objects'), { recursive: true })
     fs.mkdirSync(path.join(projectFolder, '.git', 'refs', 'heads'), { recursive: true })
@@ -578,11 +600,10 @@ test(`${mode} native desktop smoke`, async () => {
         fs.writeFileSync(path.join(projectFolder, 'docs', 'single-file.md'), 'Другой файл с тем же именем.\n')
       }
     }
-    // The native changed-files surface reports tracked files. Keep four
-    // empty tracked fixtures so this general UI check measures five edits;
-    // creation of untracked files is a separate host contract.
-    if (process.env.HERMES_VISUAL_FOCUS === 'full') {
-      for (const name of newFiles) fs.writeFileSync(path.join(projectFolder, name), '')
+    // A whole-file overwrite requires a prior read. Use the same tracked
+    // one-line patches as the dedicated card test so all five edits land.
+    if (fullFocus) {
+      for (const name of newFiles) fs.writeFileSync(path.join(projectFolder, name), seedLine + '\n')
     }
     const emptyGitConfig = path.join(sandbox.root, 'fixture.gitconfig')
     fs.writeFileSync(emptyGitConfig, '')
@@ -601,7 +622,7 @@ test(`${mode} native desktop smoke`, async () => {
       git('-C', autoFolder, 'init', '-q')
     }
     if (turnDiffFocus) git('add', '--', singleFile, ...newFiles)
-    if (process.env.HERMES_VISUAL_FOCUS === 'full') git('add', '--', ...newFiles)
+    if (fullFocus) git('add', '--', ...newFiles)
     git('-c', 'user.name=Hermes Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', 'Seed test file')
     if (draftSetupFocus) git('branch', 'hcv-fixture-branch')
     fs.appendFileSync(path.join(projectFolder, 'fixture-note.md'), '\nИзменение для проверки.\n')
@@ -622,7 +643,7 @@ test(`${mode} native desktop smoke`, async () => {
         + ((reviewProposalsFocus || activityCenterFocus) ? '\nskills:\n  write_approval: true\nmemory:\n  write_approval: true\n  memory_enabled: true\n  user_profile_enabled: true' : '')
         + ((activityCenterFocus || workspaceSummaryFocus || process.env.HERMES_VISUAL_TIMELINE_PACKAGE) ? '\nplugins:\n  enabled:\n    - hermes-codex-visual' : '')
         + (antigravityFixture ? '\nplugins:\n  enabled:\n    - hermes-codex-visual\n    - antigravity-oauth' : '')
-        + (turnDiffFocus ? '\nlsp:\n  enabled: false' : '')
+        + (turnDiffFocus || fullFocus ? '\nlsp:\n  enabled: false' : '')
         + (rateLimitFocus ? '\nagent:\n  api_max_retries: 1' : '')
         + (dictationFocus ? `\nstt:\n  enabled: true\n  provider: openai\n  openai:\n    api_key: e2e-mock-key\n    base_url: ${fixtureUrl}/v1\n    model: whisper-1` : ''),
     )
@@ -733,6 +754,10 @@ if sys.argv[3] in ('sidebar-more', 'sidebar-more-all'):
             db.append_message(sid, 'user', 'Тестовый запрос.', timestamp=time() - (count - number) * 60)
             db.append_message(sid, 'assistant', 'Тестовый ответ.', timestamp=time() - (count - number) * 60 + 1)
 titles = ['Ревью интерфейса', 'Проверка каталога']
+if sys.argv[3] == 'chat-approval':
+    titles.extend(['Согласование файлов', 'Согласование команды'])
+if sys.argv[3] == 'turn-control' and ${process.env.HCV_INPROC === '1' ? 'True' : 'False'}:
+    titles.append('Проверка остановок')
 if sys.argv[3] == 'workspace-summary-live':
     titles.append('Вложенный каталог')
 if sys.argv[3] == 'readme':
@@ -837,6 +862,7 @@ if sys.argv[3] == 'activity-composer':
         db.append_message(sid, 'tool', json.dumps({'content': 'Тестовая строка', 'total_lines': 1}),
                           tool_name='read_file', tool_call_id=call_id, timestamp=sent)
         db.append_message(sid, 'assistant', f'Проверка {index} завершена. Содержимое файла сверено.', timestamp=sent + elapsed)
+${streamFixture?.seed ?? ''}
 if sys.argv[3] in ('deep-performance', 'session-navigation', 'chat-hover'):
     sid = '20261110_110000_face01'
     db.create_session(sid, 'desktop', model='mock-model', cwd=sys.argv[2], profile_name='default', git_repo_root=sys.argv[2])
@@ -939,7 +965,7 @@ if sys.argv[3] == 'agent-lifecycle':
             messages = timeline_seed.with_child_timeline(messages, worker=worker, child=child,
                 project_folder=sys.argv[2], now=time())
         db.append_messages_batch(child, messages)
-if sys.argv[3] == 'agent-lifecycle' and ${process.env.HERMES_VISUAL_LEGACY_AGENTS === '1' ? 'True' : 'False'}:
+if sys.argv[3] == 'agent-legacy' or (sys.argv[3] == 'agent-lifecycle' and ${process.env.HERMES_VISUAL_LEGACY_AGENTS === '1' ? 'True' : 'False'}):
     import importlib.util
     legacy_spec = importlib.util.spec_from_file_location('hcv_legacy_agents_fixture', ${JSON.stringify(path.join(feature, 'verification', 'legacy-agent-seed.py'))})
     legacy_seed = importlib.util.module_from_spec(legacy_spec)
@@ -1386,7 +1412,7 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
     app = await _electron.launch({
       executablePath: process.env.HERMES_VISUAL_ELECTRON || findElectron(),
       args: [entry, ...(process.env.HERMES_VISUAL_GPU === '1' ? [] : ['--disable-gpu']),
-        ...(styleScopeFocus || performanceFocus || projectActivityFocus || sessionNavigationFocus || chatHoverFocus || commandPaletteFocus || approvalFocus || chatTransitionsFocus || workspaceSummaryFocus
+        ...(styleScopeFocus || performanceFocus || chatStreamPerformanceFocus || projectActivityFocus || sessionNavigationFocus || chatHoverFocus || commandPaletteFocus || approvalFocus || chatTransitionsFocus || workspaceSummaryFocus || modelMenuFocus
           ? ['--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] : []),
         '--no-sandbox',
         ...(dictation ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
@@ -1406,10 +1432,12 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
       assert.equal(ambient.api_origin, registry.api_origin, 'Native routes must reach the same test gateway origin')
       console.log('HCV_ISOLATED_ROUTE', JSON.stringify({ ambient, registry }))
     }
-    if (approvalFocus || newChatWelcomeFocus) {
+    if (approvalFocus || newChatWelcomeFocus || modelMenuFocus) {
       await app.evaluate(({ BrowserWindow }) => {
         for (const win of BrowserWindow.getAllWindows()) win.webContents.setBackgroundThrottling(false)
       })
+    }
+    if (approvalFocus || newChatWelcomeFocus) {
       const focusSession = await page.context().newCDPSession(page)
       await focusSession.send('Emulation.setFocusEmulationEnabled', { enabled: true })
     }
@@ -1536,6 +1564,12 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
         ...models.map(model => ({ provider: 'kimi-coding', model })),
       ]))
     }, kimiModelIds)
+    if (chatStreamPerformance && mode === 'candidate') {
+      await page.addInitScript(() => {
+        localStorage.setItem('hermes.desktop.pluginDecisions.v2', JSON.stringify({ 'hermes-codex-visual': true }))
+        localStorage.setItem('hermes-desktop-theme-v2', 'codex-workspace')
+      })
+    }
     await page.reload(contextFocus || tables || activityParityFocus || chatRhythmFocus || activityBundlesFocus || agentLifecycleFocus ? { waitUntil: 'domcontentloaded', timeout: 30000 } : undefined)
     await page.setViewportSize({ width: 1440, height: 920 })
     if (activityParityFocus) console.log('Reloaded activity fixture')
@@ -1551,7 +1585,7 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
         sandbox.hermesHome, fs.realpathSync(pythonPath), process.env.HCV_TEST_RUNTIME_BASE_PYTHON,
         // The exact-module overlay preserves the native hermes_cli package.
         // Python -m records that real main.py, not the source-discovery probe.
-        commentaryCore || process.env.HERMES_VISUAL_TIMELINE_CORE
+        commentaryCore || family || process.env.HERMES_VISUAL_TIMELINE_CORE
           ? fs.realpathSync(path.resolve(desktop, '../..')) : repository,
         sidebarActivityFocus ? 'require-mcp' : 'process-only'],
       { encoding: 'utf8', env, timeout: 40000, windowsHide: true })
@@ -1632,6 +1666,14 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
       }
       const pluginSearch = page.getByPlaceholder(/^(Поиск плагинов|Search plugins)/i).first()
       await pluginSearch.fill('Codex', { timeout: 10000 })
+      if (fullFocus || (enabled && (draftSetupFocus || turnControlFocus || process.env.HERMES_VISUAL_FOCUS === 'usage'))) {
+        // The catalog can replace the result list after search. Narrow it before locating the switch.
+        await page.locator('[data-catalog="plugins"]').getByRole('button', { name: /^(Фильтры|Filters)$/ }).click()
+        const installed = page.locator('[data-catalog-expanded-filters]').getByRole('button', { name: /^(Установленные|Installed)$/ })
+        if (await installed.getAttribute('aria-pressed') !== 'true') await installed.click()
+        await expect(installed).toHaveAttribute('aria-pressed', 'true')
+        await page.keyboard.press('Escape')
+      }
       const toggle = page.getByRole('switch', { name: /Hermes Codex Visual|Рабочий экран в стиле Codex/ })
       if (zoomBannerFocus && !enabled && !(await toggle.isVisible())) {
         await page.locator('[data-catalog="plugins"]').getByRole('button', { name: /^(Фильтры|Filters)$/ }).click()
@@ -1661,6 +1703,18 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
 
     fs.mkdirSync(evidence, { recursive: true })
     const evidenceVersion = process.env.HERMES_VISUAL_EVIDENCE_VERSION || 'v07'
+    if (chatStreamPerformance) {
+      assert.match(evidenceVersion, /^[a-zA-Z0-9-]+$/)
+      await auditLocalRoute('default')
+      const directory = process.env.HCV_CHAT_STREAM_OUTPUT || evidence
+      await chatStreamPerformance.withStreamWindow({ app, page, pythonPath, evidence: directory, evidenceVersion },
+        async checkpoint => {
+          await navigation('new-session').first().click()
+          await chatStreamPerformance.verifyChatStreamPerformance({ app, page, expect, projectChat, sandbox, identity,
+            runtime, desktop, mode, evidence: directory, evidenceVersion, fixture: streamFixture, checkpoint })
+        })
+      return
+    }
     async function checkChatReturns() {
       const { verifyChatTransitions, assertChatTransitions } = await import('./chat-transitions.spec-helper.mjs')
       const sidebar = page.locator('[data-hcv-sidebar-shell]')
@@ -1731,10 +1785,13 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
       await expect(root).toHaveAttribute('data-hermes-theme', 'codex-workspace')
       await closeSettings()
       const { verifyChatApproval } = await import('./chat-approval.spec-helper.mjs')
+      const { parse } = await import(pathToFileURL(path.join(fixtureRepository, 'node_modules/yaml/dist/index.js')))
+      const readMode = () => parse(fs.readFileSync(path.join(sandbox.hermesHome, 'config.yaml'), 'utf8'))?.approvals?.mode
       const result = await verifyChatApproval({ page, expect, projectChat, projectFolder, screenshot,
-        openThemeSettings, closeSettings, themeCard, sandbox })
+        openThemeSettings, closeSettings, themeCard, readMode })
       fs.writeFileSync(path.join(evidence, evidenceVersion + '-chat-approval.json'), JSON.stringify({
         renderer: identity.appVersion, electron: runtime.electron, result,
+        backendSha256: createHash('sha256').update(fs.readFileSync(path.join(repository, 'tools/hcv_approval_preview.py'))).digest('hex'),
         moduleSha256: createHash('sha256').update(fs.readFileSync(process.env.HERMES_VISUAL_FIXTURE_PLUGIN)).digest('hex'),
       }, null, 2))
       return
@@ -1788,8 +1845,7 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
         withCodex.filter(([name]) => name !== 'Codex'),
         themePreviews,
       )
-      if (approvalFocus) await themeCard('Codex').press('Enter')
-      else await themeCard('Codex').click()
+      await themeCard('Codex').click()
       await expect(root).toHaveAttribute('data-hermes-theme', 'codex-workspace')
       await closeSettings()
       if (process.env.HERMES_VISUAL_FOCUS === 'usage') {
@@ -1868,16 +1924,9 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
           page, expect, projectChat, screenshot, sandbox, openThemeSettings, closeSettings, themeCard,
         })
         fs.writeFileSync(path.join(evidence, evidenceVersion + '-review-proposals.json'),
-          JSON.stringify({ renderer: identity.appVersion, measurements }, null, 2))
-        return
-      }
-      if (approvalFocus) {
-        const { verifyChatApproval } = await import('./chat-approval.spec-helper.mjs')
-        const result = await verifyChatApproval({ page, expect, projectChat, projectFolder, screenshot, openThemeSettings, closeSettings, themeCard, sandbox })
-        fs.writeFileSync(path.join(evidence, evidenceVersion + '-chat-approval.json'), JSON.stringify({
-          renderer: identity.appVersion, electron: runtime.electron, result,
-          moduleSha256: createHash('sha256').update(fs.readFileSync(process.env.HERMES_VISUAL_FIXTURE_PLUGIN)).digest('hex'),
-        }, null, 2))
+          JSON.stringify({ renderer: identity.appVersion, measurements,
+            moduleSha256: createHash('sha256').update(fs.readFileSync(process.env.HERMES_VISUAL_FIXTURE_PLUGIN)).digest('hex'),
+          }, null, 2))
         return
       }
       if (chatHoverFocus) {
@@ -1921,12 +1970,14 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
         const more = project.locator('[data-hcv-project-more] > button')
         await expect(projectChat('Фокус').first()).toBeVisible()
         if (await more.isVisible()) await more.click()
-        if (process.env.HERMES_VISUAL_NAVIGATION_OBSERVE !== '1') {
+        const tabsOnly = process.env.HERMES_VISUAL_NAVIGATION_TABS_ONLY === '1'
+        if (tabsOnly || process.env.HERMES_VISUAL_NAVIGATION_OBSERVE !== '1') {
           const { verifySessionTabStack } = await import('./session-tab-stack.spec-helper.mjs')
           results.tabStack = await verifySessionTabStack({
-            app, page, expect, projectChat, before: process.env.HERMES_VISUAL_NAVIGATION_BEFORE === '1',
+            app, page, expect, projectChat, tabsOnly, before: process.env.HERMES_VISUAL_NAVIGATION_BEFORE === '1',
           })
           fs.writeFileSync(path.join(evidence, evidenceVersion + '-session-navigation.json'), JSON.stringify(results, null, 2))
+          if (tabsOnly) return
         }
         if (process.env.HERMES_VISUAL_NAVIGATION_STACK_ONLY !== '1') {
           const { verifySessionNavigation } = await import('./session-navigation.spec-helper.mjs')
@@ -2106,27 +2157,34 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
         const helper = manifest.helpers.find(item => item.target === 'gateway/hcv_tree_owner.py')
         const imports = fs.readFileSync(path.join(repository, 'loaded-modules.jsonl'), 'utf8').trim().split('\n').map(JSON.parse)
         const ownImports = imports.filter(entry => entry.module === 'gateway.hcv_tree_owner')
-        assert(ownImports.length && ownImports.every(entry => entry.sha256 === helper.candidate), 'Expected the packaged queue projection')
+        assert(ownImports.length && ownImports.every(entry => entry.sha256 === helper.candidate &&
+          path.resolve(entry.file) === path.resolve(repository, 'modules', helper.target)), 'Expected the packaged queue projection')
+        results.backendSha256 = createHash('sha256').update(fs.readFileSync(manifestPath)).digest('hex')
         results.coreImports = ownImports
         results.runtime = { renderer: identity.appVersion, electron: runtime.electron }
         results.moduleSha256 = createHash('sha256').update(fs.readFileSync(process.env.HERMES_VISUAL_FIXTURE_PLUGIN)).digest('hex')
         fs.writeFileSync(path.join(evidence, evidenceVersion + '-personal-queue.json'), JSON.stringify(results, null, 2))
         return
       }
-      if (agentLifecycle) {
+      if (agentLifecycle || agentLegacyFocus) {
         await openThemeSettings()
         await page.getByText(/^(Тёмная|Темная|Dark)$/, { exact: true }).first().click()
         await themeCard('Codex').click()
         await closeSettings()
         await projectChat('Проверка каталога').click()
-        const results = await agentLifecycle.verifyAgentLifecycle({ page, expect, projectChat, screenshot, projectFolder, fixture: agentLifecycleFixture })
-        if (process.env.HERMES_VISUAL_LEGACY_AGENTS === '1') {
+        const results = agentLegacyFocus ? {} : await agentLifecycle.verifyAgentLifecycle({ page, expect, projectChat, screenshot, projectFolder, fixture: agentLifecycleFixture })
+        if (agentLegacyFocus || process.env.HERMES_VISUAL_LEGACY_AGENTS === '1') {
           const { verifyLegacyAgentHistory } = await import('./legacy-agents.spec-helper.mjs')
           results.legacySavedAgents = await verifyLegacyAgentHistory({ page, expect, projectChat, screenshot })
+          const backend = path.join(sandbox.hermesHome, 'plugins', 'hermes-codex-visual')
+          const hashes = ['agent_receipts.py', 'timeline.py', 'dashboard/plugin_api.py'].map(name =>
+            createHash('sha256').update(fs.readFileSync(path.join(backend, name))).digest('hex'))
+          results.backendSha256 = createHash('sha256').update(hashes.join('')).digest('hex')
         }
         results.runtime = { electron: runtime.electron, renderer: identity.appVersion }
         results.moduleSha256 = createHash('sha256').update(fs.readFileSync(process.env.HERMES_VISUAL_FIXTURE_PLUGIN)).digest('hex')
-        fs.writeFileSync(path.join(evidence, evidenceVersion + '-agent-lifecycle.json'), JSON.stringify(results, null, 2))
+        const suffix = agentLegacyFocus ? '-agent-legacy.json' : '-agent-lifecycle.json'
+        fs.writeFileSync(path.join(evidence, evidenceVersion + suffix), JSON.stringify(results, null, 2))
         return
       }
       if (chatRhythm) {
@@ -2317,7 +2375,7 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
         return
       }
       if (turnControlFocus) {
-        test.setTimeout(300000)
+        test.setTimeout(480000)
         let turnProjectChat = projectChat
         if (process.env.HCV_INPROC !== '1') {
           const created = await new Promise((resolve, reject) => {
@@ -2332,10 +2390,11 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
           })
           assert.equal(created.status, 0, created.stderr || 'Native CLI fixture creation failed')
           const sessions = JSON.parse(created.stdout.trim())
-          assert.equal(sessions.length, 2)
+          assert.equal(sessions.length, 3)
           console.log('Native CLI fixtures', JSON.stringify(sessions))
           await page.reload()
-          const names = { 'Ревью интерфейса': sessions[0].title, 'Проверка каталога': sessions[1].title }
+          const names = { 'Ревью интерфейса': sessions[0].title, 'Проверка каталога': sessions[1].title,
+            'Проверка остановок': sessions[2].title }
           turnProjectChat = name => page.getByRole('button', { name: names[name], exact: true })
         }
         const { verifyTurnControl } = await import('./turn-control.spec-helper.mjs')
@@ -2359,6 +2418,8 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
         }
         result.executionMode = process.env.HCV_INPROC === '1' ? 'in-process' : 'managed-worker'
         result.coreImports = imports
+        result.backendSha256 = createHash('sha256').update(fs.readFileSync(path.join(
+          process.env.HERMES_VISUAL_TIMELINE_PACKAGE, 'source/hermes-turn-control/manifest.json'))).digest('hex')
         result.runtime = { electron: runtime.electron, renderer: identity.appVersion }
         result.moduleSha256 = createHash('sha256').update(fs.readFileSync(process.env.HERMES_VISUAL_FIXTURE_PLUGIN)).digest('hex')
         fs.writeFileSync(path.join(evidence, evidenceVersion + '-turn-control.json'), JSON.stringify(result, null, 2))
@@ -2861,7 +2922,17 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
         const settingMain = page.locator('[data-overlay-surface] main')
         await expect(settingMain).toHaveCSS('--conversation-text-font-size', '13px')
         await expect(settingMain.locator('nav [aria-current="page"]').first()).toBeVisible()
-        await expect(link.locator(':scope > :is(svg, .codicon)').first()).not.toHaveCSS('mask-image', 'none')
+        const icon = link.locator(':scope > :is(svg, .codicon)').first()
+        await expect(icon).toBeVisible()
+        if (name === 'hcv-usage-nav') {
+          // Usage renders its own gauge SVG. Native entries use a CSS mask.
+          await expect(icon).toHaveAttribute('viewBox', '0 0 16 16')
+          const paths = icon.locator('path[fill="currentColor"]')
+          await expect(paths).toHaveCount(3)
+          assert(await paths.evaluateAll(nodes => nodes.every(path => path.checkVisibility() && path.getTotalLength() > 0)))
+        } else {
+          await expect(icon).not.toHaveCSS('mask-image', 'none')
+        }
         if (name === 'nav-config:model') {
           await expect(settingMain.getByRole('combobox').first()).toBeVisible()
           await screenshot('v06-settings-model.png')
@@ -2870,6 +2941,12 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
         const subpageIds = await children.evaluateAll(nodes => nodes.map(node => node.dataset.tour).filter(Boolean))
         for (const id of subpageIds) {
           const subpage = links.locator(`[data-tour="${id}"]`)
+          if (id === 'nav-plugins:desktop:hermes-codex-visual:usage') {
+            // The desktop rail exposes this page once, in its own Usage group.
+            assert(settingGroups.includes('hcv-usage-nav'))
+            await expect(subpage).toBeHidden()
+            continue
+          }
           await subpage.click()
           await expect(subpage).toHaveAttribute('aria-current', 'page')
           await expect(settingMain.locator('nav [aria-current="page"]').first()).toBeVisible()
@@ -3006,10 +3083,11 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
       await composer.fill(editsPrompt)
       await composer.press('Enter')
       await expect(turnFiles.getByText('Изменено 5 файлов')).toBeVisible({ timeout: 30000 })
-      for (const name of newFiles) assert.equal(fs.readFileSync(path.join(projectFolder, name), 'utf8'), 'Одна строка для проверки.\n')
+      const expectedEdit = fullFocus ? seedLine + '\n' + oneLine + '\n' : 'Одна строка для проверки.\n'
+      for (const name of newFiles) assert.equal(fs.readFileSync(path.join(projectFolder, name), 'utf8'), expectedEdit)
       assert.match(fs.readFileSync(path.join(projectFolder, 'fixture-note.md'), 'utf8'), /Обновлённый тестовый файл/)
       const group = turnFiles.locator('xpath=ancestor::*[@data-slot="aui_response-group"]')
-      const work = group.getByRole('button', { name: /^Выполнено за \d+/ })
+      const work = group.getByRole('button', { name: /^Работал на протяжении \d+/ })
       const steps = group.locator('[data-hcv-turn-step]').first()
       await expect(work).toHaveAttribute('aria-expanded', 'false')
       await expect(steps).toBeHidden()
@@ -3032,17 +3110,17 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
       await expect(overflowFile).toBeVisible()
       await turnFiles.getByRole('button', { name: 'Свернуть файлы' }).click()
       await expect(overflowFile).toBeHidden()
-      await turnFiles.getByRole('button', { name: 'Отменить' }).click()
-      const restore = page.getByRole('dialog', { name: 'Восстановить до этого чекпоинта?' })
-      await expect(restore).toBeVisible()
-      await page.keyboard.press('Escape')
-      await expect(restore).toBeHidden()
+      // This native summary opens Review. File undo requires a saved patch.
+      await expect(turnFiles.getByRole('button', { name: 'Отменить', exact: true })).toHaveCount(0)
+      await expect(turnFiles.locator('[data-hcv-files-checkpoint]')).toHaveCount(0)
       await screenshot('v05-chrome-dark.png')
       await turnFiles.getByRole('button', { name: 'Просмотреть изменения' }).click()
       const reviewPane = page.getByRole('complementary', { name: 'Проверить' })
       await expect(reviewPane).toBeVisible()
       await reviewPane.getByRole('button', { name: 'Закрыть', exact: true }).click()
       await expect(reviewPane).toBeHidden()
+      await expect(page.getByRole('dialog', { name: 'Восстановить до этого чекпоинта?' })).toHaveCount(0)
+      for (const name of newFiles) assert.equal(fs.readFileSync(path.join(projectFolder, name), 'utf8'), expectedEdit)
 
       const minimumWidth = await app.evaluate(
         ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getMinimumSize()[0],
@@ -3174,17 +3252,24 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
       },
       closeMock: async () => mock.close(),
       closeMcp: () => new Promise((resolve, reject) => mcp.close(error => error ? reject(error) : resolve())),
-      removeSandbox: () => {
+      removeSandbox: async () => {
         // Confirm the actual target again immediately before recursive cleanup.
         assert.equal(fs.realpathSync(sandbox.root), sandboxRealPath, 'Isolated test profile changed before cleanup')
         assert.deepEqual(captureDirectoryIdentity(fs, sandbox.root), sandboxIdentity,
           'Isolated test profile identity changed before cleanup')
-        sandbox.cleanup() // The fixture swallows rm errors, so check the result.
-        try {
-          fs.lstatSync(sandbox.root)
-        } catch (error) {
-          if (error?.code === 'ENOENT') return
-          throw error
+        // A managed worker may release its outbox lock just after shutdown.
+        // On each retry require the original, still-private directory.
+        for (const delay of [0, 100, 300, 800, 1500, 2500, 5000, 8000]) {
+          if (delay) await new Promise(resolve => setTimeout(resolve, delay))
+          try {
+            assert.equal(fs.realpathSync(sandbox.root), sandboxRealPath)
+            assert.deepEqual(captureDirectoryIdentity(fs, sandbox.root), sandboxIdentity)
+            sandbox.cleanup()
+            fs.lstatSync(sandbox.root)
+          } catch (error) {
+            if (error?.code === 'ENOENT' && !fs.existsSync(sandbox.root)) return
+            throw error
+          }
         }
         throw new Error('Isolated test profile was not fully removed')
       },

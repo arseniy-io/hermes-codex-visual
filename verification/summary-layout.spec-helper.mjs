@@ -95,13 +95,15 @@ export async function verifySummaryLayout({ page, expect, summary, outside, scre
     await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 })
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-expanded', String(opening))
-    const sampled = await page.locator('html').evaluate(node => {
-      const transition = node.getAnimations().find(animation => animation.transitionProperty === '--hcv-summary-progress')
-      if (!transition) return false
-      transition.currentTime = transition.effect.getTiming().duration / 3
-      return true
+    const sampled = await chat.evaluate(node => {
+      const moving = [node, document.querySelector('[data-hcv-context-card]')].map(element =>
+        element?.getAnimations().find(animation => animation.transitionProperty === '--hcv-summary-progress'))
+      if (moving.some(animation => !animation)) return false
+      for (const animation of moving) animation.currentTime = animation.effect.getTiming().duration / 3
+      return [document.documentElement, node.querySelector('[data-slot="aui_thread-content"]')].map(element =>
+        getComputedStyle(element).getPropertyValue('--hcv-summary-progress').trim())
     })
-    assert(sampled, 'Expected a summary transition')
+    assert.deepEqual(sampled, ['0', '0'], 'Only the chat frame and card should animate, outside the message history')
     const moving = await measure()
     assert(moving.inset > 10 && moving.inset < reserve - 10, JSON.stringify(moving))
     assert.equal(moving.scroll.right, expanded.scroll.right)
@@ -135,6 +137,13 @@ export async function verifySummaryLayout({ page, expect, summary, outside, scre
   await page.setViewportSize({ width: 1440, height: 920 })
   await expect(summary).toBeVisible({ timeout: 15000 })
   await expect.poll(inset, { timeout: 15000 }).toBe(reserve)
+  await page.emulateMedia({ forcedColors: 'active' })
+  await expect(summary).toHaveCount(0)
+  await expect.poll(inset).toBe(0)
+  await page.emulateMedia({ forcedColors: 'none' })
+  await expect.poll(() => page.evaluate(() => matchMedia('(forced-colors: active)').matches)).toBe(false)
+  await expect(summary).toBeVisible()
+  await expect.poll(inset).toBe(reserve)
   console.log(JSON.stringify({
     summaryInset: reserve, transcriptShift: collapsed.thread.center - expanded.thread.center,
     scrollbar: expanded.scroll, scrollbarHoverColor: hovered.scroll.color, draftPreserved: true, scrollPreserved: true,

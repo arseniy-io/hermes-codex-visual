@@ -23,14 +23,20 @@ def digest(data):
     return sha256(data).hexdigest()
 
 
-def replace_file(path, data):
+def replace_file(path, data, *, on_create=None):
     temporary = path.with_name(path.name + ".hcv-" + uuid.uuid4().hex + ".tmp")
     try:
         with temporary.open("xb") as out:
             out.write(data)
             out.flush()
             os.fsync(out.fileno())
-        os.replace(temporary, path)
+        if on_create is None:
+            os.replace(temporary, path)
+        else:
+            # The helper did not exist in the baseline. Do not overwrite
+            # another process that won the race after the preflight.
+            os.link(temporary, path)
+            on_create()
     finally:
         if temporary.exists():
             temporary.unlink()
@@ -82,19 +88,26 @@ def main():
                 raise RuntimeError(f"Hermes source changed during installation: {name}")
             if name not in originals and (target.exists() or target.is_symlink()):
                 raise RuntimeError(f"Companion appeared during installation: {name}")
-            replace_file(target, data)
-            written.append(name)
+            if name in originals:
+                replace_file(target, data)
+                written.append(name)
+            else:
+                replace_file(target, data, on_create=lambda name=name: written.append(name))
         for name, data in candidates.items():
             if digest((core / name).read_bytes()) != digest(data):
                 raise RuntimeError(f"Installed content did not verify: {name}")
-    except Exception:
+    except Exception as error:
         for name in reversed(written):
             target = core / name
-            if target.is_file() and digest(target.read_bytes()) == digest(candidates[name]):
-                if name in originals:
+            try:
+                if not target.is_file() or digest(target.read_bytes()) != digest(candidates[name]):
+                    error.add_note(f"Changed during rollback, left untouched: {name}. Backup: {backup}")
+                elif name in originals:
                     replace_file(target, originals[name])
                 else:
                     target.unlink()
+            except OSError as failure:
+                error.add_note(f"Could not restore {name}: {failure}. Backup: {backup}")
         raise
     print(f"Backups: {backup}")
     for name, data in candidates.items():

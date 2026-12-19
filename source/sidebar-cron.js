@@ -195,14 +195,6 @@ export function attachSidebarCron(content, storage) {
 
 export function sidebarCronStyles(active) {
   const section = `${active} [data-hcv-cron-sidebar]`
-  const stock = `${active} ${nativeSection}`
-  const heading = `${stock} > div > button[class~="group/section-label"]`
-  const row = `${stock} ${nativeRows}`
-  const rowLabel = `${nativeRowToggle} > .truncate`
-  const trailing = `${row} > [data-row-actions] > div`
-  const rowCaret = `${nativeRowToggle} > .codicon-chevron-right`
-  const caret = `${row} ${rowCaret}`
-  const run = `${row} + div > button`
   return `
   ${section} { flex: none; padding: 2px 5px 4px; }
   ${section} > header { display: flex; align-items: center; justify-content: space-between; min-block-size: 28px; }
@@ -223,7 +215,25 @@ export function sidebarCronStyles(active) {
   ${section} [data-hcv-cron-job] > [data-hcv-cron-icon="right"] { opacity: 0; }
   ${section} [data-hcv-cron-job]:is(:hover, :focus-visible) > [data-hcv-cron-icon="right"] { opacity: 1; }
   ${section} p { margin: 0; padding: 4px 6px; color: var(--hcv-muted); font-size: 12px; }
+  @media (prefers-reduced-motion: no-preference) {
+    ${section} [data-hcv-cron-body] { transition: grid-template-rows ${motion.heightTime}ms ${motion.ease}, opacity 150ms ${motion.ease}; }
+    ${section} [data-hcv-cron-icon="right"] { transition: rotate 150ms var(--hcv-enter); }
+    ${section} button { transition: background-color 120ms var(--hcv-ease), color 120ms var(--hcv-ease); }
+    ${section} [data-hcv-cron-job] > [data-hcv-cron-icon="right"] { transition: opacity 120ms var(--hcv-ease); }
+  }
+  `
+}
 
+export function sidebarCronNativeStyles(active) {
+  const stock = `${active} ${nativeSection}`
+  const heading = `${stock} > div > button[class~="group/section-label"]`
+  const row = `${stock} ${nativeRows}`
+  const rowLabel = `${nativeRowToggle} > .truncate`
+  const trailing = `${row} > [data-row-actions] > div`
+  const rowCaret = `${nativeRowToggle} > .codicon-chevron-right`
+  const caret = `${row} ${rowCaret}`
+  const run = `${row} + div > button`
+  return `
   ${heading} { min-block-size: 26px; padding-inline: 0 6px; gap: 6px; border-radius: 7px; }
   ${heading}:is(:hover, :focus-visible), ${row}:is(:hover, :focus-within), ${run}:is(:hover, :focus-visible) {
     background-color: var(--hcv-hover);
@@ -258,13 +268,11 @@ export function sidebarCronStyles(active) {
     ${trailing} > div { opacity: 1; pointer-events: auto; }
   }
   @media (prefers-reduced-motion: no-preference) {
-    ${section} [data-hcv-cron-body] { transition: grid-template-rows ${motion.heightTime}ms ${motion.ease}, opacity 150ms ${motion.ease}; }
-    ${section} [data-hcv-cron-icon="right"] { transition: rotate 150ms var(--hcv-enter); }
-    ${section} button, ${heading}, ${row}, ${trailing} button, ${run} {
+    ${heading}, ${row}, ${trailing} button, ${run} {
       transition: background-color 120ms var(--hcv-ease), color 120ms var(--hcv-ease);
     }
     ${heading} > span, ${row} ${rowLabel} { transition: color 120ms var(--hcv-ease); }
-    ${section} [data-hcv-cron-job] > [data-hcv-cron-icon="right"], ${trailing} > :is(span, div) {
+    ${trailing} > :is(span, div) {
       transition: opacity 120ms var(--hcv-ease);
     }
     ${heading} > .codicon-chevron-right, ${caret} { transition: rotate 150ms var(--hcv-enter), opacity 120ms var(--hcv-ease); }

@@ -55,11 +55,26 @@ export function registerSystemTurnNotices(ctx, active, history, {
   function markDiagnostic(element, text, original, context, present) {
     if (context.role !== 'assistant' || !context.interrupted || context.asyncResult || !modelWaitInterruption(original)) return
     const block = text.parentElement?.closest?.('.aui-md')
-    const raw = changes.get(text)?.original ?? text.data
+    const previous = changes.get(text)
+    const raw = previous && text.data === previous.shown ? previous.original : text.data
     if (raw !== original || block?.textContent !== text.data || !element.contains(block)) return
     rememberDiagnostic(block, present)
   }
-  const schedule = () => { if (!disposed && !frame) frame = requestAnimationFrame(() => { frame = 0; sync() }) }
+  // An English diagnostic has a marker but no translation. Recheck the
+  // owning message when its contents change, without walking other chats.
+  const pending = new Set()
+  let all = false
+  function requestSync() {
+    if (disposed || frame) return
+    frame = requestAnimationFrame(() => {
+      frame = 0
+      const targets = all ? null : new Set(pending)
+      pending.clear()
+      all = false
+      sync(targets)
+    })
+  }
+  const schedule = () => { all = true; requestSync() }
   const replace = (node, original, shown, present) => {
     const previous = changes.get(node)
     const raw = previous && node.data === previous.shown ? previous.original : node.data
@@ -68,12 +83,13 @@ export function registerSystemTurnNotices(ctx, active, history, {
     present.add(node)
     if (node.data !== shown) node.data = shown
   }
-  function sync() {
+  function sync(targets = null) {
     if (disposed) return
     if (!root.matches(active)) { clear(); return }
     const present = new Set()
     const presentDiagnostics = new Set()
-    for (const element of document.querySelectorAll(rootSelector)) {
+    for (const element of targets ?? document.querySelectorAll(rootSelector)) {
+      if (targets && (!element.isConnected || !element.matches(rootSelector))) continue
       const record = readRecord(element)
       const message = record?.message
       if (!message || !['system', 'assistant'].includes(message.role) || message.role !== element.dataset.role) continue
@@ -92,6 +108,9 @@ export function registerSystemTurnNotices(ctx, active, history, {
       const childShown = asyncResult && receipt ? translateInterruptedChildNotice(asyncResult, receipt, root.lang) : asyncResult
       const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
       for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+        // Only exact notice strings need native ownership checks. Revisit
+        // translated nodes too, so language and history changes can restore them.
+        if (!changes.has(text) && !systemTurnNoticeText(text.data)) continue
         // A translated diagnostic must occupy the entire native text payload.
         // The same phrase inside a larger assistant answer stays untouched.
         markDiagnostic(element, text, original, context, presentDiagnostics)
@@ -128,25 +147,44 @@ export function registerSystemTurnNotices(ctx, active, history, {
         replace(text, part.text, translateTerminalNotice(part.text, partContext), present)
       }
     }
-    for (const [node, change] of changes) if (!present.has(node) || !node.isConnected) {
+    function touched(element) {
+      if (!targets || !element?.isConnected) return true
+      // The node can still be connected after being moved outside its chat.
+      const owner = element.closest(rootSelector)
+      return !owner || targets.has(owner)
+    }
+    for (const [node, change] of changes) if (!present.has(node) && touched(node.parentElement)) {
       restore(node, change); changes.delete(node)
     }
-    for (const node of diagnostics) if (!presentDiagnostics.has(node)) node.removeAttribute(diagnosticMarker)
-    diagnostics.clear()
+    for (const node of diagnostics) if (!presentDiagnostics.has(node) && touched(node)) {
+      node.removeAttribute(diagnosticMarker)
+      diagnostics.delete(node)
+    }
     for (const node of presentDiagnostics) diagnostics.add(node)
   }
   const content = new MutationObserver(records => {
+    let removed = false
     for (const record of records) {
       if (record.type === 'characterData') {
         const known = changes.get(record.target)
         if (known && record.target.data === known.shown) continue
-        const raw = record.target.data
-        if (systemTurnNoticeText(raw) || known) { schedule(); return }
-      } else if ((changes.size && record.removedNodes.length) || [...record.addedNodes, ...record.removedNodes].some(node =>
-        node.nodeType === Node.ELEMENT_NODE && (node.matches(rootSelector) || node.querySelector(rootSelector) || node.closest(rootSelector)))) {
-        schedule(); return
+        const parent = record.target.parentElement
+        if (!known && !systemTurnNoticeText(record.target.data) &&
+            !(diagnostics.size && parent?.closest(`[${diagnosticMarker}]`))) continue
+        const owner = parent?.closest(rootSelector)
+        if (owner) pending.add(owner)
+      } else {
+        removed ||= record.removedNodes.length > 0
+        const owner = record.target.closest?.(rootSelector)
+        if (owner) pending.add(owner)
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== Node.ELEMENT_NODE || !node.isConnected) continue
+          if (node.matches(rootSelector)) pending.add(node)
+          if (node.firstElementChild) for (const nested of node.querySelectorAll(rootSelector)) pending.add(nested)
+        }
       }
     }
+    if (pending.size || removed && (diagnostics.size || changes.size)) requestSync()
   })
   content.observe(document.body, { childList: true, subtree: true, characterData: true })
   const appearance = new MutationObserver(schedule)
@@ -163,7 +201,7 @@ export function registerSystemTurnNotices(ctx, active, history, {
   })
   ctx.onEvent('subagent.complete', schedule)
   ctx.onDispose(() => {
-    disposed = true; cancelAnimationFrame(frame); content.disconnect(); appearance.disconnect(); stopHistory?.(); clear(); completions.clear()
+    disposed = true; cancelAnimationFrame(frame); content.disconnect(); appearance.disconnect(); stopHistory?.(); clear(); completions.clear(); pending.clear()
   })
   sync()
 }

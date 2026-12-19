@@ -1,4 +1,4 @@
-import { mountStyle } from './style-scope.js'
+import { mountCSS, mountStyle } from './style-scope.js'
 import { createElement as h, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -9,7 +9,7 @@ import { attachProjects, projectSidebarStyles } from './sidebar-projects.js'
 import { createProjectRows, NativeProjectRows } from './sidebar-more.js'
 import { attachChatPreview, chatPreviewStyles, registerChatPreviewMarker } from './sidebar-chat-preview.js'
 import { createRecentRows, NativeRecentRows, projectGroupingAction } from './sidebar-recents.js'
-import { attachSidebarCron, sidebarCronStyles } from './sidebar-cron.js'
+import { attachSidebarCron, sidebarCronNativeStyles, sidebarCronStyles } from './sidebar-cron.js'
 import { movedElementMatches } from './dom-changes.js'
 import { readFocusedSession } from './sidebar-session-state.js'
 import { composerForSurface, composerRichInput } from './composer-native.js'
@@ -30,6 +30,7 @@ export const toolbarOffsetEvent = 'hcv:toolbar-offset'
 const russianPlurals = new Intl.PluralRules('ru')
 const sidebarCopy = {
   en: {
+    searchChats: 'Search chats', notifications: 'Notifications',
     projects: 'Projects', showMore: 'Show more', showMoreError: 'Could not load project chats',
     recent: 'Recent', recentActions: 'Recent chats actions', newChat: 'New chat',
     refreshRecent: 'Refresh recent chats', findSession: 'Find a session',
@@ -42,6 +43,7 @@ const sidebarCopy = {
     terminalUnbound: 'Set a shortcut for New terminal in Keyboard shortcuts.',
   },
   ru: {
+    searchChats: 'Поиск чатов', notifications: 'Уведомления',
     projects: 'Проекты', showMore: 'Показать больше', showMoreError: 'Не удалось загрузить чаты проекта',
     recent: 'Недавние', recentActions: 'Действия с недавними', newChat: 'Новый чат',
     refreshRecent: 'Обновить недавние', findSession: 'Найти сеанс',
@@ -175,10 +177,12 @@ function windowMenuShortcut(action, fallback) {
   return () => keybindLabel(action, fallback, '+')
 }
 
-function WindowChrome({ themeName, recentRows, projectRows }) {
+function WindowChrome({ themeName, recentRows, projectRows, sessionTabs }) {
   const selected = useTheme().themeName === themeName
   const { locale } = useI18n()
   const [historyState, setHistoryState] = useState({ back: false, forward: false })
+  const [singleTab, setSingleTab] = useState(null)
+  useEffect(() => sessionTabs?.single.subscribe(setSingleTab), [sessionTabs])
 
   useEffect(() => {
     if (!selected || !window.navigation) return
@@ -197,11 +201,13 @@ function WindowChrome({ themeName, recentRows, projectRows }) {
     menu: 'Меню окна', file: 'Файл', newChat: 'Новый чат', projectFiles: 'Файлы проекта', settings: 'Настройки',
     edit: 'Правка', undo: 'Отменить ввод', redo: 'Повторить ввод', selectAll: 'Выделить текст ввода',
     view: 'Вид', sessions: 'Сеансы', bots: 'Боты', grouping: 'Группировка проектов и чатов', right: 'Правая панель',
+    singleTab: singleTab ? 'Скрыть одну вкладку' : 'Показать одну вкладку',
     help: 'Справка', about: 'О программе', back: 'Назад', forward: 'Вперёд',
   } : {
     menu: 'Window menu', file: 'File', newChat: 'New chat', projectFiles: 'Project files', settings: 'Settings',
     edit: 'Edit', undo: 'Undo typing', redo: 'Redo typing', selectAll: 'Select input text',
     view: 'View', sessions: 'Sessions', bots: 'Bots', grouping: 'Group projects and chats', right: 'Right sidebar',
+    singleTab: singleTab ? 'Hide single tab' : 'Show single tab',
     help: 'Help', about: 'About', back: 'Back', forward: 'Forward',
   }
   const menus = [
@@ -219,6 +225,7 @@ function WindowChrome({ themeName, recentRows, projectRows }) {
     ]],
     ['view', text.view, [[text.sessions, () => host.revealPane('sessions')], [text.bots, () => host.revealPane('hermes-bots:pane')], [null],
       [text.grouping, openGrouping, () => !visibleControl(filterSelector)],
+      ...(singleTab === null ? [] : [[text.singleTab, sessionTabs.toggleSingle]]),
       [text.right, () => visibleControl('[data-tour="right-pane-toggle"]')?.click(), false, windowMenuShortcut('view.toggleRightSidebar', 'mod+j')]]],
     ['help', text.help, [[text.about, () => host.navigate('/settings?tab=about')]]],
   ]
@@ -553,8 +560,8 @@ function newTerminalShortcut() {
 
 function attachSidebarHeader(group, t) {
   const bar = element('header', { 'data-hcv-sidebar-bar': '' })
-  const search = sidebarButton('Поиск чатов', 'search')
-  const bell = sidebarButton('Уведомления', 'bell', () => host.navigate('/settings?tab=notifications'))
+  const search = sidebarButton(t('searchChats'), 'search')
+  const bell = sidebarButton(t('notifications'), 'bell', () => host.navigate('/settings?tab=notifications'))
   search.dataset.hcvSearchToggle = ''
   bell.dataset.hcvNotifications = ''
   search.setAttribute('aria-expanded', 'false')
@@ -562,8 +569,11 @@ function attachSidebarHeader(group, t) {
   group.setAttribute('data-hcv-sidebar-shell', '')
   let terminalEmpty
   function syncTerminal() {
-    const surface = group.querySelector(`:scope > [data-panel-header] ${selectedTerminal}`) &&
-      document.querySelector('[data-persistent-terminal]:not(:has(> [data-terminal]))')
+    const activeTerminal = Boolean(group.querySelector(`:scope > [data-panel-header] ${selectedTerminal}`))
+    const persistent = document.querySelector('[data-persistent-terminal]')
+    persistent?.toggleAttribute('data-hcv-sidebar-terminal', activeTerminal)
+    document.querySelector('[data-pane-host="terminal"]')?.toggleAttribute('data-hcv-sidebar-terminal', activeTerminal)
+    const surface = activeTerminal && persistent && !persistent.querySelector(':scope > [data-terminal]') ? persistent : null
     if (!surface) {
       terminalEmpty?.remove()
       return
@@ -583,6 +593,12 @@ function attachSidebarHeader(group, t) {
   return {
     group,
     search,
+    localize() {
+      search.title = t('searchChats')
+      search.setAttribute('aria-label', search.title)
+      bell.title = t('notifications')
+      bell.setAttribute('aria-label', bell.title)
+    },
     sync(content) {
       const parent = group.querySelector(':scope > [data-panel-header]') || content
       if (parent && bar.parentElement !== parent) {
@@ -596,6 +612,8 @@ function attachSidebarHeader(group, t) {
       bar.remove()
       window.dispatchEvent(new Event(sidebarHeaderEvent))
       terminalEmpty?.remove()
+      document.querySelector('[data-persistent-terminal][data-hcv-sidebar-terminal]')?.removeAttribute('data-hcv-sidebar-terminal')
+      document.querySelector('[data-pane-host="terminal"][data-hcv-sidebar-terminal]')?.removeAttribute('data-hcv-sidebar-terminal')
       group.removeAttribute('data-hcv-sidebar-shell')
     },
   }
@@ -818,7 +836,7 @@ function sidebarFills() {
   }
 }
 
-function registerSidebar(ctx, active, recentRows, projectRows) {
+function registerSidebar(ctx, active, recentRows, projectRows, sessionTabs) {
   const wide = window.matchMedia('(forced-colors: none) and (min-width: 800px) and (min-height: 480px)')
   const contrast = window.matchMedia('(forced-colors: none)')
   const flatList = flatRecents(recentRows, ctx.i18n.t)
@@ -830,6 +848,8 @@ function registerSidebar(ctx, active, recentRows, projectRows) {
   let mounted
   let header
   let anchors = []
+  let sidebarTrack
+  let chatWorkspace
   let measuredWidth = 0
   let measure = true
   let queued
@@ -879,6 +899,18 @@ function registerSidebar(ctx, active, recentRows, projectRows) {
         document.querySelector('[data-tree-group="grp-sessions"][data-window-top]:not([data-pane-host])'))
       : null
     const workspace = group && document.querySelector('[data-tree-group="grp-main"][data-window-top]')
+    const track = group?.matches('[data-tree-group="grp-sessions"]:not([data-pane-host])') ? group.parentElement : null
+    if (track !== sidebarTrack) {
+      sidebarTrack?.removeAttribute('data-hcv-sidebar-track')
+      sidebarTrack = track
+      track?.toggleAttribute('data-hcv-sidebar-track', true)
+    }
+    if (workspace !== chatWorkspace) {
+      chatWorkspace?.removeAttribute('data-hcv-workspace-chat')
+      chatWorkspace = workspace
+    }
+    workspace?.toggleAttribute('data-hcv-workspace-chat',
+      Boolean(workspace.querySelector('[data-workspace-chat-layer]:not([data-pane-hidden])')))
     const targets = [...new Set([content, group, workspace].filter(Boolean))]
     if (targets.length !== anchors.length || targets.some((node, index) => node !== anchors[index])) {
       resize.disconnect()
@@ -925,6 +957,7 @@ function registerSidebar(ctx, active, recentRows, projectRows) {
     })
   })
   ctx.i18n.onLocaleChange(() => {
+    header?.localize()
     mounted?.localize()
     flatList.localize()
     schedule()
@@ -938,20 +971,25 @@ function registerSidebar(ctx, active, recentRows, projectRows) {
     if (records.some(({ target }) => target.parentElement?.closest('[data-hcv-native-project-action], .hover-marquee-inner'))) schedule()
   })
   const root = document.documentElement
-  const mounts = `${sideSelector}, [data-tree-group], [data-tree-tab="sessions"], [data-persistent-terminal], [data-chat-surface]`
-  const visibility = new Set(['data-window-top', 'inert', 'hidden', 'data-pane-hidden'])
+  const mounts = `${sideSelector}, [data-tree-group], [data-tree-tab], [data-persistent-terminal], [data-chat-surface], [data-zone-tabstrip]`
+  const visibility = new Set(['inert', 'hidden', 'data-pane-hidden'])
+  const layoutChanged = () => {
+    sessionTabs.refresh()
+    measureAndSync()
+  }
   const observer = new MutationObserver(records => {
     const enabled = root.matches(active)
     let needsSync = false
     for (const record of records) {
       const { target, type, attributeName } = record
-      if (target === root) return measureAndSync()
+      if (target === root) return layoutChanged()
       if (!enabled || !(target instanceof Element)) continue
       if (type === 'attributes') {
-        if (visibility.has(attributeName) && anchors.some(node => target.contains(node))) return measureAndSync()
+        if (attributeName === 'data-window-top' ||
+            (visibility.has(attributeName) && anchors.some(node => target.contains(node)))) return layoutChanged()
       } else if (target.matches('[data-tree-split]') ||
           (!target.closest('[data-chat-surface], [data-catalog-results]') && movedElementMatches(record, mounts))) {
-        return measureAndSync()
+        return layoutChanged()
       }
       if (needsSync) continue
       needsSync = Boolean(target.closest(sideSelector) || header?.group.contains(target) ||
@@ -978,6 +1016,8 @@ function registerSidebar(ctx, active, recentRows, projectRows) {
     wide.removeEventListener('change', measureAndSync)
     contrast.removeEventListener('change', measureAndSync)
     window.removeEventListener('resize', measureAndSync)
+    sidebarTrack?.removeAttribute('data-hcv-sidebar-track')
+    chatWorkspace?.removeAttribute('data-hcv-workspace-chat')
     setToolbarOffset(0)
     if (queued !== undefined) cancelAnimationFrame(queued)
     if (activityFrame) cancelAnimationFrame(activityFrame)
@@ -992,7 +1032,7 @@ function registerSidebar(ctx, active, recentRows, projectRows) {
   schedule()
 }
 
-export function registerWorkspaceChrome(ctx, themeName) {
+export function registerWorkspaceChrome(ctx, themeName, sessionTabs) {
   ctx.i18n.register(sidebarCopy)
   registerChatPreviewMarker(ctx)
   const active = `html[data-hermes-codex-visual][data-hermes-theme="${themeName}"]`
@@ -1006,14 +1046,14 @@ export function registerWorkspaceChrome(ctx, themeName) {
   const shell = `${active}[data-hcv-window-chrome]`
   const workspace = '[data-tree-group="grp-main"][data-window-top]:not([data-pane-host])'
   const side = `${shell} [data-hcv-sidebar-shell]`
-  const sidebarTrack = `${active} [data-tree-split].flex-row > div[style*="min-width: 237px"]:has(> [data-tree-group="grp-sessions"]:not([data-pane-host]))`
+  const sidebarTrack = `${active} [data-tree-split].flex-row > div[data-hcv-sidebar-track][style*="min-width: 237px"]`
   const sidebarStrip = `${active} :is([data-hcv-sidebar-shell] > [data-panel-header] [data-zone-tabstrip], [data-zone-tabstrip="grp-sessions"])`
   const sidebarTab = `${sidebarStrip} > [role="tablist"] > [role="tab"]:has(> .pane-tab-content)`
-  const sidebarTerminal = `${active}:has([data-hcv-sidebar-shell] > [data-panel-header] ${selectedTerminal}) [data-persistent-terminal]`
+  const sidebarTerminal = `${active} [data-persistent-terminal][data-hcv-sidebar-terminal]`
   const sidebarRow = `${active} ${sideSelector} [data-sessions-mode] .row-hover:not([class~="group/workspace"])`
   const flat = `${active} ${sideSelector} [data-sessions-mode="flat"]`
   const rowMore = '[data-row-actions] > button[aria-haspopup="menu"]:has(> .codicon-kebab-vertical)'
-  const recentsButton = '[data-hcv-recents-actions] button, [data-hcv-recents-menu] button, [data-hcv-recents-fallback] button'
+  const recentsControls = '[data-hcv-recents-actions], [data-hcv-recents-menu], [data-hcv-recents-fallback]'
   const recentToggle = '[data-hcv-recents-toggle]'
   const caret = '[data-hcv-icon="sidebarDisclosure"]'
   const flatRecent = '[data-hcv-flat-recent]'
@@ -1021,7 +1061,7 @@ export function registerWorkspaceChrome(ctx, themeName) {
   const flatGroup = `${flat} [data-slot="sidebar-group"]`
   const flatOpenGroup = `${flatGroup}:has(> [data-slot="sidebar-group-content"])`
   const neutralHeadings = `${side} :is([data-hcv-recents-toggle], [data-hcv-show-projects], [data-hcv-flat-recent])`
-  const chromeButton = `${shell} :is([data-hcv-history] button, [data-hcv-sidebar-bar] button, ${recentsButton})`
+  const chromeButton = `${shell} :is([data-hcv-history], [data-hcv-sidebar-bar], ${recentsControls}) button`
   const windowBar = `${shell} [data-hcv-window-menu]`
   const windowButton = `${windowBar} [data-hcv-menu-button]`
   const windowPopup = `${shell} [data-slot="dropdown-menu-content"][data-hcv-window-menu-content]`
@@ -1039,52 +1079,6 @@ export function registerWorkspaceChrome(ctx, themeName) {
   ${sidebarTrack} { min-width: 222px !important; }
   ${projectSidebarStyles(active)}
   ${chatPreviewStyles(active)}
-  ${sidebarCronStyles(active)}
-  ${flat} [data-hcv-flat-list] { display: contents; }
-  ${flat} [data-hcv-flat-list]:has(> [data-slot="sidebar-group"]) + [data-slot="sidebar-group"] { display: none; }
-  ${flat} ${flatRecent} { flex: 1 1 0; align-self: stretch; }
-  ${codexIconRules(`${flat} ${flatCaret}`, 'sidebarDisclosure')}
-  ${flat} ${flatCaret} { rotate: -90deg; opacity: 1; }
-  ${flatOpenGroup} ${flatCaret} { rotate: none; opacity: 0; }
-  ${flatOpenGroup}:hover ${flatCaret}, ${flatOpenGroup} ${flatRecent}:focus-visible > .codicon-chevron-right { opacity: 1; }
-  ${flat} [data-hcv-flat-recent] > span:has(> .dither) { display: none; }
-  ${flat} [data-hcv-flat-recent]::before {
-    content: attr(data-hcv-flat-recent);
-    padding-inline-start: 8px;
-    font: 500 13px/18px var(--hcv-ui-font);
-  }
-  ${sidebarStrip} > [role="tablist"] { gap: 2px; align-items: center; }
-  ${sidebarStrip} > button { margin-inline: 1px; }
-  ${sidebarTab} {
-    block-size: 28px;
-    min-block-size: 28px;
-    max-block-size: 28px;
-    margin-inline: 0;
-    padding-inline: 7px;
-  }
-  ${sidebarTab} > .pane-tab-content,
-  ${sidebarTab} > .pane-tab-content > :has(> .truncate) { margin-inline: 0; padding-inline: 0; }
-  ${sidebarTab} .pane-tab-content .truncate { font-size: 12px; line-height: 16px; }
-  ${sidebarTab}[data-closeable] { --pane-tab-close-width: 16px; padding-inline-end: 17px; }
-  ${sidebarTab}[data-closeable]:hover > .pane-tab-content { mask-image: none; }
-  ${sidebarTerminal} > [data-terminal] { padding-block-start: 8px; padding-inline-start: 10px; }
-  ${sidebarTerminal} > [data-hcv-terminal-empty] {
-    display: grid;
-    justify-items: start;
-    gap: 6px;
-    padding: 12px 14px;
-    color: var(--hcv-muted);
-    font: 400 12px/18px var(--hcv-ui-font);
-  }
-  ${sidebarTerminal} > [data-hcv-terminal-empty] > p:first-child { color: var(--hcv-text); font-weight: 600; }
-  ${sidebarTerminal} > [data-hcv-terminal-empty] kbd {
-    padding-inline: 5px;
-    border-radius: 5px;
-    background: var(--hcv-hover);
-    color: var(--hcv-text);
-  }
-  ${sidebarTerminal} > [data-hcv-terminal-empty] kbd:empty,
-  ${sidebarTerminal}:has(> [data-terminal]) > [data-hcv-terminal-empty] { display: none; }
   ${sidebarRow} ${rowMore} {
     inline-size: 24px;
     block-size: 24px;
@@ -1124,8 +1118,9 @@ export function registerWorkspaceChrome(ctx, themeName) {
     box-shadow: inset 0 0 0 0.5px light-dark(rgb(26 28 31 / 8%), rgb(255 255 255 / 8%));
     pointer-events: none;
   }
-  /* The frame draws this seam at rest. The resize handle keeps its hover and hit area. */
-  ${shell} [data-tree-split].flex-row > div:has(> ${workspace}) > [role="separator"]:not(:hover) > span:first-child {
+  /* TreeSplit renders the sash directly before its group. Only the handle
+     needs a sibling check, not the track containing the whole transcript. */
+  ${shell} [data-tree-split].flex-row > div > [role="separator"]:not(:hover):has(+ ${workspace}) > span:first-child {
     opacity: 0;
   }
   ${shell} [data-titlebar-cluster="left"] {
@@ -1147,7 +1142,7 @@ export function registerWorkspaceChrome(ctx, themeName) {
     cursor: pointer;
     -webkit-app-region: no-drag;
   }
-  ${shell} :is([data-hcv-history] button, [data-hcv-sidebar-bar] button) {
+  ${shell} :is([data-hcv-history], [data-hcv-sidebar-bar]) button {
     inline-size: 28px;
     block-size: 28px;
     justify-content: center;
@@ -1199,58 +1194,12 @@ export function registerWorkspaceChrome(ctx, themeName) {
   ${shell}[data-hcv-window-menu-open] :is([class~="[-webkit-app-region:drag]"], [data-window-drag-handle]) {
     -webkit-app-region: no-drag;
   }
-  ${windowPopup}[data-state] {
-    --hcv-window-max: min(calc(100vw - 16px), var(--radix-dropdown-menu-content-available-width, 100vw));
-    display: flex;
-    flex-direction: column;
-    min-inline-size: min(220px, var(--hcv-window-max));
-    max-inline-size: var(--hcv-window-max);
-    max-block-size: calc(100vh - 12px);
-    padding: 4px 0;
-    border: 0;
-    border-radius: 6px;
-    background: light-dark(#f8f8f9, #1f1f1f);
-    color: var(--hcv-window-text);
-    box-shadow: 0 4px 12px #0000006b;
-    font: 400 12px/18px ${codex.font};
-    animation: none;
-    user-select: none;
-  }
-  ${windowPopup}[data-hcv-window-menu-content="view"] { min-inline-size: min(300px, var(--hcv-window-max)); }
-  ${windowItem} {
-    flex: none;
-    min-block-size: 28px;
-    margin-inline: 4px;
-    padding: 5px 16px;
-    gap: 8px;
-    border-radius: 6px;
-    color: inherit;
-    font: inherit;
-    outline: none;
-    box-shadow: none;
-  }
-  ${windowItem}::before { content: none; }
-  ${windowItem}:is(:hover, :focus, [data-highlighted]):not([data-disabled]) {
-    background: var(--hcv-window-row-hover);
-    color: inherit;
-  }
-  ${windowItem}[data-disabled] { opacity: .6; }
-  ${windowItem} [data-hcv-window-menu-label] { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  ${windowItem} [data-hcv-window-menu-shortcut] { flex: none; color: color-mix(in srgb, var(--hcv-window-text) 75%, transparent); }
-  ${windowItem} [data-hcv-window-menu-shortcut]:empty { display: none; }
-  ${windowPopup} > [role="separator"] {
-    flex: none;
-    block-size: .5px;
-    margin: 8px 0;
-    background: var(--hcv-window-divider);
-  }
   @supports (corner-shape: superellipse(1.5)) {
     ${windowButton} { border-radius: 10px; corner-shape: superellipse(1.5); }
-    ${windowPopup}[data-state], ${windowItem} { border-radius: 7.5px; }
   }
 
   ${shell} ${workspace} > [data-panel-header]:has([data-zone-tabstrip]),
-  ${shell} ${workspace}:has([data-workspace-chat-layer]:not([data-pane-hidden])) > [data-panel-header] {
+  ${shell} ${workspace}[data-hcv-workspace-chat] > [data-panel-header] {
     block-size: 48px !important;
     align-items: center;
     background: var(--hcv-chat);
@@ -1258,6 +1207,12 @@ export function registerWorkspaceChrome(ctx, themeName) {
   }
   ${shell} [data-tree-group="grp-main"] > [data-panel-header]:has([data-zone-tabstrip]) > [style*="--panel-titlebar-left"] {
     inline-size: 0 !important;
+  }
+  /* Hermes writes the cluster widths on the group for the two header
+     spacers. Keep changes out of the transcript and its parked panes. */
+  ${shell} ${workspace} > [data-zone-body="grp-main"] {
+    --panel-titlebar-left: initial;
+    --panel-titlebar-right: initial;
   }
   ${shell} [data-tree-group="grp-main"] [data-zone-tabstrip] {
     position: static;
@@ -1312,21 +1267,6 @@ export function registerWorkspaceChrome(ctx, themeName) {
   ${side} [data-hcv-sidebar-bar] button[hidden] { display: none; }
   ${side} [data-hcv-search-toggle][aria-expanded="true"] { background: var(--hcv-hover); }
   ${side} [data-hcv-search-field]:not([data-hcv-search-open]) { display: none; }
-  ${side} [data-hcv-search-field] {
-    order: -1;
-    padding: 0 0 8px;
-  }
-  ${side} [data-hcv-search-field] > div {
-    display: flex;
-    inline-size: 100%;
-    padding-inline: 8px;
-    border: 1px solid var(--hcv-stroke);
-    border-radius: 8px;
-    background: var(--hcv-menu);
-    opacity: 1;
-  }
-  ${side} [data-hcv-search-field] > div:focus-within { border-color: var(--hcv-focus); }
-  ${side} [data-hcv-search-field] input { font-size: 13px; }
   ${side} [data-slot="sidebar-content"] > [data-slot="sidebar-group"]:has([data-slot="sidebar-menu"]) {
     padding-block: 2px 10px;
   }
@@ -1370,7 +1310,7 @@ export function registerWorkspaceChrome(ctx, themeName) {
   ${codexIconRules(`${side} [data-sessions-project]:not([data-sessions-mode]) .codicon-home`, 'home')}
   ${side} [data-hcv-recents] { margin-block: 12px 5px; }
   ${side} [data-hcv-recents-header] { display: flex; align-items: center; justify-content: space-between; padding-inline: 0 4px; min-block-size: 32px; }
-  ${side} :is(${recentsButton}) { min-block-size: 30px; gap: 5px; padding-inline: 8px; font-size: 13px; }
+  ${side} :is(${recentsControls}) button { min-block-size: 30px; gap: 5px; padding-inline: 8px; font-size: 13px; }
   ${side} :is([data-hcv-recents-toggle], [data-hcv-show-projects]) {
     display: flex;
     align-items: center;
@@ -1396,23 +1336,11 @@ export function registerWorkspaceChrome(ctx, themeName) {
   ${side} [data-hcv-recents-actions] [data-hcv-icon] { inline-size: 14px; block-size: 14px; }
   ${side} [data-hcv-recents-body] { display: grid; grid-template-rows: 0fr; opacity: 0; }
   ${side} [data-hcv-recents-open] [data-hcv-recents-body] { grid-template-rows: 1fr; opacity: 1; }
-  ${side} [data-hcv-recents-menu] {
-    position: fixed; inset: auto; margin: 0; padding: 4px; inline-size: 210px;
-    border: 0; border-radius: var(--hcv-dropdown-radius); corner-shape: superellipse(1.5);
-    background: var(--hcv-dropdown-background); color: var(--hcv-dropdown-text);
-    box-shadow: var(--hcv-dropdown-shadow);
-    opacity: 0; scale: .95; pointer-events: none; transform-origin: top left;
-  }
-  ${side} [data-hcv-recents-menu]:popover-open { opacity: 1; scale: 1; pointer-events: auto; }
-  ${side} [data-hcv-recents-menu] button {
-    inline-size: 100%; color: inherit; text-align: start;
-    border-radius: var(--hcv-dropdown-row-radius); corner-shape: superellipse(1.5);
-  }
   @media (any-hover: none) {
     ${side} [data-hcv-recents-actions] { opacity: 1; pointer-events: auto; }
   }
   @media (prefers-reduced-motion: no-preference) {
-    ${side} ${recentToggle} ${caret}, ${flat} ${flatCaret} { transition: opacity 150ms var(--hcv-enter), rotate 150ms var(--hcv-enter); }
+    ${side} ${recentToggle} ${caret} { transition: opacity 150ms var(--hcv-enter), rotate 150ms var(--hcv-enter); }
     ${side} [data-hcv-recents-actions] { transition: opacity 150ms var(--hcv-ease); }
     ${side} [data-hcv-recents-body] {
       transition: grid-template-rows ${codex.disclosure.heightTime}ms ${codex.disclosure.ease}, opacity ${codex.disclosure.exitTime}ms ${codex.disclosure.ease};
@@ -1421,13 +1349,6 @@ export function registerWorkspaceChrome(ctx, themeName) {
       transition-delay: 0ms, ${codex.disclosure.enterDelay}ms;
       transition-duration: ${codex.disclosure.heightTime}ms, ${codex.disclosure.enterTime}ms;
     }
-    ${side} [data-hcv-recents-menu] {
-      transition: opacity 100ms var(--hcv-exit), scale 100ms var(--hcv-exit), display 100ms allow-discrete, overlay 100ms allow-discrete;
-    }
-    ${side} [data-hcv-recents-menu]:popover-open {
-      transition: opacity 150ms var(--hcv-enter), scale 150ms var(--hcv-enter), display 150ms allow-discrete, overlay 150ms allow-discrete;
-    }
-    @starting-style { ${side} [data-hcv-recents-menu]:popover-open { opacity: 0; scale: .95; } }
   }
   ${side} :is([data-hcv-recents-list], [data-hcv-recents-fallback]) { min-block-size: 0; overflow: hidden; padding-inline: 5px; font-size: 12px; }
   ${side} [data-hcv-recents-list] > [data-slot="sidebar-group"] { padding: 0; }
@@ -1445,6 +1366,172 @@ export function registerWorkspaceChrome(ctx, themeName) {
 }
 `
   mountStyle(ctx, stylesheet)
-  ctx.register({ id: 'window-menu', area: TITLEBAR_AREAS.left, render: () => h(WindowChrome, { themeName, recentRows, projectRows }) })
-  registerSidebar(ctx, active, recentRows, projectRows)
+  mountCSS(ctx, 'data-hcv-sidebar-cron-styles', `
+@media (forced-colors: none) {
+  ${sidebarCronStyles(active)}
+}
+`, { surface: '[data-hcv-cron-sidebar]', retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-sidebar-cron-native-styles', `
+@media (forced-colors: none) {
+  ${sidebarCronNativeStyles(active)}
+}
+`, { surface: '[data-hcv-cron-native]', retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-sidebar-flat-styles', `
+@media (forced-colors: none) {
+  ${flat} [data-hcv-flat-list] { display: contents; }
+  ${flat} [data-hcv-flat-list]:has(> [data-slot="sidebar-group"]) + [data-slot="sidebar-group"] { display: none; }
+  ${flat} ${flatRecent} { flex: 1 1 0; align-self: stretch; }
+  ${codexIconRules(`${flat} ${flatCaret}`, 'sidebarDisclosure')}
+  ${flat} ${flatCaret} { rotate: -90deg; opacity: 1; }
+  ${flatOpenGroup} ${flatCaret} { rotate: none; opacity: 0; }
+  ${flatOpenGroup}:hover ${flatCaret}, ${flatOpenGroup} ${flatRecent}:focus-visible > .codicon-chevron-right { opacity: 1; }
+  ${flat} [data-hcv-flat-recent] > span:has(> .dither) { display: none; }
+  ${flat} [data-hcv-flat-recent]::before {
+    content: attr(data-hcv-flat-recent);
+    padding-inline-start: 8px;
+    font: 500 13px/18px var(--hcv-ui-font);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    ${flat} ${flatCaret} { transition: opacity 150ms var(--hcv-enter), rotate 150ms var(--hcv-enter); }
+  }
+}
+`, { surface: '[data-sessions-mode="flat"]', retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-sidebar-strip-styles', `
+@media (forced-colors: none) {
+  ${sidebarStrip} > [role="tablist"] { gap: 2px; align-items: center; }
+  ${sidebarStrip} > button { margin-inline: 1px; }
+  ${sidebarTab} {
+    block-size: 28px;
+    min-block-size: 28px;
+    max-block-size: 28px;
+    margin-inline: 0;
+    padding-inline: 7px;
+  }
+  ${sidebarTab} > .pane-tab-content,
+  ${sidebarTab} > .pane-tab-content > :has(> .truncate) { margin-inline: 0; padding-inline: 0; }
+  ${sidebarTab} .pane-tab-content .truncate { font-size: 12px; line-height: 16px; }
+  ${sidebarTab}[data-closeable] { --pane-tab-close-width: 16px; padding-inline-end: 17px; }
+  ${sidebarTab}[data-closeable]:hover > .pane-tab-content { mask-image: none; }
+}
+`, { surface: '[data-hcv-sidebar-shell] > [data-panel-header] [data-zone-tabstrip], [data-zone-tabstrip="grp-sessions"]', retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-sidebar-terminal-styles', `
+@media (forced-colors: none) {
+  ${sidebarTerminal} > [data-terminal] { padding-block-start: 8px; padding-inline-start: 10px; }
+  ${sidebarTerminal} > [data-hcv-terminal-empty] {
+    display: grid;
+    justify-items: start;
+    gap: 6px;
+    padding: 12px 14px;
+    color: var(--hcv-muted);
+    font: 400 12px/18px var(--hcv-ui-font);
+  }
+  ${sidebarTerminal} > [data-hcv-terminal-empty] > p:first-child { color: var(--hcv-text); font-weight: 600; }
+  ${sidebarTerminal} > [data-hcv-terminal-empty] kbd {
+    padding-inline: 5px;
+    border-radius: 5px;
+    background: var(--hcv-hover);
+    color: var(--hcv-text);
+  }
+  ${sidebarTerminal} > [data-hcv-terminal-empty] kbd:empty,
+  ${sidebarTerminal}:has(> [data-terminal]) > [data-hcv-terminal-empty] { display: none; }
+}
+`, { surface: '[data-persistent-terminal][data-hcv-sidebar-terminal]', retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-window-menu-popup-styles', `
+@media (forced-colors: none) and (min-width: 800px) and (min-height: 480px) {
+  ${windowPopup}[data-state] {
+    --hcv-window-max: min(calc(100vw - 16px), var(--radix-dropdown-menu-content-available-width, 100vw));
+    display: flex;
+    flex-direction: column;
+    min-inline-size: min(220px, var(--hcv-window-max));
+    max-inline-size: var(--hcv-window-max);
+    max-block-size: calc(100vh - 12px);
+    padding: 4px 0;
+    border: 0;
+    border-radius: 6px;
+    background: light-dark(#f8f8f9, #1f1f1f);
+    color: var(--hcv-window-text);
+    box-shadow: 0 4px 12px #0000006b;
+    font: 400 12px/18px ${codex.font};
+    animation: none;
+    user-select: none;
+  }
+  ${windowPopup}[data-hcv-window-menu-content="view"] { min-inline-size: min(300px, var(--hcv-window-max)); }
+  ${windowItem} {
+    flex: none;
+    min-block-size: 28px;
+    margin-inline: 4px;
+    padding: 5px 16px;
+    gap: 8px;
+    border-radius: 6px;
+    color: inherit;
+    font: inherit;
+    outline: none;
+    box-shadow: none;
+  }
+  ${windowItem}::before { content: none; }
+  ${windowItem}:is(:hover, :focus, [data-highlighted]):not([data-disabled]) {
+    background: var(--hcv-window-row-hover);
+    color: inherit;
+  }
+  ${windowItem}[data-disabled] { opacity: .6; }
+  ${windowItem} [data-hcv-window-menu-label] { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  ${windowItem} [data-hcv-window-menu-shortcut] { flex: none; color: color-mix(in srgb, var(--hcv-window-text) 75%, transparent); }
+  ${windowItem} [data-hcv-window-menu-shortcut]:empty { display: none; }
+  ${windowPopup} > [role="separator"] {
+    flex: none;
+    block-size: .5px;
+    margin: 8px 0;
+    background: var(--hcv-window-divider);
+  }
+  @supports (corner-shape: superellipse(1.5)) {
+    ${windowPopup}[data-state], ${windowItem} { border-radius: 7.5px; }
+  }
+}
+`, { surface: '[data-hcv-window-menu-content]', retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-sidebar-search-styles', `
+@media (forced-colors: none) and (min-width: 800px) and (min-height: 480px) {
+  ${side} [data-hcv-search-field] {
+    order: -1;
+    padding: 0 0 8px;
+  }
+  ${side} [data-hcv-search-field] > div {
+    display: flex;
+    inline-size: 100%;
+    padding-inline: 8px;
+    border: 1px solid var(--hcv-stroke);
+    border-radius: 8px;
+    background: var(--hcv-menu);
+    opacity: 1;
+  }
+  ${side} [data-hcv-search-field] > div:focus-within { border-color: var(--hcv-focus); }
+  ${side} [data-hcv-search-field] input { font-size: 13px; }
+}
+`, { surface: '[data-hcv-search-open]', retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-recents-menu-styles', `
+@media (forced-colors: none) and (min-width: 800px) and (min-height: 480px) {
+  ${side} [data-hcv-recents-menu] {
+    position: fixed; inset: auto; margin: 0; padding: 4px; inline-size: 210px;
+    border: 0; border-radius: var(--hcv-dropdown-radius); corner-shape: superellipse(1.5);
+    background: var(--hcv-dropdown-background); color: var(--hcv-dropdown-text);
+    box-shadow: var(--hcv-dropdown-shadow);
+    opacity: 0; scale: .95; pointer-events: none; transform-origin: top left;
+  }
+  ${side} [data-hcv-recents-menu]:popover-open { opacity: 1; scale: 1; pointer-events: auto; }
+  ${side} [data-hcv-recents-menu] button {
+    inline-size: 100%; color: inherit; text-align: start;
+    border-radius: var(--hcv-dropdown-row-radius); corner-shape: superellipse(1.5);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    ${side} [data-hcv-recents-menu] {
+      transition: opacity 100ms var(--hcv-exit), scale 100ms var(--hcv-exit), display 100ms allow-discrete, overlay 100ms allow-discrete;
+    }
+    ${side} [data-hcv-recents-menu]:popover-open {
+      transition: opacity 150ms var(--hcv-enter), scale 150ms var(--hcv-enter), display 150ms allow-discrete, overlay 150ms allow-discrete;
+    }
+    @starting-style { ${side} [data-hcv-recents-menu]:popover-open { opacity: 0; scale: .95; } }
+  }
+}
+`, { surface: '[data-hcv-recents-menu]', retainAfterFirstUse: true })
+  ctx.register({ id: 'window-menu', area: TITLEBAR_AREAS.left, render: () => h(WindowChrome, { themeName, recentRows, projectRows, sessionTabs }) })
+  registerSidebar(ctx, active, recentRows, projectRows, sessionTabs)
 }

@@ -66,11 +66,18 @@ export async function verifyLocalEnvironment({ page, expect, screenshot, project
   await cleanup.fill(cleanupScript)
 
   await dialog.getByRole('button', { name: 'Добавить действие' }).click()
-  const action = dialog.locator('[data-hcv-env-action]')
+  const action = dialog.locator('[data-hcv-env-action]').first()
   await action.getByRole('textbox', { name: 'Имя', exact: true }).fill('Проверка окружения')
   await action.getByRole('textbox', { name: 'Сценарий действий' }).fill(actionScript)
   await action.getByRole('combobox', { name: 'Платформа' }).selectOption(process.platform)
   await action.getByRole('combobox', { name: 'Значок' }).selectOption('run')
+  await dialog.getByRole('button', { name: 'Добавить действие' }).click()
+  const failure = dialog.locator('[data-hcv-env-action]').last()
+  await failure.getByRole('textbox', { name: 'Имя', exact: true }).fill('Длинный вывод')
+  await failure.getByRole('textbox', { name: 'Сценарий действий' }).fill(process.platform === 'win32'
+    ? '1..100 | ForEach-Object { Write-Output "Line $_" }\nexit 7'
+    : 'i=1; while [ $i -le 100 ]; do echo "Line $i"; i=$((i+1)); done; exit 7')
+  await failure.getByRole('combobox', { name: 'Платформа' }).selectOption(process.platform)
   await expect(terminal).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Настроить проект' }).click()
   await expect(terminal.locator('[data-hcv-env-run-state]')).toHaveAttribute('data-hcv-env-run-state', 'done', { timeout: 20000 })
@@ -107,6 +114,29 @@ export async function verifyLocalEnvironment({ page, expect, screenshot, project
     await expect(terminal.locator('pre')).toContainText(output)
     await terminal.getByRole('button', { name: 'Закрыть', exact: true }).last().click()
   }
+
+  await page.getByRole('button', { name: 'Действия проекта', exact: true }).click()
+  await page.locator('[data-hcv-project-actions-menu]').getByRole('menuitem', { name: 'Длинный вывод', exact: true }).click()
+  await expect(terminal.locator('[data-hcv-env-run-state]')).toHaveAttribute('data-hcv-env-run-state', 'failed', { timeout: 20000 })
+  await expect(terminal.locator('pre')).toContainText('Line 100')
+  await page.setViewportSize({ width: 650, height: 720 })
+  const bounds = await terminal.evaluate(node => {
+    const pre = node.querySelector('pre')
+    const box = node.getBoundingClientRect()
+    pre.scrollTop = pre.scrollHeight
+    const style = getComputedStyle(pre)
+    return { max: style.maxBlockSize, overflow: style.overflowY, height: pre.clientHeight, top: pre.scrollTop,
+      inViewport: box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight }
+  })
+  console.log('Narrow terminal', JSON.stringify(bounds))
+  assert.equal(bounds.overflow, 'auto')
+  assert(bounds.height > 0 && bounds.height <= 380 && bounds.top > 0 && bounds.inViewport)
+  const closeResult = terminal.getByRole('button', { name: 'Закрыть', exact: true }).last()
+  await expect(closeResult).toBeInViewport()
+  await screenshot('environment-long-error.png', { clip: await terminal.boundingBox() })
+  await closeResult.click()
+  await expect(terminal).toHaveCount(0)
+  await page.setViewportSize(originalViewport)
 
   await openMenu()
   await menu.getByRole('menuitem', { name: 'Переместить в рабочее дерево', exact: true }).click()

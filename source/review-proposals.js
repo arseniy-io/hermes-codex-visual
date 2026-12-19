@@ -395,7 +395,7 @@ function readRow(row) {
 
 export function registerReviewProposals(ctx, active) {
   const root = document.documentElement
-  mountCSS(ctx, 'data-hcv-proposals-style', styles(active), chatStyles)
+  mountCSS(ctx, 'data-hcv-proposals-style', styles(active), { surface: '[data-hcv-proposals], [data-hcv-review-notice]', retainAfterFirstUse: true })
   const rows = new Map()
   const pending = new Set()
   const decisions = new Map()
@@ -416,7 +416,7 @@ export function registerReviewProposals(ctx, active) {
     const lang = locale()
     const scope = currentScope(row)
     const last = rows.get(row)
-    if (last?.output === notice.output && lang === last.lang && last.panel.isConnected &&
+    if (last?.output === notice.output && lang === last.lang && last.panel.parentElement === row &&
         ((!last.scope && !scope) || sameScope(last.scope, scope))) return
     clear(row)
     const panel = element('div')
@@ -426,7 +426,8 @@ export function registerReviewProposals(ctx, active) {
     for (const item of notice.items) {
       const key = scope && JSON.stringify([scope.connection, scope.profile, item.kind, item.id])
       panel.append(card(item, copy[lang], scope,
-        () => enabled() && panel.isConnected && sameScope(scope, currentScope(row)),
+        () => enabled() && panel.parentElement === row && sameScope(scope, currentScope(row)) &&
+          readRow(row)?.output === notice.output,
         key && decisions.get(key), action => {
           if (!key) return
           decisions.set(key, action)
@@ -449,8 +450,10 @@ export function registerReviewProposals(ctx, active) {
     const el = node instanceof Element ? node : node.parentElement
     if (!el || el.closest(stack)) return
     const row = el.closest(nativeRow)
-    if (row?.closest(surface)) pending.add(row)
-    for (const entry of el.querySelectorAll(nativeRow)) if (entry.closest(surface)) pending.add(entry)
+    if (row && (rows.has(row) || row.closest(surface))) pending.add(row)
+    if (node instanceof Element) {
+      for (const entry of node.querySelectorAll(nativeRow)) if (rows.has(entry) || entry.closest(surface)) pending.add(entry)
+    }
   }
 
   function schedule() {
@@ -458,11 +461,27 @@ export function registerReviewProposals(ctx, active) {
   }
 
   const observer = new MutationObserver(records => {
+    let removed = false
     for (const record of records) {
-      if (record.type === 'characterData') collect(record.target)
-      else for (const node of record.addedNodes) collect(node)
+      const target = record.target
+      if (record.type === 'attributes') {
+        // A kept-alive pane can become visible without a focus or text change.
+        for (const row of rows.keys()) if (target.contains(row)) pending.add(row)
+      } else if (record.type === 'characterData') collect(target)
+      else {
+        for (const node of record.addedNodes) collect(node)
+        if (!rows.size || !record.removedNodes.length) continue
+        removed = true
+        // Emptying native output emits no added nodes. Ignore our own panel
+        // edits, including a previous panel removed during a scope change.
+        const row = target.closest(nativeRow)
+        const last = rows.get(row)
+        if (last && !target.closest(stack) && [...record.removedNodes].some(node =>
+          node === last.panel || !node.matches?.(stack))) pending.add(row)
+      }
     }
-    if (pending.size || rows.size) schedule()
+    if (removed) for (const row of rows.keys()) if (!row.isConnected) pending.add(row)
+    if (pending.size) schedule()
   })
 
   function sync() {
@@ -473,7 +492,8 @@ export function registerReviewProposals(ctx, active) {
     if (enabled()) {
       collect(document.body)
       schedule()
-      observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true,
+        attributes: true, attributeFilter: ['hidden', 'data-pane-hidden'] })
     } else for (const row of rows.keys()) clear(row)
   }
 

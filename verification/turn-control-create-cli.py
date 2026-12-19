@@ -16,7 +16,7 @@ async def main():
     assert endpoint is not None,'Existing isolated owner is required'
     created=[]
     async with connect_gateway(endpoint) as client:
-        for title in ['Проверка CLI соседа','Проверка CLI дерева']:
+        for title in ['Проверка CLI соседа','Проверка CLI дерева','Проверка CLI остановок']:
             result=await client.rpc('session.create',_timeout=30,source='cli',provider='custom',
                 base_url=url.rstrip('/')+'/v1',api_key='e2e-mock-key',model='mock-model',cwd=workspace,title=title)
             sid=result.get('session_id') or result.get('ref',{}).get('session_id')

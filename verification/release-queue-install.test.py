@@ -5,7 +5,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
@@ -141,6 +141,22 @@ def child(root, stop_at):
             os._exit(99)
 
     fixture = Fixture(root, interrupt=interrupt)
+    if stop_at == "transaction_write":
+        import ctypes
+
+        transaction = install._windows_transaction
+
+        @contextmanager
+        def interrupted_transaction(path, *, commit):
+            with transaction(path, commit=commit) as stream:
+                yield stream
+                if commit:
+                    interrupt(stop_at)
+
+        with patch.object(install, "_copy_windows_permissions", side_effect=ctypes.WinError(1307)), \
+                patch.object(install, "_windows_transaction", interrupted_transaction):
+            fixture.apply()
+        return
     move = install._move
 
     def interrupted_move(source, target, *, replace):
@@ -375,6 +391,79 @@ class InstallTests(unittest.TestCase):
 
         self.assertEqual(f.apply()["status"], "committed")
         self.assertEqual(install._read_target(target), (f.candidate["a"], original[1]))
+
+    def owner_conflict(self, code=1307):
+        import ctypes
+
+        target = self.fixture.targets / "a"
+        # A distinct DACL exercises the real staging and comparison path.
+        # Simulate just the failed attempt to assign a different owner's SID.
+        subprocess.run(["icacls", str(target), "/grant", "*S-1-5-32-545:(R)"],
+                       check=True, capture_output=True)
+        return patch.object(install, "_copy_windows_permissions", side_effect=ctypes.WinError(code))
+
+    @unittest.skipUnless(os.name == "nt", "Windows file permissions")
+    def test_owner_conflict_keeps_identity_and_permissions_on_rollback_and_retry(self):
+        f = self.fixture
+        path = f.targets / "a"
+        with self.owner_conflict() as copy:
+            original = install._read_target(path)
+            identity = path.stat().st_ino
+            f.candidate["a"] = b"short"
+            f.changes[0]["after"] = f.candidate["a"]
+            f.maintenance.fail.add("new")
+            self.assert_status("rolled_back", f.apply)
+            self.assertTrue(copy.called)
+            self.assertEqual(install._read_target(path), original)
+            self.assertEqual(path.stat().st_ino, identity)
+            f.maintenance.fail.clear()
+            self.assertEqual(f.apply()["status"], "committed")
+            self.assertEqual(install._read_target(path), (b"short", original[1]))
+            self.assertEqual(path.stat().st_ino, identity)
+            self.assertFalse(list(f.targets.glob(".hcv-release-*")))
+
+    @unittest.skipUnless(os.name == "nt", "Windows file permissions")
+    def test_unavailable_transaction_blocks_before_maintenance(self):
+        f = self.fixture
+        with self.owner_conflict(), patch.object(install, "_windows_transaction", side_effect=OSError("unsupported")):
+            with self.assertRaisesRegex(install.InstallError, "1307.*a.*unsupported") as error:
+                f.apply()
+        self.assertEqual(error.exception.status, "blocked")
+        self.assertFalse(f.maintenance.events.exists())
+        self.assertEqual(f.files(), f.originals)
+        self.assertEqual(f.recover()["status"], "idle")
+        self.assertFalse(list(f.targets.glob(".hcv-release-*")))
+
+    @unittest.skipUnless(os.name == "nt", "Windows file permissions")
+    def test_access_denied_never_uses_owner_fallback(self):
+        f = self.fixture
+        with self.owner_conflict(5), patch.object(install, "_windows_transaction") as tx:
+            with self.assertRaises(install.InstallError):
+                f.apply()
+        tx.assert_not_called()
+        self.assertFalse(f.maintenance.events.exists())
+        self.assertEqual(f.files(), f.originals)
+
+    @unittest.skipUnless(os.name == "nt", "Windows transactions")
+    def test_transaction_rechecks_bytes_and_permissions_before_write(self):
+        path = self.fixture.targets / "a"
+        old, metadata = install._read_target(path)
+        for expected, checked in ((digest(b"foreign"), metadata), (digest(old), {})):
+            with self.assertRaises(install.InstallError) as error:
+                install._windows_update(path, expected, checked, b"")
+            self.assertEqual(error.exception.status, "foreign")
+            self.assertEqual(install._read_target(path), (old, metadata))
+        install._windows_update(path, digest(old), metadata, b"")
+        self.assertEqual(install._read_target(path), (b"", metadata))
+
+    @unittest.skipUnless(os.name == "nt", "Windows transactions")
+    def test_kill_during_uncommitted_transaction_leaves_original(self):
+        path = self.fixture.targets / "a"
+        with self.owner_conflict():
+            original = install._read_target(path)
+            self.kill_at("transaction_write")
+            self.assertEqual(self.fixture.recover()["status"], "rolled_back")
+        self.assertEqual(install._read_target(path), original)
 
     @unittest.skipUnless(os.name == "nt", "Windows alternate streams")
     def test_windows_refuses_named_data_stream_before_replacing_any_target(self):

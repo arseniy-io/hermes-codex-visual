@@ -23,13 +23,20 @@ class FocusGuardChecks(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def invoke(self, focus):
+    def invoke(self, focus, shell='pwsh'):
         env = dict(os.environ, LOCALAPPDATA=str(self.root))
         return subprocess.run(
-            ['pwsh', '-NoProfile', '-File', 'verification/run-local.ps1',
+            [shell, '-NoProfile', '-NonInteractive', '-File', 'verification/run-local.ps1',
              '-Focus', focus, '-Plugin', '.local/missing-plugin.js', '-EvidenceVersion', 'guardtest'],
             cwd=self.root, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=20,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
         )
+
+    @unittest.skipUnless(os.name == 'nt' and shutil.which('powershell.exe'), 'Windows PowerShell is unavailable')
+    def test_windows_powershell_cannot_skip_the_private_desktop(self):
+        result = self.invoke('session-navigation', 'powershell.exe')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('ScriptRequiresUnmatchedPSVersion', result.stderr)
 
     def test_misspelled_scenario_stops_before_plugin_lookup(self):
         result = self.invoke('activty-center')

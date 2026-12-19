@@ -166,3 +166,89 @@ test('status can reconcile a stale checkpoint from another window without repeat
   assert.equal(control.get(target).checkpoint, 'pause-2')
   assert.deepEqual([...saved.values()], ['pause-2'])
 })
+
+test('a late refresh cannot overwrite the continuation, in either response order', async () => {
+  for (const late of [false, true]) {
+    const status = deferred(), continuation = deferred()
+    let interrupts = 0
+    const { control } = make(async (_, method) => {
+      if (method === 'session.tree_status') return status.promise
+      if (method === 'session.continue_tree') return continuation.promise
+      interrupts++
+      return receipt('stopped')
+    })
+    await control.stop(target)
+    const refresh = control.refresh(target), resume = control.resume(target)
+    if (!late) {
+      status.resolve(receipt('stopped'))
+      await refresh
+      assert.equal(control.get(target).phase, 'resuming')
+    }
+    continuation.resolve(receipt('resumed'))
+    await resume
+    if (late) { status.resolve(receipt('stopped')); await refresh }
+    assert.equal(control.get(target), undefined)
+    await control.stop(target)
+    assert.equal(interrupts, 2)
+  }
+})
+
+test('idle reads do not persist empty receipts or retain chat objects across runtime rotation', async () => {
+  const values = new Map()
+  const storage = { get: key => values.get(key), set: (k, v) => values.set(k, v), remove: k => values.delete(k) }
+  const request = async (owner, method, params) => receipt(method === 'session.continue_tree' ? 'resumed' :
+    method === 'session.interrupt' || params.checkpoint_id ? 'stopped' : 'none', {
+      root_runtime_id: owner.runtimeId, root_stored_id: owner.storedId,
+    })
+  const first = createTurnControl({ storage, request })
+  for (let i = 0; i < 500; i++) {
+    const idle = { ...target, runtimeId: 'live-' + i }
+    await first.refresh(idle)
+    assert.equal(first.get(idle), undefined)
+  }
+  assert.equal(values.size, 0)
+  await first.stop(target)
+  first.dispose()
+  assert.deepEqual([...values.values()], ['pause-1'])
+  const next = createTurnControl({ storage, request })
+  await next.refresh({ ...target, runtimeId: 'new' })
+  await next.refresh(target)
+  assert.equal(next.get(target).phase, 'stopped')
+  await next.resume(target)
+  assert.equal(values.size, 0)
+})
+
+test('a server recovery receipt permits no automatic continuation', async () => {
+  const { control } = make(async () => receipt('recovery'))
+  await control.refresh(target)
+  assert.equal(control.get(target).phase, 'recovery')
+  await assert.rejects(control.resume(target), /No confirmed/)
+})
+
+test('an older initial status cannot resurrect a stop after refresh and resume return to idle', async () => {
+  for (const end of ['resume', 'invalidate', 'changed-error', 'stale-retry']) {
+    const late = deferred()
+    let reads = 0, interrupts = 0
+    const { control, saved } = make(async (owner, method) => {
+      if (method === 'session.tree_status') return ++reads === 1 ? late.promise : receipt('stopped')
+      if (method === 'session.continue_tree') return receipt('resumed')
+      interrupts++
+      return receipt('stopped', { checkpoint_id: 'pause-2' })
+    })
+    if (end === 'stale-retry') saved.set('turn-stop-checkpoint:' + JSON.stringify(['local', 'default', 'saved-root', 'live-root']), 'pause-1')
+    const older = control.refresh(target)
+    if (end === 'invalidate') control.invalidate(target)
+    else { await control.refresh(target); await control.resume(target) }
+    if (end === 'changed-error') late.reject(new Error('offline'))
+    else if (end === 'stale-retry') late.reject(new Error('stale_tree_checkpoint'))
+    else late.resolve(receipt('stopped'))
+    await older
+    assert.equal(control.get(target), undefined)
+    assert.equal([...saved.values()].some(Boolean), false)
+    assert.equal(reads, end === 'invalidate' ? 1 : 2)
+    await control.stop(target)
+    assert.equal(interrupts, 1)
+    assert.equal(control.get(target).checkpoint, 'pause-2')
+    control.dispose()
+  }
+})

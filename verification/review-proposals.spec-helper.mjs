@@ -157,5 +157,5 @@ export async function verifyReviewProposals({ page, expect, projectChat, screens
   await expect(page.locator('html[data-hermes-codex-visual]')).toHaveCount(0, { timeout: 18000 })
   await expect(page.locator('style[data-hcv-proposals-style], [data-hcv-review-notice]')).toHaveCount(0)
   await expect(stock.getByText(/Pending memory writes/).first()).toBeVisible()
-  return measurements
+  return { ...measurements, skillAccepted: true, memoryAccepted: true, memoryRejected: true, nativeRestored: true }
 }

@@ -4,6 +4,22 @@ import { antigravityCatalog, antigravityChoice, antigravityGroup, projectAntigra
 import { catalog } from './antigravity-menu.spec-helper.mjs'
 
 const groupCatalog = antigravityCatalog(catalog)
+
+test('two configured Neon IDs expand to the available Gemini families, using actual bridge IDs only', () => {
+  const rows = [...catalog.filter(({ id }) => !id.includes('argon')),
+    ...['low', 'medium', 'high', 'xhigh'].map(level => ({ id: 'gemini-helium-' + level, label: 'Gemini Helium (' + level + ')' }))]
+  const available = antigravityCatalog(rows)
+  const models = ['gemini-4-neon-medium', 'gemini-4-neon-high']
+  const bridge = { slug: 'custom:agy-gemini', models, featured_models: models }
+  const result = projectAntigravityProvider(bridge, available, { favorites: [], visible: [] })
+  assert.deepEqual(result.models, ['gemini-4-neon-medium', 'gemini-4-carbon-medium',
+    'gemini-4-hydrogen-medium', 'gemini-pro-orchestrator-neon', 'gemini-helium-medium'])
+  assert.deepEqual(result.featured_models, result.models)
+  for (const id of result.models) assert.ok(rows.some(row => row.id === id))
+  assert.equal(bridge.models.length, 2)
+  const other = antigravityCatalog(rows.filter(row => row.id.startsWith('claude-')))
+  assert.equal(projectAntigravityProvider(bridge, other, { favorites: [], visible: [] }), bridge)
+})
 const provider = { slug: 'antigravity-oauth', models: ['gemini-4-neon', 'claude-sonnet-5-5-low'],
   capabilities: { 'gemini-4-neon': { reasoning: true, fast: false } } }
 
@@ -46,7 +62,27 @@ test('the refreshed catalog can remove choices without inventing levels', () => 
   assert.deepEqual(reduced.byModel.get('gemini-4-neon').choices.map(choice => choice.effort), ['low', 'medium', 'high'])
   assert.deepEqual(reduced.byModel.get('gemini-pro-orchestrator').choices.map(choice => choice.planner), ['Neon', 'Carbon'])
   assert.equal(reduced.byModel.get('gemini-4-argon'), undefined)
+  for (const current of ['gemini-4-neon-xhigh', 'gemini-pro-orchestrator-argon']) {
+    const refreshed = projectAntigravityProvider(provider, reduced, { current, visible: [], favorites: [] })
+    const group = antigravityGroup(reduced, current)
+    assert.deepEqual(refreshed.models.filter(id => antigravityGroup(reduced, id) === group), [current])
+    assert.ok(!group.choices.some(choice => choice.id === current))
+    const inactive = projectAntigravityProvider(provider, reduced, { current: null, visible: [current], favorites: [current] })
+    assert.ok(!inactive.models.includes(current))
+  }
   assert.equal(antigravityGroup(reduced, 'gemini-pro-orchestrator-argon').key, 'gemini-pro-orchestrator')
+})
+
+test('never manufactures Gemini levels or routes unsupported levels via Flash aliases', () => {
+  const extra = ['gemini-4-neon-max', 'gemini-4-neon-minimal', 'gemini-3.8-flash-xhigh',
+    'gemini-3.1-pro-low', 'gemini-3.1-pro-medium', 'gemini-3.1-pro-high']
+  const result = antigravityCatalog([...catalog, ...extra.map(id => ({ id, label: id }))])
+  const levels = name => result.byModel.get(name).choices.map(row => row.effort)
+  assert.deepEqual(levels('gemini-4-neon'), ['low', 'medium', 'high', 'xhigh'])
+  assert.deepEqual(levels('gemini-4-carbon'), ['low', 'medium', 'high'])
+  assert.deepEqual(levels('gemini-3.8-flash'), ['low', 'medium', 'high'])
+  assert.deepEqual(levels('gemini-3.1-pro'), ['low', 'high'])
+  assert.equal(antigravityChoice(result.byModel.get('gemini-3.1-pro'), 'gemini-3.1-pro', 'medium').effort, 'high')
 })
 
 test('Gemini 4 reports the model variant selected, and Flash follows the effective legacy effort', () => {

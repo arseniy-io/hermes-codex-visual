@@ -398,7 +398,9 @@ function showFiles(state, card) {
     if (!files.previewLink) updateText(name, ru ? `Изменён ${basename}` : `Edited ${basename}`)
   } else {
     clearTurnFilePreview(files)
-    updateText(name, ru ? `Изменено ${format.format(count)} ${fileNoun(count)}` : `Edited ${format.format(count)} files`)
+    const noun = fileNoun(count)
+    const verb = ru ? noun === 'файл' ? 'Изменён' : 'Изменено' : 'Edited'
+    updateText(name, `${verb} ${format.format(count)} ${noun}`)
     syncTurnFilePreviewRows(files, previewRows, cwd, ru)
   }
   showNumbers(files.counts, plus, minus, format)
@@ -447,12 +449,13 @@ function synchronize(group, state, tail, ownPrompt, completedSeconds, textChange
   group.toggleAttribute(viewWorking, viewBusy && working)
   const justFinished = !working && state.wasWorking
   state.wasWorking = working && (tail || state.wasWorking)
-  const blocked = roots.some((root) => root.matches(actionable) || root.querySelector(actionable))
-  const final = roots.findLast((root) => [...root.querySelectorAll('[data-slot="aui_msg-actions"]')]
+  const canShowSummary = !working && !group.closest(`${turnPair}[data-hcv-turn-stopped]`) &&
+    !roots.some(root => root.matches(actionable) || root.querySelector(actionable))
+  const final = canShowSummary && roots.findLast(root => [...root.querySelectorAll('[data-slot="aui_msg-actions"]')]
     .some(actions => actions.closest(assistant) === root))
 
   let durationLabel = null
-  if (!working && !blocked && final && !group.closest(`${turnPair}[data-hcv-turn-stopped]`)) {
+  if (final) {
     durationLabel = final.querySelector(duration)
     const elapsed = formatDuration(durationSeconds(durationLabel?.textContent) ??
       completedSeconds ?? savedDuration(ownPrompt, renderedMessage(final)))
@@ -497,7 +500,7 @@ export function registerTurnExperience(ctx, active, stoppedTurns, history) {
     ${tailRoot} { position: relative; overflow: visible; }
     /* Keep the hover and keyboard actions inside the existing clearance. */
     ${tailRoot} > ${replyFooter}:has(> div:only-child) { position: absolute; inset-block-start: 100%; inset-inline: 0; }
-  `, chatStyles)
+  `, { surface: '[data-hcv-turn-stopped], [data-hcv-turn-stop-line], [data-slot="aui_assistant-message-stopped"]', retainParsed: true })
   const states = new Map()
   const stoppedPairs = new Map()
   const dirtyPairs = new Set()
@@ -554,7 +557,15 @@ export function registerTurnExperience(ctx, active, stoppedTurns, history) {
     if (text) lastBySession.set(prompt ? storedKey(event.session_id) : start.session, { text, seconds })
     if (durations.size > 200) durations.delete(durations.keys().next().value)
     if (lastBySession.size > 64) lastBySession.delete(lastBySession.keys().next().value)
-    queue()
+    // The new duration belongs to this prompt. Other panes and older replies
+    // have their own events; ambiguous or background completions still reconcile.
+    const pair = prompt?.closest(turnPair)
+    if (!pair) return queue()
+    dirtyPairs.add(pair)
+    for (const group of pair.querySelectorAll(response)) {
+      if (group.closest(turnPair) === pair) dirty.add(group)
+    }
+    schedule()
   })
 
   function remove(group, state) {
@@ -710,9 +721,15 @@ export function registerTurnExperience(ctx, active, stoppedTurns, history) {
         if (group) dirty.add(group)
         if (pair) dirtyPairs.add(pair)
       } else {
+        const streamingMarkdown = group && states.get(group)?.wasWorking && element.closest('.aui-md') &&
+          !element.closest(`${changes}, ${duration}`)
         for (const nodes of [addedNodes, removedNodes]) {
           for (const node of nodes) {
             if (node instanceof Element && !node.hasAttribute('data-hcv-generated')) {
+              // Plain Markdown is painted by Hermes. Only native controls can
+              // change the running turn's footer, stop line or file summary.
+              if (streamingMarkdown && !node.matches('[data-slot], [data-message-streaming]') &&
+                  !node.querySelector('[data-slot], [data-message-streaming]')) continue
               if ((node.matches(turnStructure) || node.querySelector(turnStructure)) &&
                   (nodes === removedNodes || !markAddedStructure(element, node))) return queue()
               if (group) dirty.add(group)

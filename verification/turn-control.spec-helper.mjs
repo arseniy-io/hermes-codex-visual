@@ -104,22 +104,49 @@ export async function verifyTurnControl({ page, expect, projectChat, projectFold
       ? chat().locator('[data-slot="aui_user-message-root"]').getByRole('button', { name: /^(Стоп|Остановить|Stop)$/ })
       : pause
     console.log('Pre-stop checkpoint', JSON.stringify(await rpc('session.tree_status')))
+    // A purely local entry has no serverStatus. Use the actual Desktop store.
+    const asset = await page.locator('script[type="module"][src$="/assets/index-CLq3AQVv.js"]').count()
+      ? 'connections-CwmASyGk.js' : 'connections-gJYeTOKX.js'
+    const queued = await page.evaluate(async asset => {
+      const sdk = window.__HERMES_PLUGIN_SDK__.host
+      const key = sdk.state.focusedStoredSessionId.get()
+      const queue = await import(new URL('./assets/' + asset, document.baseURI).href)
+      return { key, item: queue.Di(key, { text: 'HCV_LOCAL_HOLD', attachments: [] }) }
+    }, asset)
+    await expect(page.getByText('HCV_LOCAL_HOLD', { exact: true }).first()).toBeVisible()
+    const beforeStopCalls = readCalls()
     await stop.click()
+    await expect.poll(async () => (await rpc('session.tree_status')).state, { timeout: 60000 }).toBe('stopped')
+    await page.waitForTimeout(1400)
+    const heldEntry = remove => page.evaluate(async ({ key, item, remove, asset }) => {
+      const queue = await import(new URL('./assets/' + asset, document.baseURI).href)
+      const held = queue.Oi(key).some(entry => entry.id === item.id && !entry.serverStatus)
+      if (held && remove) queue.Fi(key, item.id)
+      return held
+    }, { ...queued, remove, asset })
+    const retained = await heldEntry(false)
+    console.log('Pause with local queue', JSON.stringify({ retained, calls: readCalls() - beforeStopCalls }))
+    assert.equal(retained, true)
+    assert.equal(readCalls(), beforeStopCalls)
     const assertStopped = async (prompt, commentary) => {
       const pair = chat().locator('[data-slot="aui_turn-pair"]')
         .filter({ has: page.locator('[data-slot="aui_user-message-root"]').getByText(prompt, { exact: true }) })
       const line = pair.locator('[data-hcv-turn-stop-line]')
       await expect(line).toHaveText(/Вы остановили выполнение через .+/, { timeout: 75000 })
       await expect(line.locator('time')).toHaveAttribute('datetime', /^PT\d+S$/)
-      const typography = await line.evaluate(node => {
-        const style = getComputedStyle(node)
-        return { border: style.borderInlineStartWidth, color: style.color,
-          timeColor: getComputedStyle(node.querySelector('time')).color,
-          size: style.fontSize, activitySize: style.getPropertyValue('--hcv-activity-font').trim() }
-      })
-      assert.equal(typography.border, '0px')
-      assert.equal(typography.color, typography.timeColor)
-      assert.equal(typography.size, typography.activitySize)
+      // A reload can briefly mount a stop row from the local history
+      // before React replaces it with the native conversation.
+      await expect(async () => {
+        const typography = await line.evaluate(node => {
+          const style = getComputedStyle(node)
+          return { border: style.borderInlineStartWidth, color: style.color,
+            timeColor: getComputedStyle(node.querySelector('time')).color,
+            size: style.fontSize, activitySize: style.getPropertyValue('--hcv-activity-font').trim() }
+        })
+        assert.equal(typography.border, '0px')
+        assert.equal(typography.color, typography.timeColor)
+        assert.equal(typography.size, typography.activitySize)
+      }).toPass({ timeout: 10000 })
       await expect(chat().locator('[data-hcv-turn-control-panel]:visible')).toHaveCount(0)
       await expect(pair.locator('[data-slot="aui_assistant-message-stopped"]:visible, [data-hcv-stop-diagnostic]:visible')).toHaveCount(0)
       await expect(pair.locator('[data-hcv-turn-folded], button[data-hcv-turn-line]')).toHaveCount(0)
@@ -221,12 +248,18 @@ export async function verifyTurnControl({ page, expect, projectChat, projectFold
     if (process.env.HCV_RESUME_AFTER_RELOAD === '1') {
       await page.setViewportSize({ width: 1440, height: 1000 })
       await page.reload()
+      console.log('Restoring paused turn after page reload')
       await expect(page.getByRole('button', { name: 'Бэкенд готов', exact: true })).toBeVisible({ timeout: 45000 })
       if (!await chat().count()) await projectChat('Проверка каталога').click({ modifiers: ['Control'], timeout: 30000 })
       assert.equal(await assertStopped('HCV_STOP_ROOT', 'Запускаю тестовую работу.'), initialElapsed)
       await expect(card).toHaveCount(1)
     }
 
+    const stillHeld = await heldEntry(true)
+    console.log('Queue before explicit resume', { stillHeld, calls: readCalls() - beforeStopCalls,
+      reload: process.env.HCV_RESUME_AFTER_RELOAD === '1' })
+    assert.equal(stillHeld, true)
+    assert.equal(readCalls(), beforeStopCalls)
     const play = composerAction('resume')
     await expect(play).toHaveAccessibleName('Возобновить')
     await expect(play.locator('path')).toHaveAttribute('d', 'M6 14.7227V5.27693C6 4.29057 7.08894 3.6928 7.9211 4.22235L15.3428 8.94526C16.1147 9.43645 16.1147 10.5632 15.3428 11.0544L7.92109 15.7773C7.08894 16.3069 6 15.7091 6 14.7227Z')
@@ -267,6 +300,16 @@ export async function verifyTurnControl({ page, expect, projectChat, projectFold
     await expect(englishNotices()).toHaveCount(0)
     await screenshot('turn-continued-child-result.png', { animations: 'allow' })
 
+    // The delegate, tool results and continuation consume the first
+    // conversation's budget. Use a separate conversation for both
+    // remaining stops and the next user message.
+    const treeStop = chat().locator('[data-hcv-turn-stop-line]')
+    await expect(treeStop).toHaveCount(1)
+    await projectChat('Проверка остановок').click()
+    tiled = false
+    await expect.poll(() => page.evaluate(() => window.__HERMES_PLUGIN_SDK__.host.state.focusedStoredSessionId.get()))
+      .not.toBe(stopped.root_stored_id)
+    await expect(chat().locator('[data-slot="composer-surface"]')).toBeVisible()
     const composerStop = () => composerAction('pause')
     const waitForPrompt = async prompt => {
       const count = readCalls()
@@ -342,8 +385,16 @@ export async function verifyTurnControl({ page, expect, projectChat, projectFold
       .and(page.locator(':visible'))).toHaveCount(0)
     await waitForPrompt('HCV_STOP_NEXT')
     await expect(chat().getByText('HCV_NEW_REPLY', { exact: true })).toBeVisible({ timeout: 20000 })
-    await expect(chat().locator('[data-hcv-turn-stop-line]')).toHaveCount(3)
-    return { before, stopped, resumed, neighborPreserved: true, singleStop: true, cardPreserved: true,
+    await expect(chat().locator('[data-hcv-turn-stop-line]')).toHaveCount(2)
+    // An ordinary sidebar switch replaces the split view. Reopen the
+    // stopped conversation and check its actual owner before counting.
+    await projectChat('Проверка каталога').click()
+    await expect.poll(() => page.evaluate(() => window.__HERMES_PLUGIN_SDK__.host.state.focusedStoredSessionId.get()),
+      { timeout: 30000 }).toBe(stopped.root_stored_id)
+    const previous = page.locator('[data-chat-surface]:visible').filter({ hasText: 'HCV_STOP_ROOT' })
+    await expect(previous).toHaveCount(1, { timeout: 30000 })
+    await expect(previous.locator('[data-hcv-turn-stop-line]')).toHaveCount(1, { timeout: 30000 })
+    return { before, stopped, resumed, localQueuePreserved: retained, neighborPreserved: true, singleStop: true, cardPreserved: true,
       resumedAfterReload: process.env.HCV_RESUME_AFTER_RELOAD === '1', pausedCalls, gap, liveNotices, wireCompletions,
       presentation: { initialElapsed, emptyElapsed, commandElapsed, commandGap } }
   } finally {

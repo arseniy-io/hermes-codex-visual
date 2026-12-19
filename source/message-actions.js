@@ -370,7 +370,7 @@ export function registerMessageActions(ctx, active, transcript, promptSelector) 
   const sheet = document.createElement('style')
   sheet.dataset.hcvMessageActionStyle = ''
   sheet.textContent = styles(active, transcript)
-  mountStyle(ctx, sheet, { surface: actionBar + ', ' + menuSelector })
+  mountStyle(ctx, sheet, { surface: actionBar, retainAfterFirstUse: true })
   const reconcileReplyTip = registerReplyCopyTip(ctx, active, transcript)
 
   const rows = new Map()

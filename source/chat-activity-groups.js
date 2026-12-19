@@ -22,6 +22,7 @@ const protectedContent = ':is([data-approval-activity-only], [data-approval-stac
 export function activityGroups(partsFor, setSite = () => {}, onNativeToggle = () => {},
   setLabel = (label, value) => { if (label.textContent !== value) label.textContent = value }) {
   const byResponse = new Map()
+  const hiddenOwners = new WeakMap()
   const groupPanels = new WeakMap()
   const repeatPanels = new Map()
 
@@ -55,7 +56,20 @@ export function activityGroups(partsFor, setSite = () => {}, onNativeToggle = ()
     toggleNative(button)
   }
 
+  // Hermes can recycle an assistant row after replacing all its tool nodes.
+  // Keep the row itself until it leaves the response or the group is removed.
+  function releaseOwners(response, detachedOnly = false) {
+    const hidden = hiddenOwners.get(response)
+    if (!hidden) return
+    for (const root of hidden) {
+      if (!detachedOnly || root.parentElement !== response || !root.matches(assistant)) root.removeAttribute(emptyActivityOwner)
+    }
+    hidden.clear()
+    return hidden
+  }
+
   function syncOwners(response) {
+    let hidden = releaseOwners(response, true)
     for (const root of response.children) {
       if (!root.matches(assistant)) continue
       const body = root.querySelector(`:scope > ${content}`)
@@ -63,7 +77,15 @@ export function activityGroups(partsFor, setSite = () => {}, onNativeToggle = ()
       const onlyClosed = children.length > 0 && children.every(node => node.getAttribute(activityMember) === 'closed')
       const extras = [...root.children].filter(node => node !== body)
       const onlyHiddenExtras = extras.every(node => node.matches('[hidden], [aria-hidden="true"]'))
-      root.toggleAttribute(emptyActivityOwner, onlyClosed && onlyHiddenExtras)
+      const empty = onlyClosed && onlyHiddenExtras
+      root.toggleAttribute(emptyActivityOwner, empty)
+      if (empty) {
+        if (!hidden) {
+          hidden = new Set()
+          hiddenOwners.set(response, hidden)
+        }
+        hidden.add(root)
+      }
     }
   }
 
@@ -173,15 +195,12 @@ export function activityGroups(partsFor, setSite = () => {}, onNativeToggle = ()
           const parts = partsFor(node)
           const descriptions = parts.map(describeActivity)
           if (node.matches('[aria-hidden="true"], [inert]')) continue
-          // Keep user decisions and standalone image rows in timeline order.
-          // Ordinary failures stay inside the action summary.
-          if (node.matches(protectedContent) || node.querySelector(protectedContent) ||
-            descriptions.some(item => item?.blocked) ||
-            (descriptions.length && descriptions.every(item => item?.kind === 'image'))) {
-            settle()
-          } else if (parts.length && descriptions.every(item => item && (!item.pending || running))) {
-            entries.push({ node, parts })
-          }
+          // A row left in Hermes's own presentation is a timeline boundary.
+          // Otherwise the summary above it also describes actions below it.
+          if (!parts.length || node.matches(protectedContent) || node.querySelector(protectedContent) ||
+            descriptions.some(item => !item || item.blocked || (item.pending && !running)) ||
+            descriptions.every(item => item.kind === 'image')) settle()
+          else entries.push({ node, parts })
           continue
         }
         // A blank streamed Markdown placeholder leaves the current run open.
@@ -322,6 +341,7 @@ export function activityGroups(partsFor, setSite = () => {}, onNativeToggle = ()
     for (const [response, states] of byResponse) {
       if (response.isConnected) continue
       for (const state of states) remove(state)
+      releaseOwners(response)
       byResponse.delete(response)
     }
   }
@@ -331,7 +351,7 @@ export function activityGroups(partsFor, setSite = () => {}, onNativeToggle = ()
     repeatPanels.clear()
     for (const [response, states] of byResponse) {
       for (const state of states) remove(state)
-      for (const root of response.querySelectorAll(`[${emptyActivityOwner}]`)) root.removeAttribute(emptyActivityOwner)
+      releaseOwners(response)
     }
     byResponse.clear()
   }

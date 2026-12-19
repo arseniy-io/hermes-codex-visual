@@ -4,7 +4,7 @@ import { codexIconStyle } from './codex-reference.js'
 import { agentDisplayName } from './agent-display-name.js'
 import { attachAgentTranscriptScroll } from './agent-transcript-scroll.js'
 import { AgentTranscript, agentTranscriptStyles } from './agent-transcript.js'
-import { agentModelDisplayName, agentReasoningEffortName, agentSessionMetadata, mergeAgentTranscript } from './agent-transcript-data.js'
+import { agentModelDisplayName, agentReasoningEffortName, agentSessionMetadata, agentTranscriptBlocks, mergeAgentTranscript } from './agent-transcript-data.js'
 import { readSavedTurnChanges, applySavedTurnChanges, openSavedTurnDiff, sameTurnHistoryOwner, notifySavedTurnOutcome } from './turn-history-client.js'
 import { uniqueTileRoute } from './tile-agent-scope.js'
 import { observeWindowVisibility } from './window-visibility.js'
@@ -105,20 +105,10 @@ function AgentGroup({ name, title, agents, limit, empty, copy, now, lang, dark, 
       h('button', { type: 'button', 'data-hcv-subagent-more': '', onClick: () => setExpanded(true) }, copy.more(agents.length - limit)))
 }
 
-function textFromContent(value) {
-  if (typeof value === 'string') return value.trim()
-  if (!Array.isArray(value)) return ''
-  return value.filter((part) => part?.type === 'text' && typeof part.text === 'string').map((part) => part.text).join('\n').trim()
-}
-
 function savedResponse(rows) {
-  return rows
-    .filter(message => message?.role === 'assistant' && !message.display_kind)
-    .map(message => ({
-      text: textFromContent(message.text ?? message.display_content ?? message.content),
-      timestamp: message.timestamp,
-    }))
-    .filter(message => message.text)
+  // Share the reader's visibility rules without parsing tool arguments and results a second time.
+  return agentTranscriptBlocks(rows, { assistantOnly: true })
+    .map(({ text, timestamp }) => ({ text: text.trim(), timestamp }))
 }
 
 function useChildResponse({ subagentId, childSession, status, model, effort }, scope, viewport, tileOwner, shown) {
@@ -144,6 +134,7 @@ function useChildResponse({ subagentId, childSession, status, model, effort }, s
     let viewportVisibility
     let complete = false
     let partial = false
+    let published
     let targetProfile = profile
     let child
     let parentSessionId
@@ -164,8 +155,13 @@ function useChildResponse({ subagentId, childSession, status, model, effort }, s
       const last = rows.at(-1)?.timestamp
       const elapsed = !running && complete && Number.isFinite(first) && Number.isFinite(last) && last > first
         ? last - first : undefined
-      setSnapshot({ key, status, rows: [...rows], messages: savedResponse(rows), complete,
-        child, parentSessionId, model: storedModel, effort: storedEffort, elapsed, partial })
+      // mergeAgentTranscript returns a new array without modifying any prior
+      // publication. Metadata and clock changes can reuse the complete rows.
+      const next = { key, status, rows, messages: published?.rows === rows ? published.messages : savedResponse(rows),
+        complete, child, parentSessionId, model: storedModel, effort: storedEffort, elapsed, partial }
+      if (published && Object.keys(next).every(name => next[name] === published[name])) return
+      published = next
+      setSnapshot(next)
     }
     async function read(request) {
       const routes = (tileOwner || connectionId && connectionId !== 'local') && typeof host.profileRoutes === 'function'
@@ -199,12 +195,13 @@ function useChildResponse({ subagentId, childSession, status, model, effort }, s
         rows = []; offset = 0; child = undefined; partial = true; running = false; publish(false); return
       }
       running = identity.running === true
-      parentSessionId = params.session_id
-      if (child !== canonical) {
+      if (child !== canonical || parentSessionId !== params.session_id) {
         rows = []; offset = 0; metadataAttempted = false; child = canonical
       }
+      parentSessionId = params.session_id
       let readOffset = offset && rowId(rows.at(-1)) != null ? offset - 1 : offset
       let restarts = 0
+      const pending = []
       while (isCurrent(request)) {
         const query = new URLSearchParams({ profile: targetProfile, order: 'oldest', limit: '100',
           offset: String(readOffset), include_compacted: 'true', inline_images: 'false' })
@@ -212,7 +209,7 @@ function useChildResponse({ subagentId, childSession, status, model, effort }, s
           path: '/api/sessions/' + encodeURIComponent(child) + '/messages?' + query })
         if (!isCurrent(request)) return
         const page = result?.messages ?? result?.data
-        const pagingProven = Array.isArray(page) && result.pagination?.order === 'oldest' &&
+        const pagingProven = Array.isArray(page) && page.length <= 100 && result.pagination?.order === 'oldest' &&
           result.pagination?.offset === readOffset && result.pagination?.limit === 100 &&
           result.pagination?.returned === page.length &&
           (!result.profile || normalizeProfile(result.profile) === normalizeProfile(targetProfile))
@@ -225,15 +222,22 @@ function useChildResponse({ subagentId, childSession, status, model, effort }, s
           if (restarts++) { partial = true; publish(false); return }
           rows = []; offset = 0; readOffset = 0; continue
         }
-        const merged = mergeAgentTranscript(rows, page)
         const next = readOffset + page.length
         const caughtUp = page.length < 100
-        const stalled = page.length > 0 && !caughtUp && next <= offset && merged.length <= rows.length
-        rows = merged
-        offset = next
-        partial = stalled
-        publish(caughtUp && !stalled)
-        if (caughtUp || stalled) break
+        // Keep the immediate first page, then publish progressively at
+        // doubling offsets. A cancelled read resumes at the published offset.
+        // One repeated JSON row on an idle poll must not rebuild the feed.
+        const unchanged = expected != null && page.length === 1 &&
+          JSON.stringify(page[0]) === JSON.stringify(rows.at(-1))
+        if (!unchanged) pending.push(...page)
+        if (caughtUp || next >= Math.max(100, 2 * offset)) {
+          if (pending.length) rows = mergeAgentTranscript(rows, pending)
+          pending.length = 0
+          offset = next
+          partial = false
+          publish(caughtUp)
+        }
+        if (caughtUp) break
         readOffset = next
       }
       if (!isCurrent(request)) return
@@ -327,10 +331,15 @@ function AgentDetail({ agent, scope, now, copy, lang, dark, avatarUrl, onBack, n
     if (!parent) return
     void readSavedTurnChanges(scope, child, parent).then(value => {
       if (current && sameTurnHistoryOwner(scope)) setSavedChanges({ scope, child, parent, value })
-    }).catch(() => {})
+    }).catch(() => {
+      if (current && sameTurnHistoryOwner(scope)) setSavedChanges({ scope, child, parent, unavailable: true })
+    })
     return () => { current = false }
   }, [scope, snapshot?.child, snapshot?.parentSessionId, snapshot?.complete, snapshot?.partial, agent.status, tileOwner?.storedId, changesRevision])
   const completed = finished(agent)
+  const ownedChanges = savedChanges?.scope === scope && savedChanges?.child === snapshot?.child &&
+    savedChanges?.parent === snapshot?.parentSessionId && snapshot?.complete && !snapshot.partial
+    ? savedChanges : null
   const model = [agentModelDisplayName(agent.model || snapshot?.model), agentReasoningEffortName(agent.effort || snapshot?.effort, lang)].filter(Boolean).join(' · ')
   const elapsed = agent.durationSeconds ?? snapshot?.elapsed ??
     (agent.startedAt && ((agent.finishedAt || now) - agent.startedAt) / 1000)
@@ -370,18 +379,21 @@ function AgentDetail({ agent, scope, now, copy, lang, dark, avatarUrl, onBack, n
         h('div', { role: 'group', 'aria-label': copy.result, 'data-hcv-subagent-result': '', 'data-source': source },
           shownRows.length ? h(AgentTranscript, { rows: shownRows, lang, durationLabel, nowMs: now,
             historyComplete: snapshot?.complete === true && !snapshot?.partial,
-            changes: savedChanges?.scope === scope && savedChanges?.child === snapshot?.child &&
-              savedChanges?.parent === snapshot?.parentSessionId && snapshot?.complete && !snapshot.partial
-              ? savedChanges.value.turns : [],
+            changes: ownedChanges?.value?.turns || [],
             sameOwner: () => sameTurnHistoryOwner(scope),
             onReview: (selected, path) => openSavedTurnDiff(scope, selected, path),
-            onResult: notifySavedTurnOutcome,
+            onResult: (outcome, action) => {
+              notifySavedTurnOutcome(outcome, action)
+              setChangesRevision(value => value + 1)
+            },
             onError: (_, action) => { notifySavedTurnOutcome(null, action); setChangesRevision(value => value + 1) },
             onApply: (selected, action) => applySavedTurnChanges(scope, snapshot.child, snapshot.parentSessionId, selected, action) })
             : h('p', { role: 'status', 'data-hcv-subagent-empty': '' }, snapshot?.status === agent.status && snapshot.partial ? copy.partial
               : loading ? copy.loading : !completed && statusLabel ? statusLabel : copy.noResult)),
         (loading || snapshot?.partial) && shownRows.length > 0 && h('p', { role: 'status', 'data-hcv-subagent-meta': '' },
           snapshot?.partial ? copy.partial : copy.loading),
+        ownedChanges?.unavailable && h('p', { role: 'status', 'data-hcv-subagent-meta': '' },
+          lang === 'ru' ? 'Сохранённые правки недоступны' : 'Saved changes are unavailable'),
         actions)))
 }
 

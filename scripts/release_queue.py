@@ -30,9 +30,11 @@ MECHANISM_FILES = {
     "scripts/release_queue_store.py",
     "scripts/release_queue_install.py",
     "scripts/release_queue_live.py",
+    "scripts/release_queue_live_b2.py",
     "scripts/release_queue_live_fence.py",
     "scripts/release_queue_live_host.py",
     "scripts/release_queue_live_job.py",
+    "scripts/release_desktop.py",
     "scripts/release_queue_live_plan.py",
     "verification/release-queue-live-probe.mjs",
     "verification/release-queue-live-probe.py",
@@ -360,6 +362,13 @@ def requested_candidates(store):
     return [intent["selection"], active]
 
 
+def check_ready_performance(state, selection, workspace, journal, archive_hash, members):
+    if journal != workspace / ".local/run/run.json":
+        raise QueueError("Ready archive has a different verification journal")
+    _, reference_hash = builder.performance_reference(state, selection["base"])
+    return builder.verified_performance(workspace, workflow.read_json(journal), archive_hash, reference_hash, members)
+
+
 def checked_archive(state, record, selection):
     details = record["details"]
     if (record["key"] != selection["key"] or record["state"] != "ready"
@@ -378,7 +387,29 @@ def checked_archive(state, record, selection):
     workspace = workflow.plain(Path(details["workspace"]))
     if not workspace.is_relative_to(state):
         raise QueueError("Tested workspace is outside the local release storage")
-    workflow.read_archive(workspace, archive, details["archive_sha256"])
+    inputs = workflow.project_inputs(workspace)
+    if builder.focused_receipt(details):
+        # A missing performance block alone must never validate an incomplete run.
+        if journal != workspace / ".local/run/run.json":
+            raise QueueError("Ready archive has a different verification journal")
+        requested = {item["task_id"]: item["checks"] for item in selection["items"]}
+        # A replacement may need the registered checks of other owners of shared edits.
+        allowed = {item["task_id"]: item["checks"] for item in selection.get("owners", [])}
+        allowed.update(requested)
+        tasks = details.get("task_checks")
+        if (not requested or not isinstance(tasks, dict) or not requested.keys() <= tasks.keys()
+                or not all(checks and allowed.get(task) == checks and set(checks) <= set(details["checks"])
+                           for task, checks in tasks.items())):
+            raise QueueError("Focused verification is missing one or more requested scenarios")
+        proof = builder._verified_outputs(workspace, details["version"], details["checks"],
+                                          workflow.read_json(journal), inputs=inputs)
+        if any(details.get(name) != value for name, value in proof.items()):
+            raise QueueError("Focused verification proof differs from the ready archive")
+    else:
+        _, members, _, _ = workflow.read_archive(workspace, archive, details["archive_sha256"])
+        proof = check_ready_performance(state, selection, workspace, journal, details["archive_sha256"], members)
+        if details.get("chat_stream_performance") != proof:
+            raise QueueError("Ready archive has a different chat performance proof")
     for name, output in details.get("outputs", {}).items():
         path = workflow.plain(Path(output["path"]))
         if (not path.is_relative_to(workspace) or path != workflow.plain(workspace / name)
@@ -388,11 +419,17 @@ def checked_archive(state, record, selection):
     if snapshot["version"] != details["version"]:
         raise QueueError("Candidate base version differs from the tested archive")
     read_base_directory(state, snapshot["id"])
+    if workflow.inputs_hash(inputs) != snapshot["id"]:
+        raise QueueError("Tested workspace differs from the frozen candidate inputs")
     return details
 
 
 def prepare_pending(project, state, store, retry=False, *, selection_key=None,
-                    reviewed_inputs=None, integration_checks=None):
+                    reviewed_inputs=None, integration_checks=None, full_performance=False):
+    if full_performance:
+        if not selection_key or not re.fullmatch(r"[a-f0-9]{64}", selection_key):
+            raise QueueError("Pass the exact --selection for --full-performance")
+        retry = True
     confirmed_focuses(integration_checks or [])
     results = []
     attempted = set()
@@ -408,6 +445,8 @@ def prepare_pending(project, state, store, retry=False, *, selection_key=None,
                 attempted.add(key)
                 current = store.candidate(key)
                 build_request = {} if current is None else dict(current["details"].get("build_request", {}))
+                if full_performance:
+                    build_request["full_performance"] = True
                 if reviewed_inputs is not None:
                     build_request["reviewed_inputs_sha256"] = reviewed_inputs
                 if integration_checks:
@@ -416,20 +455,24 @@ def prepare_pending(project, state, store, retry=False, *, selection_key=None,
                 reason = readiness_issue(state, current, selected, build_request)
                 if current is not None and current["state"] == "ready" and reason is None:
                     continue
-                if reason is not None or reviewed_inputs is not None or integration_checks:
+                if reason is not None or reviewed_inputs is not None or integration_checks or full_performance:
                     with process_guard(state / "activation.guard") as activation_available:
                         if not activation_available:
                             return {"status": "installation_in_progress", "processed": results}
                         store.requeue_candidate(selected, current, reason or "Reviewed build requested", build_request)
                 build_input = dict(selected)
-                for field in ("reviewed_inputs_sha256", "integration_checks"):
+                for field in ("reviewed_inputs_sha256", "integration_checks", "full_performance"):
                     if field in build_request:
                         build_input[field] = build_request[field]
                 try:
                     version = next_version(selected["base"])
                     details = builder.recover_prepared(state, build_input, version)
                     if details is None:
+                        if build_request.get("full_performance") and not full_performance:
+                            raise QueueError("A full comparison is pending. Resume with --selection and --full-performance")
                         details = builder.prepare(project, state, build_input, version)
+                    if build_request.get("full_performance") and not details.get("chat_stream_performance"):
+                        raise QueueError("The requested full comparison lacks its timing proof")
                     checked_archive(state, {"key": key, "state": "ready", "details": details}, selected)
                     expected_zip = build_request.get("expected_archive_sha256")
                     if expected_zip and details["archive_sha256"] != expected_zip:
@@ -470,10 +513,16 @@ def readiness_issue(state, current, selected, build_request):
         ready = checked_archive(state, current, selected)
     except (QueueError, builder.BuildError, workflow.WorkflowError, OSError) as error:
         issue = str(error)
+        if "chat_stream_performance" in current["details"]:
+            # Never turn invalid timing evidence into an implicit focused approval.
+            build_request["full_performance"] = True
     else:
-        if set(build_request.get("integration_checks", [])) <= set(ready["checks"]):
+        if build_request.get("full_performance") and not ready.get("chat_stream_performance"):
+            issue = "The ready ZIP needs the requested full chat comparison"
+        elif set(build_request.get("integration_checks", [])) <= set(ready["checks"]):
             return None
-        issue = "The ready ZIP needs the newly requested combined scenarios"
+        else:
+            issue = "The ready ZIP needs the newly requested combined scenarios"
     build_request["expected_archive_sha256"] = current["details"]["archive_sha256"]
     return issue
 
@@ -553,6 +602,16 @@ def apply_ready(state, store, intent, receipt, maintenance, plan):
 
 
 def request_install(project, state, store, *, maintenance=None, plan=None, request=None):
+    result = _request_install(project, state, store, maintenance=maintenance, plan=plan, request=request)
+    # The frozen intent has been committed and the activation guard dropped.
+    # A worker may have finished the next wave against the *old* base.
+    if result.get("status") in {"committed", "installed"} or result.get("recovered"):
+        if pending_build(store, set(), False) is not None:
+            result.update(launch_worker(project, state))
+    return result
+
+
+def _request_install(project, state, store, *, maintenance=None, plan=None, request=None):
     if (maintenance is None) != (plan is None):
         raise QueueError("Installation needs both a verified maintenance adapter and a file plan")
     with process_guard(state / "activation.guard") as acquired:
@@ -685,6 +744,8 @@ def parser():
     submit.add_argument("--evidence", required=True)
     work = sub.add_parser("work")
     work.add_argument("--retry", action="store_true")
+    work.add_argument("--full-performance", action="store_true",
+                      help="Require a full foreground timing comparison for this exact --selection")
     work.add_argument("--background", action="store_true", help="Group closely spaced submissions")
     work.add_argument("--selection", help="Limit a reviewed build to this exact queue selection")
     work.add_argument("--reviewed-inputs-sha256")
@@ -713,6 +774,8 @@ def main(argv=None):
                 result = submit_task(project, state, store, args)
                 result.update(launch_worker(project, state))
             elif args.command == "work":
+                if args.full_performance and args.background:
+                    raise QueueError("--full-performance needs an explicit foreground run")
                 if (args.reviewed_inputs_sha256 or args.integration_check) and (
                         args.selection is None or not re.fullmatch(r"[a-f0-9]{64}", args.selection)):
                     raise QueueError("Pass the exact --selection with reviewed inputs or combined checks")
@@ -721,7 +784,7 @@ def main(argv=None):
                 result = prepare_pending(project, state, store,
                                          args.retry or bool(args.reviewed_inputs_sha256 or args.integration_check),
                                          selection_key=args.selection, reviewed_inputs=args.reviewed_inputs_sha256,
-                                         integration_checks=args.integration_check)
+                                         integration_checks=args.integration_check, full_performance=args.full_performance)
             elif args.command == "cancel-request":
                 result = cancel_request(state, store, args.request)
             elif args.command == "connect-live" or workflow.plain(state / "live.json").is_file():

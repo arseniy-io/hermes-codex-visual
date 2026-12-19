@@ -68,7 +68,7 @@ export function registerZoomBanner(ctx, active, themeName) {
       from { opacity: 0; transform: translateY(-4px) scale(.98); }
       to { opacity: 1; transform: translateY(0) scale(1); }
     }
-  `)
+  `, { surface: layerSelector, retainAfterFirstUse: true })
 
   let current = null
   let revision = 0

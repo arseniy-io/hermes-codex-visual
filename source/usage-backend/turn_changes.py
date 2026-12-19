@@ -11,6 +11,8 @@ import json
 import os
 import re
 import sqlite3
+import stat
+import tempfile
 import subprocess
 from itertools import product
 from contextlib import closing
@@ -126,6 +128,10 @@ def _git(cwd, *args, input=None, read_only=False):
         if key in {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
                    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"} or key.startswith("GIT_CONFIG"):
             env.pop(key, None)
+    if args[:2] == ("apply", "--no-index"):
+        # A TEMP inside a checkout causes Git to silently skip our relative paths.
+        # This command operates exclusively on the isolated staging directory.
+        env["GIT_CEILING_DIRECTORIES"] = str(Path(cwd).resolve().parent)
     if read_only:
         env.update(GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0",
                    GIT_LITERAL_PATHSPECS="0", GIT_GLOB_PATHSPECS="0", GIT_NOGLOB_PATHSPECS="0",
@@ -155,7 +161,9 @@ def _path_under(path, root):
         rel = target.relative_to(root)
     except ValueError:
         raise ValueError("Saved patch leaves owning repository") from None
-    if not rel.parts or rel.parts[0].lower() == ".git":
+    if (not rel.parts or any(part.lower() == ".git" or any(c in part for c in "\r\n\t\0")
+                            or (os.name == "nt" and (":" in part or part.endswith((" ", "."))))
+                            for part in rel.parts)):
         raise ValueError("Invalid patch target")
     cursor = root
     for part in rel.parts:
@@ -180,7 +188,45 @@ def _saved_patch_root(cwd):
     return None if probe.returncode else Path(probe.stdout.strip()).resolve()
 
 
-def normalized_batch(text, cwd, *, lookup_root=_saved_patch_root):
+def _fingerprints(files, captured, origin, root):
+    records = captured.get("files")
+    if not isinstance(records, list) or len(records) != len(files):
+        return None
+    hashes = {}
+    for f, record in zip(files, records):
+        if not isinstance(record, dict) or not isinstance(record.get("path"), str):
+            return None
+        name = f["path"]
+        if name in hashes or _path_under(origin / record["path"], root) != name:
+            return None
+        added, deleted = f["old"] == "/dev/null", f["new"] == "/dev/null"
+        if record.get("operation") != ("add" if added else "delete" if deleted else "update"):
+            return None
+        for key, absent in (("beforeSha256", added), ("afterSha256", deleted)):
+            value = record.get(key)
+            if key not in record or (value is not None if absent else
+                                     not isinstance(value, str) or not re.fullmatch("[0-9a-f]{64}", value)):
+                return None
+        hashes[name] = (record["beforeSha256"], record["afterSha256"])
+    return hashes
+
+
+def _patch_section(f, *, staged=False):
+    target = f["path"]
+    old = "/dev/null" if f["old"] == "/dev/null" else "a/" + target
+    new = "/dev/null" if f["new"] == "/dev/null" else "b/" + target
+    # Without an index Git needs the file mode header to distinguish /dev/null
+    # from a literal path. Keep historical display and identity bytes unchanged.
+    mode = ""
+    if staged:
+        if old == "/dev/null":
+            mode = "new file mode 100644\n"
+        elif new == "/dev/null":
+            mode = "deleted file mode 100644\n"
+    return f"diff --git a/{target} b/{target}\n{mode}--- {old}\n+++ {new}\n" + "".join(f["body"])
+
+
+def normalized_batch(text, cwd, *, lookup_root=_saved_patch_root, captured=None):
     files = patch_files(text)
     if not files:
         return None
@@ -206,10 +252,12 @@ def normalized_batch(text, cwd, *, lookup_root=_saved_patch_root):
         # saved history visible, but do not offer a different mutation.
         if old != "/dev/null" and new != "/dev/null" and old != new:
             return {"files": files, "cwd": str(root), "patch": None}
-        output.extend([f"diff --git a/{target} b/{target}\n",
-                       f"--- {'/dev/null' if old == '/dev/null' else 'a/' + old}\n",
-                       f"+++ {'/dev/null' if new == '/dev/null' else 'b/' + new}\n", *f["body"]])
-    return {"files": files, "cwd": str(root), "patch": "".join(output)}
+        output.append(_patch_section(f))
+    hashes = None
+    if captured and captured.get("diff") == text and _local_cwd(captured) == str(origin):
+        hashes = _fingerprints(files, captured, origin, root)
+    return {"files": files, "cwd": str(root), "origin": str(origin), "patch": "".join(output),
+            "hashes": hashes}
 
 
 def _is_human(row):
@@ -219,39 +267,51 @@ def _is_human(row):
     return projected is not None and user_originated_turn_view(projected) is not None
 
 
-def collect_turns(rows, session, *, lookup_root=_saved_patch_root):
+def collect_turns(rows, session, *, lookup_root=_saved_patch_root, turn_id=None):
     turns, current, pending, seen_results = [], None, {}, set()
     for row in rows:
+        if not isinstance(row, dict):
+            continue
         role = row.get("role")
         if role == "user" and _is_human(row):
             current = {"id": str(row.get("message_uid") or row.get("id") or ""),
                        "userRowId": row.get("row_id") or row.get("id"),
                        "userMessageUid": row.get("message_uid"), "batches": []}
-            if not current["id"]:
+            if not current["id"] or (turn_id is not None and current["id"] != turn_id):
                 current = None
             else:
                 turns.append(current)
             pending = {}
         elif current and role == "assistant":
-            for call in row.get("tool_calls") or []:
+            calls = row.get("tool_calls")
+            if not isinstance(calls, list):
+                continue
+            for call in calls:
+                if not isinstance(call, dict) or not isinstance(call.get("id"), (str, int, type(None))):
+                    continue
                 fn = call.get("function") or call
-                pending.setdefault(call.get("id"), []).append({"name": fn.get("name"),
-                    "args": _object(fn.get("arguments")), "cwd": _cwd(row, session)})
+                if isinstance(fn, dict):
+                    pending.setdefault(call.get("id"), []).append(fn.get("name"))
         elif current and role == "tool":
             uid = row.get("_tool_call_uid") or row.get("tool_call_uid") or row.get("message_uid") or row.get("id")
+            call_id = row.get("tool_call_id")
+            if not isinstance(uid, (str, int, type(None))) or not isinstance(call_id, (str, int, type(None))):
+                continue
             if uid is not None and uid in seen_results:
                 continue
             if uid is not None:
                 seen_results.add(uid)
-            queue = pending.get(row.get("tool_call_id")) or []
-            call = queue.pop(0) if queue else {}
-            name = call.get("name") or row.get("name") or row.get("tool_name")
-            if name not in _TOOLS:
+            queue = pending.get(call_id)
+            name = (queue.pop(0) if queue else None) or row.get("name") or row.get("tool_name")
+            if not isinstance(name, str) or name not in _TOOLS:
                 continue
             result = _object(row.get("content"))
-            if result.get("success") is False or result.get("error") or row.get("is_error"):
-                continue
             captured = _object(_object(row.get("display_metadata")).get("hcv_file_changes"))
+            failed = result.get("success") is False or result.get("error") or row.get("is_error")
+            # A multi-file patch can fail after writing some of its files.
+            # Only the producer's verified snapshot proves which writes succeeded.
+            if failed and (name != "patch" or not captured.get("diff")):
+                continue
             patch = captured.get("diff") or result.get("diff") or result.get("inline_diff")
             if not isinstance(patch, str) or not patch:
                 continue
@@ -260,7 +320,7 @@ def collect_turns(rows, session, *, lookup_root=_saved_patch_root):
                 # Only this actual tool occurrence proves its file namespace.
                 # An assistant's earlier cwd can precede a backend switch.
                 batch = normalized_batch(patch, captured_cwd or _cwd(row, session),
-                                         lookup_root=lookup_root)
+                                         lookup_root=lookup_root, captured=captured)
             except (ValueError, OSError, subprocess.SubprocessError):
                 # Keep a valid saved diff visible when its original Git
                 # root cannot be proved. That patch must not be applied.
@@ -275,7 +335,7 @@ def collect_turns(rows, session, *, lookup_root=_saved_patch_root):
     return [turn for turn in turns if turn["batches"]]
 
 
-def _read_turns(session_id, parent_id, *, lookup_root=_saved_patch_root):
+def _read_turns(session_id, parent_id, *, lookup_root=_saved_patch_root, turn_id=None):
     from hermes_state import SessionDB
     if any(not isinstance(value, str) or not value or len(value) > 300 for value in (session_id, parent_id)):
         raise HTTPException(422, "Invalid session")
@@ -288,30 +348,36 @@ def _read_turns(session_id, parent_id, *, lookup_root=_saved_patch_root):
             raise HTTPException(404, "Parent session unavailable")
         parents = set(db._resume_lineage_ids(parent_id))
         current, visited = session, set()
-        while current and current.get("id") not in parents and len(visited) < 64:
+        while current and len(visited) < 64:
             sid = current.get("id")
             if sid in visited:
                 break
             visited.add(sid)
             parent = current.get("parent_session_id") or _object(current.get("model_config")).get("_delegate_from")
             current = db.get_session(parent) if parent else None
-        if not current or current.get("id") not in parents:
+        if not parents.intersection(visited):
             raise HTTPException(404, "Session ancestry unavailable")
         rows, offset, size = [], 0, 0
-        while offset < 10000:
-            page = db.get_messages(canonical, include_compacted=True, include_ancestors=True, latest=False, limit=200, offset=offset)
-            size += sum(len(str(r.get("content", ""))) for r in page)
-            if size > _LIMIT * 4:
+        while True:
+            limit = min(200, 10001 - offset)
+            page = db.get_messages(canonical, include_compacted=True, include_ancestors=True,
+                                   latest=False, limit=limit, offset=offset)
+            size += sum(len(str(r.get(key, "")).encode()) for r in page for key in ("content", "display_metadata"))
+            if offset + len(page) > 10000 or size > _LIMIT * 4:
                 raise HTTPException(413, "Saved history exceeds patch-read limit")
             rows.extend(page)
             offset += len(page)
-            if len(page) < 200:
+            if len(page) < limit:
                 break
-        else:
-            raise HTTPException(413, "Saved history exceeds patch-read limit")
-        turns = collect_turns(rows, session, lookup_root=lookup_root)
-        owners = (db._resume_lineage_ids(canonical),
-                  db._resume_lineage_ids(db.resolve_resume_session_id(parent_id)))
+        turns = collect_turns(rows, session, lookup_root=lookup_root, turn_id=turn_id)
+        # One fence for the same child whether opened directly or from a parent.
+        # Also recognize records stored under the previous parent-specific keys.
+        sessions = db._resume_lineage_ids(canonical)
+        aliases = set()
+        for ancestor in visited.difference(sessions):
+            if ancestor not in aliases:
+                aliases.update(db._resume_lineage_ids(db.resolve_resume_session_id(ancestor)))
+        owners = (sessions, [*sessions, *sorted(aliases.difference(sessions))])
         for turn in turns:
             turn["owners"] = owners
         return turns
@@ -321,23 +387,47 @@ def _owners(turn, session_id, parent_id):
     return turn.get("owners", ([session_id], [parent_id]))
 
 
-def _snapshot_identity(turn, session_id, parent_id):
+def _snapshot_identity(turn, session_id, parent_id, *, legacy=False):
+    patches = []
+    for batch in turn["batches"]:
+        patch = {key: batch[key] for key in ("sourceRowId", "cwd", "patch", "savedPatch")}
+        if not legacy and batch.get("hashes"):
+            patch.update(origin=batch["origin"], hashes=batch["hashes"])
+        patches.append(patch)
     return {"scope": _scope(), "sessionId": session_id, "parentId": parent_id,
-            "turnId": turn["id"], "patches": [{k: b[k] for k in ("sourceRowId", "cwd", "patch", "savedPatch")}
-                                             for b in turn["batches"]]}
+            "turnId": turn["id"], "patches": patches}
 
 
 def _snapshot_ids(turn, session_id, parent_id, canonical_id):
     sessions, parents = _owners(turn, session_id, parent_id)
     # Main chat requests used the same id in both fields. The agent pane
     # stored the child and its ancestor separately; either could rotate.
-    pairs = ((sid, sid) for sid in sessions) if sessions == parents else product(sessions, parents)
+    pairs = ((sid, pid) for sid, pid in product(sessions, parents) if sid == pid or pid not in sessions)
     identity = _snapshot_identity(turn, session_id, parent_id)
+    legacy = _snapshot_identity(turn, session_id, parent_id, legacy=True)
     aliases = {canonical_id}
     for sid, pid in pairs:
-        if (sid, pid) != (sessions[0], parents[0]):
+        if identity != legacy:
+            aliases.add(_digest({**legacy, "sessionId": sid, "parentId": pid}))
+        if (sid, pid) != (sessions[0], sessions[0]):
             aliases.add(_digest({**identity, "sessionId": sid, "parentId": pid}))
     return list(aliases)
+
+
+def _endpoints(turn):
+    # A turn can touch a path several times. Missing or discontinuous evidence
+    # disables the entire action, without hiding its saved diff.
+    endpoints = {}
+    for batch in turn["batches"]:
+        if not batch["cwd"] or not batch["patch"] or not batch.get("hashes"):
+            return {}
+        for name, (before, after) in batch["hashes"].items():
+            path = Path(batch["cwd"]) / name
+            first, previous = endpoints.get(path, (before, before))
+            if previous != before:
+                return {}
+            endpoints[path] = (first, after)
+    return endpoints if any(a != b for a, b in endpoints.values()) else {}
 
 
 def _public(turn, session_id, parent_id):
@@ -353,12 +443,12 @@ def _public(turn, session_id, parent_id):
             old = "/dev/null" if f["old"] == "/dev/null" else "a/" + path
             new = "/dev/null" if f["new"] == "/dev/null" else "b/" + path
             record["unifiedDiff"] = record.get("unifiedDiff", "") + f"--- {old}\n+++ {new}\n" + "".join(f["body"])
-    sessions, parents = _owners(turn, session_id, parent_id)
-    identity = _snapshot_identity(turn, sessions[0], parents[0])
+    sessions, _ = _owners(turn, session_id, parent_id)
+    identity = _snapshot_identity(turn, sessions[0], sessions[0])
     return {"turnId": turn["id"], "userRowId": turn.get("userRowId"), "userMessageUid": turn.get("userMessageUid"),
             "snapshotId": _digest(identity), "scope": identity["scope"],
             "files": list(grouped.values()), "unifiedDiff": "".join(diffs),
-            "canApply": all(b["cwd"] and b["patch"] for b in turn["batches"])}
+            "canApply": bool(_endpoints(turn))}
 
 
 def _state_file():
@@ -372,36 +462,236 @@ def _stored_states(db, snapshot_ids):
         marks = ",".join("?" for _ in ids)
         rows.extend(db.execute(
             f"SELECT id,revision,next_action,status FROM patch_state WHERE id IN ({marks})", ids))
-        if len(rows) > 1:
-            break
     return rows
 
 
-def _state(turn, session_id, parent_id, snapshot_id):
+def _load_states(turns, values, session_id, parent_id):
+    for value in values:
+        value.update(revision=0, nextAction="undo", status="ready")
     path = _state_file()
-    default = {"revision": 0, "nextAction": "undo", "status": "ready"}
-    if not path.is_file():
-        return default
+    if not values or not path.is_file():
+        return
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='patch_state'").fetchone():
-            return default
-        states = _stored_states(db, _snapshot_ids(turn, session_id, parent_id, snapshot_id))
-    if len(states) > 1:
-        # Older builds could accept the same action under independent aliases.
-        # Never guess which of the saved actions matches the working tree.
-        return {**default, "status": "partial"}
-    return dict(zip(("revision", "nextAction", "status"), states[0][1:])) if states else default
+            return
+        keys = [_snapshot_ids(turn, session_id, parent_id, value["snapshotId"])
+                for turn, value in zip(turns, values)]
+        ids = list(dict.fromkeys(key for group in keys for key in group))
+        states = {row[0]: row[1:] for row in _stored_states(db, ids)}
+    for value, group in zip(values, keys):
+        matches = [states[key] for key in group if key in states]
+        if len(matches) > 1:
+            # Older builds could save independent states under different aliases.
+            # Do not let a disk comparison guess which operation was intended.
+            value.update(status="partial", canApply=False, canReconcile=False)
+        elif matches:
+            revision, action, status = matches[0]
+            value.update(revision=revision, nextAction=action, status=status)
+            if status != "ready":
+                value.update(canApply=False, canReconcile=value["canApply"] and status in _FENCED)
 
 
 @router.get("/turn-changes")
 def turn_changes(session_id: str, parent_session_id: str):
-    turns = []
-    # Share the Git lookup within this history read. Patch actions use fresh checks.
-    for turn in _read_turns(session_id, parent_session_id, lookup_root=cache(_saved_patch_root)):
-        value = _public(turn, session_id, parent_session_id)
-        value.update(_state(turn, session_id, parent_session_id, value["snapshotId"]))
-        turns.append(value)
-    return {"scope": _scope(), "sessionId": session_id, "parentId": parent_session_id, "turns": turns}
+    scope = _scope()
+    turns = _read_turns(session_id, parent_session_id, lookup_root=cache(_saved_patch_root))
+    values = [_public(turn, session_id, parent_session_id) for turn in turns]
+    _load_states(turns, values, session_id, parent_session_id)
+    if scope != _scope():
+        raise HTTPException(409, "Profile changed")
+    return {"scope": scope, "sessionId": session_id, "parentId": parent_session_id, "turns": values}
+
+
+_FENCED = {"unknown", "inflight", "partial"}
+
+
+class _Conflict(ValueError):
+    """The expected preimage was absent, before any write to this target."""
+
+
+def _fingerprint(data):
+    return hashlib.sha256(data).hexdigest() if data is not None else None
+
+
+def _read_file(target):
+    _unredirected_directory(target)
+    try:
+        info = target.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > _LIMIT:
+        raise _Conflict()
+    with target.open("rb") as stream:
+        if not os.path.samestat(info, os.fstat(stream.fileno())):
+            raise _Conflict()
+        data = stream.read(_LIMIT + 1)
+    current = target.lstat()
+    if (len(data) > _LIMIT or not os.path.samestat(info, current) or current.st_size != len(data)
+            or info.st_mtime_ns != current.st_mtime_ns):
+        raise _Conflict()
+    return data
+
+
+def _check_roots(turn):
+    # Never carry a history lookup into the write phase. In particular, a
+    # subdirectory can become a separate repository after the card was read.
+    lookup = cache(_saved_patch_root)
+    for batch in turn["batches"]:
+        root = Path(batch["cwd"])
+        for folder in (batch["origin"], *(str((root / name).parent) for name in batch["hashes"])):
+            if lookup(str(_unredirected_directory(folder))) != root:
+                raise _Conflict()
+
+
+def _prepare_changes(turn, action):
+    undo = action == "undo"
+    endpoints = _endpoints(turn)
+    before, changes = {}, {}
+    total = 0
+    for target, hashes in endpoints.items():
+        data = _read_file(target)
+        if _fingerprint(data) != hashes[int(undo)]:
+            raise _Conflict()
+        before[target] = data
+        total += len(data or b"")
+        if total > _LIMIT * 4:
+            raise _Conflict()
+    # Git is used only in a private staging tree. Its fuzzy matching can never
+    # select a different block in a live file. Verify each intermediate image,
+    # including nonexistence, before publishing any change to the worktree.
+    with tempfile.TemporaryDirectory(prefix="hcv-patch-") as directory:
+        stages = {}
+        for batch in reversed(turn["batches"]) if undo else turn["batches"]:
+            root = Path(batch["cwd"])
+            stage = stages.setdefault(root, Path(directory) / str(len(stages)))
+            stage.mkdir(exist_ok=True)
+            for name in batch["hashes"]:
+                target = root / name
+                if target not in changes and before[target] is not None:
+                    staged = stage / name
+                    staged.parent.mkdir(parents=True, exist_ok=True)
+                    staged.write_bytes(before[target])
+            args = ["apply", "--no-index", "--whitespace=nowarn", "-p1"]
+            if undo:
+                args.append("--reverse")
+            patch = "".join(_patch_section(f, staged=True) for f in batch["files"])
+            if _git(stage, *args, input=patch).returncode:
+                raise _Conflict()
+            for name, hashes in batch["hashes"].items():
+                target = root / name
+                data = _read_file(stage / name)
+                if _fingerprint(data) != hashes[int(not undo)]:
+                    raise _Conflict()
+                total += len(data or b"") - len(changes.get(target, (None, None, None))[2] or b"")
+                if total > _LIMIT * 8:
+                    raise _Conflict()
+                changes[target] = (name, before[target], data)
+    _check_roots(turn)
+    if any(_read_file(target) != data for target, data in before.items()):
+        raise _Conflict()
+    return changes
+
+
+def _publish(source, target):
+    # Windows rename refuses an occupied destination. On POSIX rename would
+    # replace it, so publish with an exclusive hard link instead.
+    if os.name == "nt":
+        source.rename(target)
+    else:
+        os.link(source, target)
+        source.unlink()
+
+
+def _write_change(target, before, after, root):
+    """Publish without replacing a concurrently created or edited file."""
+    _unredirected_directory(target)
+    work = Path(tempfile.mkdtemp(prefix=".hcv-patch-", dir=target.parent))
+    saved, pending = work / "original", work / "pending"
+    try:
+        if after is not None:
+            with pending.open("xb") as stream:
+                stream.write(after)
+                stream.flush()
+                os.fsync(stream.fileno())
+        # A parent directory may have acquired its own .git after preflight.
+        # Check again inside the publication boundary, including on rollback.
+        if (_saved_patch_root(str(_unredirected_directory(target.parent))) != root
+                or _read_file(target) != before):
+            raise _Conflict()
+        if before is not None:
+            # Claim the exact name first, then check the claimed bytes again.
+            # A concurrent replacement between check and rename is restored,
+            # never discarded. _publish refuses an occupied destination.
+            target.rename(saved)
+        try:
+            if before is not None:
+                if _read_file(saved) != before:
+                    raise _Conflict()
+                if after is not None:
+                    pending.chmod(stat.S_IMODE(saved.stat().st_mode))
+            if after is not None:
+                _publish(pending, target)
+            if _read_file(target) != after:
+                raise OSError("Published file changed")
+        except BaseException:
+            if before is not None:
+                _publish(saved, target)
+            raise
+        if before is not None:
+            if _read_file(saved) != before:
+                raise OSError("Concurrent edit preserved in recovery directory")
+            saved.unlink()
+    finally:
+        pending.unlink(missing_ok=True)
+        # If another process took the path, retain the original for recovery.
+        if not saved.exists():
+            work.rmdir()
+
+
+def _reconcile(turn, action):
+    try:
+        _check_roots(turn)
+        endpoints = _endpoints(turn)
+        actual = {target: _fingerprint(_read_file(target)) for target in endpoints}
+        matches = [candidate for index, candidate in enumerate(("reapply", "undo"))
+                   if all(actual[path] == hashes[index] for path, hashes in endpoints.items())]
+        if len(matches) == 1:
+            return "ready", matches[0]
+    except (ValueError, OSError, subprocess.SubprocessError):
+        pass
+    return "partial", action
+
+
+def _apply_changes(turn, action):
+    owners = {Path(b["cwd"]) / name: Path(b["cwd"]) for b in turn["batches"] for name in b["hashes"]}
+    published = {}
+    started = False
+    try:
+        changes = _prepare_changes(turn, action)
+        for target, (name, before, after) in changes.items():
+            if before == after:
+                continue
+            started = True
+            _write_change(target, before, after, owners[target])
+            published[target] = name
+        if any(_read_file(target) != data for target, (_, _, data) in changes.items()):
+            raise OSError("Final files differ from saved versions")
+        return "success", list(published.values()), None
+    except _Conflict:
+        # Roll back only versions we can still prove we published. If another
+        # writer touched one, leave it intact and retain the partial fence.
+        for target in reversed(list(published)):
+            _, before, after = changes[target]
+            try:
+                _write_change(target, after, before, owners[target])
+            except (ValueError, OSError):
+                return "partial", list(published.values()), "conflict"
+            del published[target]
+        return "failed", [], "conflict"
+    except (ValueError, OSError, subprocess.SubprocessError):
+        state = "partial" if published else "unknown" if started else "failed"
+        return state, list(published.values()), "unavailable"
 
 
 @router.post("/turn-changes/apply")
@@ -410,7 +700,10 @@ def apply_turn_changes(body: dict):
         raise HTTPException(409, "Profile changed")
     session_id, parent_id = body.get("sessionId"), body.get("parentId")
     selected = None
-    for turn in _read_turns(session_id, parent_id):
+    # turnId only narrows the candidate set. The saved snapshot digest remains
+    # authoritative, including for older callers without that hint.
+    for turn in _read_turns(session_id, parent_id, lookup_root=cache(_saved_patch_root),
+                            turn_id=body.get("turnId")):
         value = _public(turn, session_id, parent_id)
         if value["snapshotId"] == body.get("snapshotId"):
             selected = (turn, value)
@@ -421,10 +714,12 @@ def apply_turn_changes(body: dict):
     if not value["canApply"]:
         raise HTTPException(409, "Saved owning cwd or patch unavailable")
     action = body.get("action")
-    if action not in {"undo", "reapply"} or type(body.get("revision")) is not int:
+    if action not in ("undo", "reapply", "reconcile") or type(body.get("revision")) is not int:
         raise HTTPException(422, "Invalid patch action")
     snapshot_ids = _snapshot_ids(turn, session_id, parent_id, value["snapshotId"])
     state_path = _state_file()
+    if body["scope"] != _scope():
+        raise HTTPException(409, "Profile changed")
     state_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(state_path, timeout=25, isolation_level=None)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS patch_state (id TEXT PRIMARY KEY,revision INTEGER NOT NULL,"
@@ -435,50 +730,43 @@ def apply_turn_changes(body: dict):
             db.execute("ROLLBACK")
             raise HTTPException(409, "Conflicting saved patch states")
         stored_id, revision, next_action, status = states[0] if states else (None, 0, "undo", "ready")
-        if body["revision"] != revision or action != next_action or status != "ready":
+        if (body["revision"] != revision or (status not in _FENCED if action == "reconcile"
+                                             else action != next_action or status != "ready")):
             db.execute("ROLLBACK")
             raise HTTPException(409, "Patch action already submitted or state changed")
         if stored_id is None:
             db.execute("INSERT INTO patch_state VALUES (?,0,'undo','ready',NULL)", (value["snapshotId"],))
         elif stored_id != value["snapshotId"]:
             db.execute("UPDATE patch_state SET id=? WHERE id=?", (value["snapshotId"], stored_id))
-        # Persist an in-flight fence BEFORE touching files. A crash or unknown
-        # network outcome must not permit an automatic duplicate application.
-        db.execute("UPDATE patch_state SET status='inflight',revision=revision+1 WHERE id=?", (value["snapshotId"],))
+        key = value["snapshotId"]
+        if action == "reconcile":
+            # Never mutate a file on refresh or reconciliation. A new revision
+            # invalidates any stale button left over from the interrupted call.
+            state, next_action = _reconcile(turn, next_action)
+            revision += 1
+            outcome = {"status": state, "revision": revision, "nextAction": next_action,
+                       "canApply": state == "ready", "canReconcile": state != "ready",
+                       "appliedPaths": [], "errorCode": None if state == "ready" else "conflict"}
+        else:
+            # Commit the fence before touching files. Keep a second write lock
+            # through publication so a simultaneous reconcile cannot clear it.
+            revision += 1
+            db.execute("UPDATE patch_state SET status='inflight',revision=?,result=NULL WHERE id=?", (revision, key))
+            db.execute("COMMIT")
+            db.execute("BEGIN IMMEDIATE")
+            if _stored_states(db, snapshot_ids) != [(key, revision, action, "inflight")]:
+                raise HTTPException(409, "Patch state changed during preparation")
+            result, applied, failure = _apply_changes(turn, action)
+            if result == "success":
+                next_action = "reapply" if action == "undo" else "undo"
+            state = result if result in _FENCED else "ready"
+            outcome = {"status": result, "revision": revision, "nextAction": next_action,
+                       "appliedPaths": list(dict.fromkeys(applied)), "errorCode": failure,
+                       "retryable": result == "failed", "canApply": state == "ready",
+                       "canReconcile": state in _FENCED}
+        db.execute("UPDATE patch_state SET revision=?,status=?,next_action=?,result=? WHERE id=?",
+                   (revision, state, next_action, json.dumps(outcome), key))
         db.execute("COMMIT")
-        batches = list(reversed(turn["batches"])) if action == "undo" else turn["batches"]
-        applied = []
-        failure = None
-        for batch in batches:
-            try:
-                # Revalidate links immediately before every real mutation.
-                _unredirected_directory(batch["cwd"])
-                for f in batch["files"]:
-                    _path_under(Path(batch["cwd"]) / f["path"], Path(batch["cwd"]))
-                args = ["apply", "--whitespace=nowarn", "-p1"]
-                if action == "undo":
-                    args.append("--reverse")
-                check = _git(batch["cwd"], *args, "--check", input=batch["patch"])
-                if check.returncode:
-                    failure = "conflict"
-                    break
-                result = _git(batch["cwd"], *args, input=batch["patch"])
-                if result.returncode:
-                    failure = "conflict"
-                    break
-                applied.extend(f["path"] for f in batch["files"])
-            except (ValueError, OSError, subprocess.SubprocessError):
-                failure = "unavailable"
-                break
-        outcome = {"status": "success" if failure is None else "partial" if applied else "failed",
-                   "appliedPaths": list(dict.fromkeys(applied)), "errorCode": failure,
-                   "revision": revision + 1,
-                   "nextAction": ("reapply" if action == "undo" else "undo") if failure is None else action}
-        # A failed --check changed nothing and may be retried after an explicit
-        # refresh. Partial application stays fenced; no double reversal.
-        persisted = "partial" if applied and failure else "ready"
-        db.execute("UPDATE patch_state SET status=?,next_action=?,result=? WHERE id=?",
-                   (persisted, outcome["nextAction"], json.dumps(outcome), value["snapshotId"]))
         return outcome
 
 

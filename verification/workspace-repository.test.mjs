@@ -17,7 +17,16 @@ const bundled = await build({
   } }],
 })
 const source = Buffer.from(bundled.outputFiles[0].contents).toString('base64')
-const { readWorkspaceRepository, incompleteDiffStats, changesSelectionCwd } = await import('data:text/javascript;base64,' + source)
+const { readWorkspaceRepository, incompleteDiffStats, changesSelectionCwd, workspaceTreeFor, workspacePathKey } =
+  await import('data:text/javascript;base64,' + source)
+const trees = [{ path: '/', isMain: true }, { path: '/app' }, { path: 'C:/APP' }]
+assert.notEqual(workspacePathKey('/'), workspacePathKey(''))
+assert.equal(workspaceTreeFor(trees, ''), null)
+assert.equal(workspaceTreeFor(trees, '/'), trees[0])
+assert.equal(workspaceTreeFor(trees, '/apple'), trees[0])
+assert.equal(workspaceTreeFor(trees, '/app/src'), trees[1])
+assert.equal(workspaceTreeFor(trees, 'c:/app/src'), trees[2])
+assert.equal(workspaceTreeFor(trees, '//server/share/src'), null)
 const sample = { branch: 'main', changed: 1, added: 2, removed: 0,
   files: [{ path: 'new.txt', untracked: true }] }
 const local = { connectionId: 'local', profile: 'default' }

@@ -122,11 +122,21 @@ test('matching settled saved state still reaches the transcript once both source
 })
 
 test('the original optional-chain equality reproduces the first-frame null.value crash', () => {
-  const fixed = /changes: savedChanges\?\.scope === scope[^?]*?(?:\?\.[^?]*?)*?\? savedChanges\.value\.turns : \[\]/
+  const fixed = /changes: ownedChanges\?\.value\?\.turns \|\| \[\]/
+  assert.match(componentSource, /const ownedChanges = savedChanges\?\.scope === scope/)
   assert.match(componentSource, fixed)
   const original = 'changes: savedChanges?.child === snapshot?.child ? savedChanges.value.turns : []'
   assert.throws(() => render({ implementation: componentSource.replace(fixed, original) }), error =>
     error instanceof TypeError && /null/.test(error.message) && /value/.test(error.message))
+})
+
+test('a child exposes a saved-history failure without leaking the previous cards', () => {
+  const savedChanges = { scope, parent: 'parent-stored', child: 'owned-child', unavailable: true }
+  const failed = render({ snapshot: loaded, savedChanges })
+  headerAndNoCards(failed)
+  assert.match(failed.html, /Сохранённые правки недоступны/)
+  const foreign = render({ snapshot: loaded, savedChanges: { ...savedChanges, child: 'other' } })
+  assert.doesNotMatch(foreign.html, /Сохранённые правки недоступны/)
 })
 
 test('saved changes with the same child id still require the same scope and parent', () => {

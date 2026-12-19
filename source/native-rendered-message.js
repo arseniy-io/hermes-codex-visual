@@ -81,8 +81,12 @@ export function nativeInterruptedDelegateActivity(node, message, readFiber = com
     if (part.type !== 'tool-call' || part.toolName !== 'delegate_task') continue
     let result = part.result
     if (typeof result === 'string') { try { result = JSON.parse(result) } catch { continue } }
-    for (const id of result?.subagent_ids || []) if (typeof id === 'string') ids.add(id)
-    for (const child of result?.results || []) if (typeof child?.subagent_id === 'string') ids.add(child.subagent_id)
+    if (Array.isArray(result?.subagent_ids)) {
+      for (const id of result.subagent_ids) if (typeof id === 'string' && id) ids.add(id)
+    }
+    if (Array.isArray(result?.results)) {
+      for (const child of result.results) if (typeof child?.subagent_id === 'string' && child.subagent_id) ids.add(child.subagent_id)
+    }
   }
   for (let fiber = readFiber(node); fiber; fiber = fiber.return) {
     const row = fiber.memoizedProps?.row

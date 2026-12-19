@@ -46,6 +46,10 @@ class InstallError(RuntimeError):
         self.status = status
 
 
+class _OwnerNotAssignable(InstallError):
+    """Only Windows ERROR_INVALID_OWNER while preparing a replacement."""
+
+
 _METHODS = ("validate_targets", "enter", "verify_base", "probe", "leave")
 _PHASES = {"starting", "writing", "probed", "closing_old", "closing_new",
            "rolled_back", "committed"}
@@ -245,6 +249,86 @@ def _copy_windows_permissions(source, target):
     security.restype = wintypes.BOOL
     if not security(str(target), _WINDOWS_SECURITY_PARTS, descriptor):
         raise ctypes.WinError(ctypes.get_last_error())
+
+
+@contextmanager
+def _windows_transaction(path, *, commit):
+    """Open an existing file without replacing its identity or its permissions.
+
+    TxF is optional. Only use it when the normal atomic rename cannot preserve
+    the owner. Never fall back to an ordinary partial overwrite.
+    """
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    ktm = ctypes.WinDLL("ktmw32", use_last_error=True)
+    handle, dword, ptr = wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p
+    create = ktm.CreateTransaction
+    create.argtypes = [ptr, ptr, dword, dword, dword, dword, wintypes.LPWSTR]
+    create.restype = handle
+    acquire = kernel.CreateFileTransactedW
+    acquire.argtypes = [wintypes.LPCWSTR, dword, dword, ptr, dword, dword, handle, handle, ptr, ptr]
+    acquire.restype = handle
+    finish = ktm.CommitTransaction if commit else ktm.RollbackTransaction
+    finish.argtypes = [handle]
+    finish.restype = wintypes.BOOL
+    close = kernel.CloseHandle
+    close.argtypes = [handle]
+    close.restype = wintypes.BOOL
+    invalid = ptr(-1).value
+    transaction = create(None, None, 0, 0, 0, 0, None)
+    if transaction == invalid:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        # GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, OPEN_EXISTING,
+        # FILE_FLAG_OPEN_REPARSE_POINT. No creation, truncation or ACL writes.
+        raw = acquire(str(path), 0xC0000000, 1, None, 3, 0x00200000, None, transaction, None, None)
+        if raw == invalid:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            fd = msvcrt.open_osfhandle(raw, os.O_RDWR | os.O_BINARY | os.O_NOINHERIT)
+        except BaseException:
+            close(raw)
+            raise
+        try:
+            with os.fdopen(fd, "r+b", closefd=False) as stream:
+                yield stream
+        finally:
+            os.close(fd)
+        if not finish(transaction):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        # Closing the last handle also aborts an uncommitted transaction.
+        close(transaction)
+
+
+def _windows_update(path, expected_hash, metadata, data=None):
+    """Probe write access without writing, or atomically update the same file."""
+    info = _plain(path)
+    try:
+        with _windows_transaction(path, commit=data is not None) as stream:
+            if (_signature(os.fstat(stream.fileno())) != _signature(info)
+                    or _digest(stream.read()) != expected_hash or _metadata(path, info) != metadata):
+                raise InstallError(f"Target changed before transaction: {path}", status="foreign")
+            if data is not None:
+                stream.seek(0)
+                stream.write(data)
+                stream.truncate()
+                stream.flush()
+                stream.seek(0)
+                # Until commit a path stat can describe the old view with no
+                # file ID. Inspect the open object, then recheck the full set
+                # by path after commit in _switch.
+                updated = os.fstat(stream.fileno())
+                _entry(path, updated, directory=False)
+                if ((updated.st_dev, updated.st_ino) != (info.st_dev, info.st_ino)
+                        or stream.read() != data or _metadata(path, updated) != metadata):
+                    raise InstallError(f"Transaction did not preserve bytes or permissions: {path}")
+    except (OSError, AttributeError) as error:
+        raise InstallError(f"Cannot preserve file owner (Windows 1307) at {path}. "
+                           f"Atomic NTFS update unavailable: {error}") from error
 
 
 def _sync_directory(path):
@@ -450,7 +534,12 @@ def _stage(path, data, metadata, *, copy_windows_permissions=False):
             os.fsync(stream.fileno())
         staged, staged_metadata = _read_target(pending)
         if os.name == "nt" and copy_windows_permissions and staged_metadata != metadata:
-            _copy_windows_permissions(path, pending)
+            try:
+                _copy_windows_permissions(path, pending)
+            except OSError as error:
+                if getattr(error, "winerror", None) != 1307:  # ERROR_INVALID_OWNER
+                    raise
+                raise _OwnerNotAssignable(f"Windows cannot copy the owner of {path}") from error
             staged, staged_metadata = _read_target(pending)
         if staged != data or metadata is not None and staged_metadata != metadata:
             raise InstallError(f"Cannot reproduce target bytes or permissions at {path}")
@@ -459,6 +548,29 @@ def _stage(path, data, metadata, *, copy_windows_permissions=False):
         leftover = _plain(pending, missing=True)
         if leftover is not None and (leftover.st_dev, leftover.st_ino) == owned:
             pending.unlink()
+
+
+def _verify_staging(path, record, metadata):
+    # Before deletion we must be able to recreate the file without a source
+    # to copy permissions from. For new files, record the inherited permissions.
+    replacing = record["before"] is not None and record["after"] is not None
+    try:
+        with _stage(path, b"", metadata, copy_windows_permissions=replacing) as (_, verified):
+            return verified
+    except _OwnerNotAssignable:
+        if not replacing:
+            raise
+        _windows_update(path, record["before"], metadata)
+        return metadata
+
+
+def _preflight_windows(state):
+    # Discover an unsupported target before entering maintenance. All checks
+    # are repeated under the barrier in case the namespace changed meanwhile.
+    for path, record in zip(_targets(state), state["changes"]):
+        if record["before"] != record["after"]:
+            _, metadata = _live(path, record, version="before")
+            _verify_staging(path, record, metadata)
 
 
 def _replace(path, record, data, metadata, expected):
@@ -477,9 +589,14 @@ def _replace(path, record, data, metadata, expected):
         _sync_directory(path.parent)
         return
     replace_existing = record["before"] is not None and record["after"] is not None
-    with _stage(path, data, metadata, copy_windows_permissions=replace_existing) as (pending, _):
-        current, _ = _live(path, record, metadata, version=expected)
-        _move(pending, path, replace=current is not None)
+    try:
+        with _stage(path, data, metadata, copy_windows_permissions=replace_existing) as (pending, _):
+            current, _ = _live(path, record, metadata, version=expected)
+            _move(pending, path, replace=current is not None)
+    except _OwnerNotAssignable:
+        if not replace_existing:
+            raise
+        _windows_update(path, record[expected], metadata, data)
 
 
 def _switch(state, backups, version):
@@ -546,6 +663,8 @@ def _recover(db, state, maintenance, committed):
 def _attempt(db, state, payloads, maintenance, commit, is_committed):
     intent_id = state["intent_id"]
     _call(maintenance, "validate_targets", intent_id, _targets(state))
+    if os.name == "nt":
+        _preflight_windows(state)
     with db:
         db.execute("DELETE FROM files")
         _save(db, state)
@@ -555,13 +674,7 @@ def _attempt(db, state, payloads, maintenance, commit, is_committed):
     snapshots = []
     for path, record, (old, metadata), new in zip(_targets(state), state["changes"], originals, payloads):
         if record["before"] != record["after"]:
-            # Prove restorability even for deletions before changing any target.
-            # For a creation also remember the exact permissions of its new file.
-            # A deletion still has to be restorable without its original
-            # file to copy permissions from.
-            replace_existing = old is not None and new is not None
-            with _stage(path, b"", metadata, copy_windows_permissions=replace_existing) as (_, verified_metadata):
-                metadata = verified_metadata
+            metadata = _verify_staging(path, record, metadata)
         snapshots.append((old, new, json.dumps(metadata)))
     with db:
         db.executemany("INSERT INTO files VALUES (?, ?, ?, ?)", (

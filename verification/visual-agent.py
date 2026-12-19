@@ -16,6 +16,9 @@ from zipfile import BadZipFile, ZipFile
 
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import release_workflow as workflow
+
 PLUGIN_ID = "hermes-codex-visual"
 MODULE = f"{PLUGIN_ID}/plugin.js"
 SCENARIOS = ("session-navigation",)
@@ -159,6 +162,20 @@ def test_inputs(args):
     return desktop, fixtures, python, runner
 
 
+def read_candidate_module(root, archive):
+    archive_path = archive.resolve(strict=True)
+    version = read_json(root / "package.json")["version"]
+    lock = read_json(root / "package-lock.json")
+    if lock["version"] != version or lock["packages"][""]["version"] != version:
+        raise ValueError("The source manifests disagree on the release version")
+    if (archive_path.parent != (root / "dist").resolve()
+            or archive_path.name != f"{PLUGIN_ID}-v{version}-local.zip"):
+        raise ValueError("Use the current verified local ZIP from this project's dist directory")
+    # Validate the entire declared package, including the backend and core companions.
+    _, members, _, _ = workflow.read_archive(root, archive_path)
+    return members["plugin.js"]
+
+
 def probe(args):
     desktop, fixtures, python, runner = test_inputs(args)
     installed_before = installed_module().read_bytes()
@@ -168,24 +185,7 @@ def probe(args):
     chosen = installed_before
     role = "installed"
     if args.zip:
-        archive_path = args.zip.resolve(strict=True)
-        version = read_json(ROOT / "package.json")["version"]
-        lock = read_json(ROOT / "package-lock.json")
-        if lock["version"] != version or lock["packages"][""]["version"] != version:
-            raise ValueError("The source manifests disagree on the release version")
-        if (archive_path.parent != (ROOT / "dist").resolve()
-                or archive_path.name != f"{PLUGIN_ID}-v{version}-local.zip"):
-            raise ValueError("Use the current verified local ZIP from this project's dist directory")
-        with ZipFile(archive_path) as archive:
-            if sorted(archive.namelist()) != sorted([
-                MODULE, f"{PLUGIN_ID}/LICENSE", f"{PLUGIN_ID}/THIRD_PARTY_NOTICES.txt",
-            ]):
-                raise ValueError("Unexpected local ZIP contents")
-            if archive.testzip():
-                raise ValueError("Damaged local ZIP")
-            chosen = archive.read(MODULE)
-        if chosen != (ROOT / ".local/plugin.js").read_bytes():
-            raise ValueError("Local ZIP module differs from this project's .local/plugin.js")
+        chosen = read_candidate_module(ROOT, args.zip)
         role = "candidate"
     module_hash = digest(chosen)
     run = f"visual-agent-{uuid.uuid4().hex[:12]}"
@@ -273,7 +273,7 @@ def main():
             output = inspect_source(args.asset, args.fragment)
         else:
             output = probe(args)
-    except (BadZipFile, KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
+    except (BadZipFile, KeyError, OSError, ValueError, workflow.WorkflowError, subprocess.SubprocessError) as error:
         print(f"Visual agent: {error}", file=sys.stderr)
         return 1
     print(json.dumps(output, ensure_ascii=False, indent=2))

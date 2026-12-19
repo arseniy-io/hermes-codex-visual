@@ -12,7 +12,7 @@ export function turnChangesTitle(files, lang) {
   if (lang !== 'ru') return 'Edited ' + new Intl.NumberFormat(lang).format(files.length) + ' files'
   const count = new Intl.NumberFormat('ru').format(files.length)
   const form = new Intl.PluralRules('ru').select(files.length)
-  return form === 'one' ? 'Изменен один файл' : `Изменено ${count} ${form === 'few' || form === 'other' ? 'файла' : 'файлов'}`
+  return form === 'one' ? `Изменён ${count} файл` : `Изменено ${count} ${form === 'few' || form === 'other' ? 'файла' : 'файлов'}`
 }
 
 function Counts({ added, removed, format }) {
@@ -58,7 +58,34 @@ export function syncTurnChangesSpinner(node) {
 export function canReconcileTurnChange(local, snapshot) {
   if (!local || !snapshot) return false
   return local.snapshotId !== snapshot.snapshotId || snapshot.revision > local.revision ||
-    (local.status === 'unknown' && snapshot.revision === local.revision && snapshot.status === 'ready')
+    (snapshot.revision === local.revision && (snapshot.canReconcile === true ||
+      (local.awaitingRefresh && snapshot.status === 'ready')))
+}
+
+// Both card owners use exactly the same transitions. A lost HTTP response
+// needs a fresh read. A journaled interruption needs an explicit, read-only
+// comparison with disk, even after the panel has been closed and reopened.
+export function turnChangeAction(state, ru) {
+  const reconcile = ['unknown', 'inflight', 'partial'].includes(state.status) && state.canReconcile === true
+  const action = reconcile ? 'reconcile' : state.nextAction || 'undo'
+  const enabled = reconcile || (state.status === 'ready' && state.canApply === true && ['undo', 'reapply'].includes(action))
+  const label = reconcile ? ru ? 'Сверить файлы' : 'Check files'
+    : action === 'undo' ? ru ? 'Отменить' : 'Undo' : ru ? 'Повторно применить' : 'Reapply'
+  return { action, enabled, label }
+}
+
+export function turnChangeResult(state, action, result) {
+  const lost = { ...state, status: 'unknown', canApply: false, canReconcile: false, awaitingRefresh: true }
+  if (!Number.isSafeInteger(result?.revision) || result.revision < state.revision ||
+      !['undo', 'reapply'].includes(result.nextAction)) return lost
+  const ready = action === 'reconcile'
+    ? result.status === 'ready' && result.canApply === true
+    : result.status === 'success' || (result.status === 'failed' && result.retryable === true)
+  const uncertain = ['unknown', 'inflight', 'partial'].includes(result.status)
+  if (!ready && !uncertain) return lost
+  return { snapshotId: state.snapshotId, revision: result.revision, nextAction: result.nextAction,
+    status: ready ? 'ready' : result.status, canApply: ready && result.canApply !== false,
+    canReconcile: uncertain && result.canReconcile === true }
 }
 
 export function TurnChangesCard({ snapshot, lang = 'en', onReview, onApply, onResult, onError, sameOwner = () => true }) {
@@ -80,28 +107,25 @@ export function TurnChangesCard({ snapshot, lang = 'en', onReview, onApply, onRe
   const shown = expanded ? files : files.slice(0, 3)
   const remaining = files.length - shown.length
   const local = actionState?.snapshotId === snapshot.snapshotId ? actionState : snapshot
-  const action = local.nextAction || 'undo'
-  const label = action === 'undo' ? ru ? 'Отменить' : 'Undo' : ru ? 'Повторно применить' : 'Reapply'
+  const { action, enabled, label } = turnChangeAction(local, ru)
   const review = ru ? 'Просмотреть изменения' : 'View changes'
   const totals = files.reduce((sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }), { added: 0, removed: 0 })
   const open = path => { if (sameOwner()) onReview?.(snapshot, path) }
   const apply = async event => {
     event.stopPropagation()
-    if (pending.current || !sameOwner() || !onApply || local.status !== 'ready' || !snapshot.canApply) return
+    if (pending.current || !sameOwner() || !onApply || !enabled) return
     pending.current = true
     setBusy(true)
     try {
-      const outcome = await onApply({ ...snapshot, revision: local.revision, nextAction: action }, action)
+      const outcome = await onApply({ ...snapshot, revision: local.revision, nextAction: local.nextAction }, action)
       if (!mounted.current || !sameOwner()) return
-      const next = { ...outcome, snapshotId: snapshot.snapshotId,
-        status: outcome.status === 'success' || outcome.status === 'failed' ? 'ready' : outcome.status }
-      setActionState(next)
+      setActionState(turnChangeResult(local, action, outcome))
       onResult?.(outcome, action)
     } catch (error) {
       // A timed-out POST may already have applied its patch. Keep it fenced
       // until an explicit snapshot refresh observes the saved backend state.
       if (mounted.current && sameOwner()) {
-        setActionState({ ...local, snapshotId: snapshot.snapshotId, status: 'unknown' })
+        setActionState(turnChangeResult(local, action, null))
         onError?.(error, action)
       }
     } finally {
@@ -125,7 +149,7 @@ export function TurnChangesCard({ snapshot, lang = 'en', onReview, onApply, onRe
           h('span', { 'data-hcv-turn-card-hover': '' }, ru ? 'Просмотр изменений' : 'View changes'))),
       h('button', { type: 'button', 'data-hcv-turn-card-apply': action,
         ref: applyButton,
-        disabled: busy || !onApply || !snapshot.canApply || local.status !== 'ready',
+        disabled: busy || !onApply || !enabled,
         'aria-busy': busy, onClick: apply }, label),
       h('button', { type: 'button', 'data-hcv-turn-card-review': '', disabled: !onReview,
         onClick: event => { event.stopPropagation(); open(single ? files[0].path : undefined) } }, review)),
@@ -175,6 +199,7 @@ ${header} > :is([data-hcv-turn-card-apply],[data-hcv-turn-card-review]):hover { 
 ${card} :is([data-hcv-turn-card-apply],[data-hcv-turn-card-hover],[data-hcv-turn-card-more])::after { content:''; flex:none; inline-size:14px; block-size:14px; background:currentColor; mask:var(--hcv-turn-card-glyph) center/contain no-repeat; }
 ${card} [data-hcv-turn-card-apply] { --hcv-turn-card-glyph:${codexMask('turnDiffUndo')}; }
 ${card} [data-hcv-turn-card-apply="reapply"] { --hcv-turn-card-glyph:${codexMask('turnDiffReapply')}; }
+${card} [data-hcv-turn-card-apply="reconcile"]:not([aria-busy="true"])::after { display:none; }
 ${card} [data-hcv-turn-card-apply][aria-busy="true"] { --hcv-turn-card-glyph:${codexMask('sidebarWorking')}; }
 ${card} [data-hcv-turn-card-apply][aria-busy="true"]::after { contain:layout paint style; }
 ${card} [data-hcv-turn-card-apply][aria-busy="true"]:where(:root[data-reduced-motion="false"] *)::after { animation:hcv-turn-card-spin 2s steps(60,end) infinite; }

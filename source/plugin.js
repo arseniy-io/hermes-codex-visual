@@ -37,7 +37,7 @@ import { registerAppUpdatesStyle } from './app-updates.js'
 import { registerInstallOverlayStyle } from './install-overlay.js'
 import { registerRemainingSurfaces } from './remaining-surfaces.js'
 import { registerShellSurfaces } from './shell-surfaces.js'
-import { registerSessionTabs } from './session-tabs.js'
+import { registerSessionTabs, registerSessionTabStyles } from './session-tabs.js'
 import { sidebarSessionRow } from './sidebar-projects.js'
 import { registerContextMeter } from './context-meter.js'
 import { registerComposer } from './composer.js'
@@ -152,7 +152,7 @@ const theme = {
   },
 }
 
-function paletteVariables({ error, errorInk, ...colors }) {
+function paletteVariables({ errorInk, ...colors }) {
   return Object.entries(colors)
     .map(([name, color]) => `--hcv-${name}: ${color};`)
     .join('\n    ')
@@ -589,7 +589,12 @@ export default {
   @media (prefers-reduced-motion: reduce) {
     ${chat} button[data-hcv-turn-line]::after { transition: none; }
   }
-
+}
+`, { surface: '[data-hcv-turn-line], [data-slot="aui_turn-duration"], [data-slot="aui_response-loading"], [data-slot="aui_turn-activity"]', retainAfterFirstUse: true })
+    // The file card is optional. Its structural rules need not be active in
+    // every conversation that has a duration or progress label.
+    mountCSS(ctx, 'data-hcv-turn-file-card-style', `
+@media (forced-colors: none) {
   /* Codex Desktop 26.1111.2228.0, completed TurnDiffContent (ev)
      and the resource card header (fLcv). */
   ${fileSummary} {
@@ -808,9 +813,10 @@ export default {
   ${assistantRoot}:has(> [data-hcv-file-card]) [data-slot="aui_msg-actions"] { margin-inline-end: auto; }
 
 }
-`, { surface: '[data-hcv-turn-line], [data-slot="aui_turn-duration"], [data-slot="aui_response-loading"], [data-slot="aui_turn-activity"], [data-slot="aui_changed-files"]', retainAcrossChatTabs: true })
+`, { surface: '[data-hcv-file-card]', retainParsed: true })
     root.setAttribute(marker, '')
-    registerWorkspaceChrome(ctx, themeName)
+    const sessionTabs = registerSessionTabs(ctx, active)
+    registerWorkspaceChrome(ctx, themeName, sessionTabs)
     registerRightSidebarMirror(ctx, themeName)
     const turnHistory = registerChatTurnHistory(ctx, active)
     registerSystemTurnNotices(ctx, active, turnHistory)
@@ -841,7 +847,7 @@ export default {
     registerInstallOverlayStyle(ctx, active)
     registerRemainingSurfaces(ctx, active)
     registerShellSurfaces(ctx, active)
-    registerSessionTabs(ctx, active)
+    registerSessionTabStyles(ctx, active)
     registerContextMeter(ctx, active)
     registerComposer(ctx, active)
     registerModelSpeed(ctx, active)

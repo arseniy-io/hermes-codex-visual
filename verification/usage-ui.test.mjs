@@ -125,3 +125,16 @@ test('model breakdown uses weekly values and does not relabel credit shares', ()
   assert.deepEqual(module.groupUsage({ ...usage, groups: [{ model: 'sol', weekly_limit_percent: null }] }, 'model'),
     [{ name: 'sol', share: null }])
 })
+
+test('omitted chat groups name their limit in both languages and keep the generic fallback', () => {
+  const limits = { truncated: true, omissions: ['group_too_large'], group_limit: 1000 }
+  assert.equal(module.chatOmissionNotice({ ...limits, truncated: false }), '')
+  assert.match(module.chatOmissionNotice(limits), /1,000 linked chats/)
+  assert.match(module.chatOmissionNotice({ truncated: true }), /incomplete/)
+  globalThis.document.documentElement.lang = 'ru'
+  try {
+    assert.match(module.chatOmissionNotice(limits), /больше 1\s?000 связанных чатов/)
+  } finally {
+    globalThis.document.documentElement.lang = 'en'
+  }
+})

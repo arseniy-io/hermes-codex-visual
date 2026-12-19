@@ -2,6 +2,8 @@ import { createElement as h } from 'react'
 import { host, SESSION_ROW_AREAS } from '@hermes/plugin-sdk'
 import { codexMask, codexReference as codex } from './codex-reference.js'
 import { positionSidebarPreview } from './sidebar-projects.js'
+import { sidebarSession } from './sidebar-session-state.js'
+import { sessionRowOwner } from './session-rename.js'
 
 const marker = '[data-hcv-preview-session]'
 const preview = '[data-hcv-chat-preview]'
@@ -34,14 +36,26 @@ function ageLabel(dateTime) {
 }
 
 function scopeOf(node) {
+  const session = sidebarSession(node.querySelector('button[data-slot="row-button"]:has(.hover-marquee-inner)'))
+  if (session) return { ...sessionRowOwner(session, host.state.connectionId.get()), sessionId: session.id,
+    time: sessionTime(session) }
+  const sessionId = node.querySelector(marker)?.dataset.hcvPreviewSession ?? node.dataset.hcvPreviewSession
   const group = node.closest('[data-gateway-group]')
   if (group) {
     try {
       const [connection, profile] = JSON.parse(group.dataset.gatewayGroup)
-      return { connectionId: connection ?? 'local', profile }
+      return { connectionId: connection ?? 'local', profile, sessionId }
     } catch { return {} }
   }
-  return { connectionId: host.state.connectionId.get(), profile: host.state.profile.get() }
+  // Only our own fallback list was fetched for the active window profile.
+  if (!node.matches('[data-hcv-recents-fallback] > button')) return {}
+  return { connectionId: host.state.connectionId.get(), profile: host.state.profile.get(), sessionId }
+}
+
+function sessionTime(session) {
+  const seconds = Number(session?.last_active || session?.started_at)
+  const timestamp = new Date(seconds * 1000)
+  return seconds > 0 && Number.isFinite(timestamp.getTime()) ? timestamp.toISOString() : ''
 }
 
 export function attachChatPreview(content) {
@@ -70,8 +84,10 @@ export function attachChatPreview(content) {
 
   function close() {
     clearTimeout(timer)
+    if (!open && !pending && card.hidden) return
     pending = null
     open?.removeAttribute('data-hcv-chat-preview-open')
+    document.body.removeAttribute('data-hcv-chat-preview-open')
     open = null
     if (button?.getAttribute('aria-describedby') === [description, card.id].filter(Boolean).join(' ')) {
       if (description) button.setAttribute('aria-describedby', description)
@@ -104,34 +120,32 @@ export function attachChatPreview(content) {
     const titleNode = target.querySelector('.hover-marquee-inner') ?? target
     title.textContent = titleNode.textContent.trim()
     if (!title.textContent) return
-    const { connectionId, profile } = scopeOf(target)
+    const { connectionId, profile, sessionId, time } = scopeOf(target)
     const ru = document.documentElement.matches(':lang(ru)')
     computer.hidden = connectionId !== 'local'
     computer.setAttribute('role', 'img')
     computer.setAttribute('aria-label', ru ? 'Этот компьютер' : 'This device')
     folderLabel.textContent = target.closest(project)?.querySelector('[data-hcv-project-name]')?.textContent.trim() || ''
     folder.hidden = !folderLabel.textContent
-    setAge(target.querySelector('time[datetime]')?.dateTime ?? target.dataset.hcvPreviewTime ?? '')
+    setAge(target.querySelector('time[datetime]')?.dateTime ?? target.dataset.hcvPreviewTime ?? time ?? '')
     open = target
     open.setAttribute('data-hcv-chat-preview-open', '')
+    document.body.setAttribute('data-hcv-chat-preview-open', '')
     button = target.querySelector('button:has(.hover-marquee-inner)') ?? (target.matches('button') ? target : null)
     description = button?.getAttribute('aria-describedby')
     button?.setAttribute('aria-describedby', [description, card.id].filter(Boolean).join(' '))
     card.hidden = false
     position()
-    const sessionId = target.querySelector(marker)?.dataset.hcvPreviewSession ?? target.dataset.hcvPreviewSession
     if (!age.hidden || !sessionId || !connectionId || !profile) return
     try {
       const query = new URLSearchParams({ profile })
       const result = await window.hermesDesktop.api({
         connectionId, profile, path: `/api/sessions/${encodeURIComponent(sessionId)}?${query}`, timeoutMs: 4000,
       })
-      if (open !== target || scopeOf(target).connectionId !== connectionId || scopeOf(target).profile !== profile) return
-      const seconds = Number(result?.last_active || result?.started_at)
-      if (Number.isFinite(seconds) && seconds > 0) {
-        const timestamp = new Date(seconds * 1000)
-        if (Number.isFinite(timestamp.getTime())) setAge(timestamp.toISOString())
-      }
+      if (open !== target || !target.isConnected) return
+      const current = scopeOf(target)
+      if (current.connectionId !== connectionId || current.profile !== profile || current.sessionId !== sessionId) return
+      setAge(current.time || sessionTime(result))
       position()
     } catch { /* The title still describes the chat when its metadata is unavailable. */ }
   }
@@ -195,7 +209,7 @@ export function chatPreviewStyles(active) {
     font: 430 13px/20px var(--hcv-ui-font); pointer-events: none;
   }
   ${card}[hidden], ${card} [hidden] { display: none; }
-  ${active}:has([data-hcv-chat-preview-open] .hover-marquee[data-state$="open"])
+  ${active} body[data-hcv-chat-preview-open]
     [data-slot="tooltip-content"]:is([data-side="left"], [data-side="right"]) { visibility: hidden; }
   ${card} [data-hcv-chat-preview-header] {
     display: flex; align-items: baseline; gap: 12px; padding-block-end: 2px; min-inline-size: 0;

@@ -32,12 +32,6 @@ export function registerTypography(ctx, active) {
     line-height: ${codex.typography.uiLine};
     letter-spacing: 0;
   }
-  ${active} [data-tour="overlay-nav"] button.row-hover {
-    font-family: var(--hcv-ui-font);
-    font-size: var(--hcv-font-ui-size);
-    font-weight: 400;
-    line-height: 21px;
-  }
   /* SGc2 -> D8ee.s -> b5fQ.RQ: Pinned/Projects section titles. */
   ${active} ${sectionLabel},
   ${active} ${sectionLabel} > span.truncate,
@@ -69,14 +63,24 @@ export function registerTypography(ctx, active) {
     font-size: var(--hcv-font-caption-size);
     line-height: 16px;
   }
-  ${active} [data-slot="dialog-footer"] [data-slot="button"] {
-    font-weight: 500;
-  }
   /* Input Container-IlLvT8 uses --text-sm/400 and inherits its line height. */
   ${active} :is(input, textarea)[data-slot]:not([type="file"], [type="checkbox"], [type="range"], [type="color"]) {
     font-size: var(--hcv-font-small-size);
     font-weight: 400;
   }
+  /* Inputs containing source/config retain the code face. Model-name inputs
+     below are values in a picker, rather than source editors. */
+  ${active} :is(input, textarea)[data-slot].font-mono {
+    font-family: var(--hcv-mono-font);
+    font-size: ${codex.typography.code}px;
+    font-weight: 400;
+  }
+  ${active} [data-chat-surface] [aria-hidden].pointer-events-none > div.font-mono.shadow-composer,
+  ${active} [data-chat-surface] [aria-live="polite"].font-mono.shadow-composer {
+    font: 430 13px/18.571429px var(--hcv-ui-font);
+  }
+  `)
+  mountCSS(ctx, 'data-hcv-typography-messages', `
   /* Source-kILllF > pre in 0cf36033c2f9.css; inline snippets keep .92em. */
   ${active} [data-slot="aui_assistant-message-content"] .aui-md pre,
   ${active} .cm-editor .cm-content {
@@ -90,25 +94,14 @@ export function registerTypography(ctx, active) {
     font-size: inherit;
     line-height: inherit;
   }
-  /* Inputs containing source/config retain the code face. Model-name inputs
-     below are values in a picker, rather than source editors. */
-  ${active} :is(input, textarea)[data-slot].font-mono {
-    font-family: var(--hcv-mono-font);
-    font-size: ${codex.typography.code}px;
-    font-weight: 400;
-  }
-  ${active}[data-hcv-screen="cron"] #cron-prompt[data-slot="textarea"] {
-    font: 430 14px/20px var(--hcv-ui-font);
-  }
-  ${active} [data-chat-surface] [aria-hidden].pointer-events-none > div.font-mono.shadow-composer,
-  ${active} [data-chat-surface] [aria-live="polite"].font-mono.shadow-composer {
-    font: 430 13px/18.571429px var(--hcv-ui-font);
-  }
   ${active} [data-slot="aui_assistant-message-stopped"] {
     font: 430 12px/16px var(--hcv-ui-font);
   }
-  ${model} input[data-slot="input"].font-mono,
-  ${memory} input[data-slot="input"].font-mono,
+  `, { surface: '[data-slot="aui_assistant-message-content"], .cm-editor, [data-slot="aui_assistant-message-stopped"]', retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-typography-popups', `
+  ${active} [data-slot="dialog-footer"] [data-slot="button"] {
+    font-weight: 500;
+  }
   ${active} [data-slot="select-item"].font-mono,
   ${active} ${commandDialog} [data-slot="dialog-description"].font-mono,
   ${active} :is([data-slot="command-item"], [data-slot="dropdown-menu-sub-trigger"]).font-mono,
@@ -121,11 +114,6 @@ export function registerTypography(ctx, active) {
   ${active} ${commandDialog} :is(span, div).font-mono:not(pre *, code *, .cm-content *) {
     font-family: var(--hcv-ui-font);
   }
-  ${model} input[data-slot="input"].font-mono,
-  ${memory} input[data-slot="input"].font-mono {
-    font-weight: 400;
-    line-height: inherit;
-  }
   ${active} ${commandDialog} [data-slot="command-item"] .font-mono,
   ${active} ${commandDialog} [data-slot="command-item"] > span.shrink-0:not(:has(svg)),
   ${active} ${commandDialog} [cmdk-group-heading] .font-mono,
@@ -134,6 +122,30 @@ export function registerTypography(ctx, active) {
     font-size: var(--hcv-font-caption-size);
     font-weight: ${codex.typography.weight};
     line-height: 16px;
+  }
+  /* The native model-limit bar is literal ASCII, whose columns need mono. */
+  ${active} ${commandDialog} .font-mono > span[aria-hidden="true"].whitespace-pre {
+    font-family: var(--hcv-mono-font);
+    font-size: var(--hcv-font-caption-size);
+    font-weight: 400;
+  }
+  `, { surface: '[data-slot="dialog-content"], [data-slot="command-item"], [data-slot="dropdown-menu-sub-trigger"], [data-slot="select-item"]', retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-typography-screens', `
+  ${active} [data-tour="overlay-nav"] button.row-hover {
+    font-family: var(--hcv-ui-font);
+    font-size: var(--hcv-font-ui-size);
+    font-weight: 400;
+    line-height: 21px;
+  }
+  ${active}[data-hcv-screen="cron"] #cron-prompt[data-slot="textarea"] {
+    font: 430 14px/20px var(--hcv-ui-font);
+  }
+  ${model} input[data-slot="input"].font-mono,
+  ${memory} input[data-slot="input"].font-mono {
+    font-family: var(--hcv-ui-font);
+    font-size: var(--hcv-font-small-size);
+    font-weight: 400;
+    line-height: inherit;
   }
   /* AWNZ.ic: an ordinary setting description, not a code sample. */
   ${modelDescription} > span.font-mono,
@@ -198,11 +210,9 @@ export function registerTypography(ctx, active) {
     font-weight: 430;
     line-height: 16px;
   }
-  /* The native model-limit bar is literal ASCII, whose columns need mono. */
-  ${active} ${commandDialog} .font-mono > span[aria-hidden="true"].whitespace-pre {
-    font-family: var(--hcv-mono-font);
-    font-size: var(--hcv-font-caption-size);
-    font-weight: 400;
-  }
-  `)
+  `, {
+    screens: ['settings', 'command-center', 'profiles', 'cron', 'capabilities'],
+    surface: '[data-overlay-surface], [data-catalog], [data-tour="overlay-nav"]',
+    retainAfterFirstUse: true,
+  })
 }

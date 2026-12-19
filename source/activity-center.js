@@ -482,7 +482,12 @@ export function registerActivityCenter(ctx, active) {
     windowVisible = visible
     syncActivityPush()
     syncListPoll()
-    if (changed && visible && enabled()) void refresh(false)
+    if (!visible) stopSummaryPoll()
+    else if (changed && enabled()) {
+      const { open, selected, detail } = model.get()
+      if (open && selected && detail?.explanation.status === 'pending') scheduleSummaryPoll(selected)
+      void refresh(false)
+    }
   }
   function finishRequest(token, route, refreshAfter = false) {
     busyScopes.delete(route)
@@ -495,8 +500,11 @@ export function registerActivityCenter(ctx, active) {
   }
   function scheduleSummaryPoll(item) {
     stopSummaryPoll()
+    // A detail read started before minimization can still return pending.
+    if (!canWatchActivity()) return
     summaryPoll = setTimeout(() => {
       summaryPoll = null
+      if (!canWatchActivity()) return
       const state = model.get()
       if (!state.open || itemKey(state.selected || {}) !== itemKey(item) || state.selected?.version !== item.version ||
           state.detail?.explanation.status !== 'pending') return
@@ -794,7 +802,8 @@ export function registerActivityCenter(ctx, active) {
   ctx.addEventListener(document, 'visibilitychange', syncWindowVisibility)
   ctx.onEvent?.('review.summary', () => { if (enabled()) void refresh(false) })
   ctx.register({ id: 'activity-center', area: TITLEBAR_AREAS.center, render: () => h(ActivityDialog, { model, controller }) })
-  mountCSS(ctx, 'data-hcv-activity-style', activityStyles(active), { surface: '[data-hcv-activity-button], [data-hcv-activity]' })
+  mountCSS(ctx, 'data-hcv-activity-button-style', activityButtonStyles(active), { surface: '[data-hcv-activity-button]', retainAfterFirstUse: true })
+  mountCSS(ctx, 'data-hcv-activity-style', activityStyles(active), { surface: '[data-hcv-activity]', retainAfterFirstUse: true })
   scopeChanged()
   mountButton()
   if (enabled()) void refresh(false)
@@ -818,8 +827,7 @@ export function registerActivityCenter(ctx, active) {
   return controller
 }
 
-function activityStyles(active) {
-  const dialog = `${active} [data-hcv-activity]`
+function activityButtonStyles(active) {
   return `
     ${active} [data-hcv-activity-button] { position: relative; flex: none; inline-size: 30px; block-size: 30px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--hcv-muted); cursor: pointer; }
     ${active} [data-hcv-activity-button]:is(:hover, [aria-expanded="true"]) { background: var(--hcv-hover); color: var(--hcv-text); }
@@ -828,6 +836,12 @@ function activityStyles(active) {
     ${active} [data-hcv-activity-count] { position: absolute; inset-block-start: -2px; inset-inline-end: -3px; min-inline-size: 15px; block-size: 15px; padding-inline: 3px; border-radius: 8px; background: var(--hcv-action); color: var(--hcv-ink); font: 600 10px/15px var(--hcv-ui-font); text-align: center; }
     ${active} [data-hcv-activity-count][data-hcv-activity-unknown="true"] { background: var(--hcv-hover); color: var(--hcv-text); }
     ${active} [data-hcv-activity-count][hidden] { display: none; }
+  `
+}
+
+function activityStyles(active) {
+  const dialog = `${active} [data-hcv-activity]`
+  return `
     ${dialog} { inline-size: min(760px, calc(100vw - 32px)); max-inline-size: none; max-block-size: calc(100dvh - 48px); display: flex; flex-direction: column; gap: 12px; overflow: hidden; border-radius: 16px; background: var(--hcv-menu); color: var(--hcv-text); font-family: var(--hcv-ui-font); }
     ${dialog}[data-hcv-activity-compact] { inline-size: min(560px, calc(100vw - 32px)); }
     ${dialog} [data-hcv-activity-compact-footer] { display: grid; gap: 4px; padding-block-start: 8px; border-block-start: 1px solid var(--hcv-stroke); }

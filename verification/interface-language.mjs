@@ -23,7 +23,7 @@ Object.assign(window, {
   WindowMenus: ({ menus, label }) => React.createElement('nav', { 'aria-label': label },
     menus.map(([id, name, items]) => React.createElement('section', { key: id },
       React.createElement('strong', null, name), items.map(([title], index) => title && React.createElement('span', { key: index }, title))))),
-  NativeRecentRows: () => null, icon: () => null, host: {},
+  NativeRecentRows: () => null, NativeProjectRows: () => null, icon: () => null, host: {},
   newChat: () => {}, edit: () => {}, openGrouping: () => {}, visibleControl: () => null,
   filterSelector: '', windowMenuShortcut: () => () => '',
 })
@@ -35,7 +35,7 @@ const meter = createRoot(window.document.getElementById('meter'))
 const chrome = createRoot(window.document.getElementById('chrome'))
 const render = () => React.act(async () => {
   meter.render(React.createElement(window.ContextReadout, { context: { used: 64000, max: 256000 } }))
-  chrome.render(React.createElement(window.WindowChrome, { themeName: 'test', recentRows: {} }))
+  chrome.render(React.createElement(window.WindowChrome, { themeName: 'test', recentRows: {}, projectRows: {} }))
 })
 try {
   await render()

@@ -33,7 +33,8 @@ const labels = {
 }
 const copy = () => document.documentElement.matches(':lang(ru)') ? labels.ru : labels.en
 export const workspacePathKey = value => {
-  const path = String(value || '').replaceAll('\\', '/').replace(/\/+$/, '')
+  if (!value) return ''
+  const path = String(value).replaceAll('\\', '/').replace(/\/+$/, '') || '/'
   return /^[a-z]:|^\/\//i.test(path) ? path.toLowerCase() : path
 }
 const localOwner = owner => owner?.connectionId === 'local' && Boolean(owner.profile)
@@ -131,7 +132,8 @@ export function workspaceTreeFor(trees, cwd) {
   const path = workspacePathKey(cwd)
   return trees.reduce((closest, tree) => {
     const root = workspacePathKey(tree.path)
-    return root && (path === root || path.startsWith(root + '/')) &&
+    const inside = root === '/' ? /^\/(?!\/)/.test(path) : path.startsWith(root + '/')
+    return root && (path === root || inside) &&
       (!closest || root.length > workspacePathKey(closest.path).length) ? tree : closest
   }, null)
 }

@@ -138,7 +138,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
             return Result(1, stderr='fixture failure')
         if args[:3] == ['fake-npm', 'run', 'build']:
             (root / 'plugin.js').write_bytes(b'tested module')
-            for name in self.agents:
+            for name in ('plugin.yaml', 'dashboard/manifest.json'):
                 (root / name).write_bytes(self.files[name].read_bytes())
         if args[:3] == ['fake-node', 'scripts/build.mjs', '--local']:
             (root / '.local/plugin.js').write_bytes(b'tested module')
@@ -159,6 +159,45 @@ class ReleaseWorkflowTest(unittest.TestCase):
                                   focuses or ['activity-center', 'sidebar-activity', 'activity-center'], True,
                                   runner=self.runner, tools=self.tools)
 
+    def test_renderer_regression_stops_packaging_and_reads_the_selected_tree(self):
+        for name in wf.RENDERER_UPDATE_TESTS:
+            (self.root / name).write_text('// exact candidate fixture\n', encoding='utf-8')
+        self.fail_at = wf.RENDERER_UPDATE_TESTS[-1]
+        with self.assertRaisesRegex(wf.WorkflowError, 'Step failed: renderer-updates'):
+            self.run_candidate()
+        args, env = self.calls[-1]
+        self.assertEqual(args, ['fake-node', '--test', *wf.RENDERER_UPDATE_TESTS])
+        self.assertEqual(env['HCV_MODEL_SPEED_REPOSITORY'], str(self.root))
+        self.assertEqual(env['HCV_MODEL_SPEED_SOURCE'], str(self.root / 'source/model-speed.js'))
+        self.assertEqual(env['HCV_STREAM_TEST_SOURCE'], str(self.root / 'source/turns.js'))
+        self.assertFalse(self.archive.exists())
+
+    @unittest.skipUnless(shutil.which('node'), 'requires Node for the failing renderer test')
+    def test_stream_follow_without_other_suites_requires_its_test_and_stops_before_packaging(self):
+        (self.root / wf.STREAM_FOLLOW_SOURCE).write_text('export const follow = true\n', encoding='utf-8')
+        with self.assertRaisesRegex(wf.WorkflowError, 'Required renderer test is missing: ' + wf.STREAM_FOLLOW_TEST):
+            self.run_candidate()
+        self.assertFalse(self.calls)
+        self.assertFalse(self.archive.exists())
+        self.out = self.root / '.local/broken-follow'
+        (self.root / wf.STREAM_FOLLOW_TEST).write_text('throw new Error("broken follow")\n', encoding='utf-8')
+        def run(args, root, env):
+            if args[:2] == ['fake-node', '--test']:
+                self.calls.append((list(args), env))
+                return subprocess.run([shutil.which('node'), *args[1:]], cwd=root, env=env,
+                                      capture_output=True, text=True, encoding='utf-8', errors='replace')
+            return self.runner(args, root, env)
+
+        with self.assertRaisesRegex(wf.WorkflowError, 'Step failed: chat-stream-follow'):
+            wf.build_and_check(self.root, 'owner', self.out, ['activity-center'], True,
+                               runner=run, tools=self.tools)
+        self.assertEqual(self.calls[-1][0], ['fake-node', '--test', wf.STREAM_FOLLOW_TEST])
+        report = wf.read_json(self.out / 'run.json')
+        self.assertEqual(report['status'], 'stopped')
+        self.assertNotEqual(report['steps'][-1]['exit_code'], 0)
+        self.assertIn('broken follow', (self.out / report['steps'][-1]['log']).read_text(encoding='utf-8'))
+        self.assertFalse(self.archive.exists())
+
     def test_run_deduplicates_and_keeps_scoped_output_snapshots(self):
         report = self.run_candidate()
         self.assertEqual(report['status'], 'selected_scenarios_passed')
@@ -166,7 +205,11 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(sum(args[0] == 'fake-pwsh' for args, _ in self.calls), 2)
         self.assertFalse(report['installed'])
         self.assertEqual((self.out / 'previous-outputs/plugin.js').read_bytes(), b'old public bytes')
-        self.assertEqual((self.out / 'previous-outputs/dashboard/plugin_api.py').read_bytes(), b'existing root dashboard/plugin_api.py')
+        self.assertEqual((self.out / 'previous-outputs/dashboard/manifest.json').read_bytes(),
+                         b'existing root dashboard/manifest.json')
+        for name in wf.AGENT_PYTHON:
+            self.assertFalse((self.out / 'previous-outputs' / name).exists())
+            self.assertEqual((self.root / name).read_bytes(), ('existing root ' + name).encode())
         self.assertEqual((self.out / 'previous-outputs/.local/plugin.js').read_bytes(), b'old local bytes')
         self.assertEqual((self.out / 'previous-outputs/dist/SHA256SUMS.txt').read_bytes(), b'old checksums')
         self.assertEqual((self.root / 'untouched-user-file.txt').read_bytes(), b'dirty user data')
@@ -208,6 +251,12 @@ class ReleaseWorkflowTest(unittest.TestCase):
         with self.assertRaisesRegex(wf.WorkflowError, 'ZIP SHA-256 changed'):
             wf.read_archive(self.root, self.archive, report['archive_sha256'])
         self.assertNotEqual(wf.digest(self.archive.read_bytes()), report['archive_sha256'])
+
+    def test_git_builder_requires_the_complete_zip_backend(self):
+        self.assertEqual(set(wf.build_outputs(self.root, self.manifest, self.agents)),
+                         {'plugin.js', 'plugin.yaml', 'dashboard/manifest.json'})
+        with self.assertRaisesRegex(wf.WorkflowError, 'agent package declaration'):
+            wf.build_outputs(self.root, self.manifest, self.agents - {'activity.py'})
 
     def test_unsafe_duplicate_and_missing_zip_members_rejected(self):
         (self.root / '.local/plugin.js').write_bytes(b'tested module')
@@ -301,6 +350,21 @@ class ReleaseWorkflowTest(unittest.TestCase):
         with self.assertRaisesRegex(wf.WorkflowError, 'hidden cards'):
             wf.branch_evidence(self.root, 'file-links', version, module, None)
 
+    def test_review_proposal_evidence_needs_decisions_and_the_tested_module(self):
+        version, module = 'release-' + 'a' * 32 + '-0', 'b' * 64
+        folder = self.root / 'evidence'
+        folder.mkdir()
+        path = folder / (version + '-review-proposals.json')
+        result = dict.fromkeys(('skillAccepted', 'memoryAccepted', 'memoryRejected', 'nativeRestored'), True)
+        path.write_text(json.dumps({'moduleSha256': module, 'measurements': result}), encoding='utf-8')
+        self.assertTrue(wf.branch_evidence(self.root, 'review-proposals', version, module, None)['confirmed'])
+        with self.assertRaisesRegex(wf.WorkflowError, 'wrong module'):
+            wf.branch_evidence(self.root, 'review-proposals', version, 'c' * 64, None)
+        for key in result:
+            path.write_text(json.dumps({'moduleSha256': module, 'measurements': {**result, key: False}}), encoding='utf-8')
+            with self.assertRaisesRegex(wf.WorkflowError, 'Skill and memory'):
+                wf.branch_evidence(self.root, 'review-proposals', version, module, None)
+
     def test_usage_evidence_is_bound_to_the_tested_module(self):
         version, module = 'release-' + 'a' * 32 + '-0', 'b' * 64
         folder = self.root / 'evidence'
@@ -341,6 +405,10 @@ class ReleaseWorkflowTest(unittest.TestCase):
         if not powershell or not shutil.which('node') or not shutil.which('python'):
             self.skipTest('pwsh, node or Python is unavailable')
         shutil.copyfile(HERE/'run-local.ps1', self.root/'verification/run-local.ps1')
+        # The synthetic node function and the script under test must share a
+        # PowerShell process. Start that process on the private desktop too.
+        if os.name == 'nt':
+            shutil.copyfile(PROJECT/'scripts/release_desktop.py', self.root/'scripts/release_desktop.py')
         localapp = self.root/'fake-localapp'
         desktop = localapp/'hermes/hermes-agent/apps/desktop'
         electron = desktop/'node_modules/electron/dist/electron.exe'
@@ -384,10 +452,16 @@ class ReleaseWorkflowTest(unittest.TestCase):
                                "-EvidenceVersion test; Write-Output ('OUTCOME=exit:' + $LASTEXITCODE) } "
                                "catch { Write-Output ('OUTCOME=caught:' + $_.Exception.Message) }\n"
                                "Write-Output ('AFTER=' + ("+state+"))\nexit 0")
-                    result = subprocess.run([powershell, '-NoProfile', '-Command', command], cwd=self.root,
-                                            env=dict(env, FAKE_TEST_EXIT='9' if outcome == 'nonzero' else '0'),
-                                            capture_output=True, text=True, encoding='utf8', errors='replace', timeout=30,
-                                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                    args = [powershell, '-NoProfile', '-Command', command]
+                    caller_env = dict(env, FAKE_TEST_EXIT='9' if outcome == 'nonzero' else '0')
+                    if os.name == 'nt':
+                        with mock.patch.object(sys, 'path', [str(PROJECT/'scripts'), *sys.path]):
+                            import release_desktop
+                            result = release_desktop.run(args, self.root, caller_env, timeout=30)
+                        self.assertIn('HCV_PRIVATE_DESKTOP hcv-check-', result.stdout)
+                    else:
+                        result = subprocess.run(args, cwd=self.root, env=caller_env, capture_output=True,
+                                                text=True, encoding='utf8', errors='replace', timeout=30)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     before = next(line.removeprefix('BEFORE=') for line in result.stdout.splitlines() if line.startswith('BEFORE='))
                     after = next(line.removeprefix('AFTER=') for line in result.stdout.splitlines() if line.startswith('AFTER='))
@@ -423,7 +497,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         files, agents = wf.declared_files(root, manifest)
         if args[:3] == ['fake-npm', 'run', 'build']:
             (root / 'plugin.js').write_bytes(b'tested isolated module')
-            for name in agents:
+            for name in ('plugin.yaml', 'dashboard/manifest.json'):
                 target = root / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(files[name].read_bytes())
@@ -452,12 +526,14 @@ class ReleaseWorkflowTest(unittest.TestCase):
                             wf.inputs_hash(wf.project_inputs(self.root)), runner=self.isolated_runner, tools=self.tools)
         return path, result
 
-    def make_verified_official_archive(self):
+    def make_verified_official_archive(self, *, initial_performance_reference=False):
         path, result = self.make_preview()
         preview_archive = path / 'workspace/dist' / self.archive.name
         (self.root / '.local/plugin.js').write_bytes(b'tested isolated module')
         self.archive.write_bytes(preview_archive.read_bytes())
         self.assertTrue(wf.check_promotion(self.root, path, 'owner', self.archive)['release_zip_matches'])
+        if initial_performance_reference:
+            self.enterContext(mock.patch.object(wf, 'INITIAL_PERFORMANCE_REFERENCE', result['archive_sha256']))
         return path, result
 
     def test_preview_builds_and_checks_separately_without_touching_project(self):
@@ -476,6 +552,99 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertNotIn('test_runtime_guard_seconds', checked)
         self.assertFalse(checked['external_runtime_verified'])
         self.assertFalse(checked['installed'])
+
+    def test_preview_accepts_both_renderer_steps_and_rejects_missing_follow_proof(self):
+        for name in (*wf.RENDERER_UPDATE_TESTS, wf.STREAM_FOLLOW_SOURCE, wf.STREAM_FOLLOW_TEST):
+            (self.root / name).write_text('// controlled candidate\n', encoding='utf-8')
+        path, _ = self.make_preview()
+        receipt = path / 'workspace/.local/run/run.json'
+        report = wf.read_json(receipt)
+        self.assertEqual([step['name'] for step in report['steps']][4:8],
+                         ['renderer-updates', 'chat-stream-follow', 'visual-assets', 'package'])
+        self.assertTrue(wf.check_promotion(self.root, path, 'owner')['project_inputs_match'])
+        report['steps'] = [step for step in report['steps'] if step['name'] != 'chat-stream-follow']
+        wf.write_json(receipt, report)
+        with self.assertRaisesRegex(wf.WorkflowError, 'Preview step log is incomplete'):
+            wf.check_promotion(self.root, path, 'owner')
+
+    def test_final_promotion_requires_performance_for_another_zip(self):
+        path, result = self.make_verified_official_archive()
+        argv = ['tool', '--root', str(self.root), '--owner', 'owner', 'verify', '--preview', str(path),
+                '--archive', str(self.archive)]
+        with mock.patch.object(sys, 'argv', argv), mock.patch('sys.stderr', new_callable=io.StringIO) as errors:
+            self.assertEqual(wf.main(), 2)
+        self.assertIn('requires chat performance evidence', errors.getvalue())
+        with mock.patch.object(wf, 'INITIAL_PERFORMANCE_REFERENCE', result['archive_sha256']):
+            self.assertTrue(wf.check_promotion(self.root, path, 'owner', self.archive,
+                                              require_performance=True)['release_zip_matches'])
+
+    def test_chat_performance_proof_rechecks_both_archives_environment_and_visible_end(self):
+        verification = self.root / 'verification'
+        names = ('sandbox.spec.mjs', 'playwright.config.mjs', 'chat-stream-performance.spec-helper.mjs')
+        for name in (*names, Path(wf.PERFORMANCE_RUNNER).name, 'chat-stream-performance-report.mjs'):
+            (verification / name).write_bytes(b'reviewed fixture')
+        self.assertNotEqual(wf.performance_digest(verification, names), '0' * 64)
+        environment = dict(desktopHostSha256='a' * 64, desktopRendererSha256='b' * 64,
+                           electronSha256='c' * 64, fixtureSha256=wf.performance_digest(verification, names))
+        members = {name: name.encode() for name in ('plugin.js', *wf.PERFORMANCE_BACKEND_FILES)}
+        backend = [[name, wf.digest(members[name])] for name in wf.PERFORMANCE_BACKEND_FILES]
+        candidate_hash, reference_hash = 'd' * 64, wf.INITIAL_PERFORMANCE_REFERENCE
+        artifact = {'archiveSha256': candidate_hash, 'pluginHash': wf.digest(members['plugin.js']),
+                    'backendSha256': wf.digest(json.dumps(backend, separators=(',', ':')).encode())}
+        artifacts = {'stock': None, 'reference': dict(artifact, archiveSha256=reference_hash), 'candidate': artifact}
+        order = [('stock', 1), ('reference', 1), ('candidate', 1),
+                 ('candidate', 2), ('reference', 2), ('stock', 2)]
+        proof_dir = self.root / '.local/performance'
+        proof_dir.mkdir()
+        runs = []
+        good = {'endMarkerVisible': True, 'atEnd': True, 'following': True, 'settledAtEnd': True, 'distancePx': 1}
+        audit = {'isolated_home': True, 'expected_command_python': True, 'expected_base_exe': True,
+                 'hermes_entry_path_verified': True, 'private_gateway_rendezvous': True,
+                 'pid': 12, 'start_time': 34, 'loaded_module_paths_verified': False,
+                 'continuous_mcp_connection_verified': False, 'named_mcp_initial_registration': None}
+        for role, round_ in order:
+            prefix = f'{role}-{round_}'
+            tested = artifacts[role] or dict.fromkeys(artifact)
+            file = f'{prefix}-{wf.PERFORMANCE_STEP}.json'
+            runs.append({'role': role, 'file': file, 'archiveSha256': tested['archiveSha256']})
+            behavior = dict(good, settledAtEnd=False) if role == 'reference' else good
+            raw = {**environment, **tested, 'samples': [{'behavior': behavior}] * 11,
+                   'reading': {'shiftPx': 1.75, 'jumpedToEnd': True}}
+            wf.write_json(proof_dir / file, raw)
+            (proof_dir / f'{prefix}.log').write_text('HCV_ISOLATED_GATEWAY_AUDIT ' + json.dumps(audit) +
+                                                   '\nStopped finished isolated gateway\n', encoding='utf-8')
+        wf.write_json(proof_dir / 'suite.json', {'schema': 1, 'samplesPerRun': 11,
+                      'runtime': self.runtime, 'electronSha256': environment['electronSha256'], 'runs': runs})
+        wf.write_json(proof_dir / 'comparison.json', {
+            'schema': 1, 'focus': wf.PERFORMANCE_STEP, 'status': 'pass', 'samplesPerRun': 11,
+            'warmSamplesPerMode': 20, 'runtime': self.runtime, 'environment': environment,
+            'modes': {role: {'artifact': value} for role, value in artifacts.items()},
+            'behaviorFailureRoles': ['reference'], 'initialReferenceScrollFailure': True,
+            'timing': {'diagnostic': False, 'reasons': []}, 'candidateVsReference': {'overLimit': []},
+        })
+
+        def verify():
+            return wf.performance_evidence(self.root, proof_dir, candidate_hash, reference_hash, members, self.runtime)
+
+        current = {key: value for key, value in environment.items() if key != 'fixtureSha256'}
+        with mock.patch.object(wf, 'performance_desktop', return_value=current):
+            proof = verify()
+            self.assertEqual(proof['candidate_sha256'], candidate_hash)
+            self.assertEqual(len(proof['files']), 14)
+            file = proof_dir / f'candidate-2-{wf.PERFORMANCE_STEP}.json'
+            changed = wf.read_json(file)
+            changed['reading']['shiftPx'] = -2.15
+            wf.write_json(file, changed)
+            with self.assertRaisesRegex(wf.WorkflowError, 'Reading position or jump'):
+                verify()
+            changed['reading']['shiftPx'] = 1.75
+            changed['samples'][1]['behavior']['endMarkerVisible'] = False
+            wf.write_json(file, changed)
+            with self.assertRaisesRegex(wf.WorkflowError, 'did not settle at the bottom'):
+                verify()
+        with mock.patch.object(wf, 'performance_desktop', return_value=dict(current, electronSha256='e' * 64)):
+            with self.assertRaisesRegex(wf.WorkflowError, 'Desktop or chat performance fixture changed'):
+                verify()
 
     def test_preview_binds_runtime_and_refuses_changed_runtime_at_verify(self):
         path, _ = self.make_preview()
@@ -784,9 +953,28 @@ class ReleaseWorkflowTest(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(wf.WorkflowError):
                 wf.safe_name(name)
 
+    @unittest.skipUnless(os.name == 'nt', 'Staging is only supported on Windows')
+    def test_install_staging_and_plan_recheck_require_chat_performance(self):
+        path, result = self.make_verified_official_archive()
+        hermes = self.root / 'Hermes'
+        hermes.mkdir()
+        out = self.root / '.local/install-stage-performance'
+        missing_proof = 'requires chat performance evidence'
+        with self.assertRaisesRegex(wf.WorkflowError, missing_proof):
+            wf.stage_install(self.root, path, self.archive, out, 'owner', hermes)
+        self.assertFalse(out.exists())
+
+        with mock.patch.object(wf, 'INITIAL_PERFORMANCE_REFERENCE', result['archive_sha256']):
+            prepared = wf.stage_install(self.root, path, self.archive, out, 'owner', hermes)
+            self.assertEqual(prepared['status'], 'prepared_only')
+            verified = wf.check_stage(self.root, out, 'owner', hermes)
+            self.assertEqual(verified['status'], 'prepared_files_still_match')
+        with self.assertRaisesRegex(wf.WorkflowError, missing_proof):
+            wf.check_stage(self.root, out, 'owner', hermes)
+
     @unittest.skipUnless(os.name == 'nt', 'Full backup uses Windows hard links')
     def test_install_staging_preserves_streams_acl_and_never_installs(self):
-        path, _ = self.make_verified_official_archive()
+        path, _ = self.make_verified_official_archive(initial_performance_reference=True)
         hermes = self.root / 'Тестовый Hermes'
         target = hermes / 'desktop-plugins/hermes-codex-visual/plugin.js'
         target.parent.mkdir(parents=True)
@@ -841,7 +1029,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'nt', 'Full backup uses Windows hard links')
     def test_install_staging_refuses_changed_target_without_overwriting(self):
-        path, _ = self.make_verified_official_archive()
+        path, _ = self.make_verified_official_archive(initial_performance_reference=True)
         hermes = self.root / 'Hermes'
         target = hermes / 'desktop-plugins/hermes-codex-visual/plugin.js'
         target.parent.mkdir(parents=True)
@@ -867,7 +1055,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'nt', 'Full backup uses Windows hard links')
     def test_install_staging_refuses_runtime_change_before_final_check(self):
-        path, _ = self.make_verified_official_archive()
+        path, _ = self.make_verified_official_archive(initial_performance_reference=True)
         hermes = self.root/'Hermes'
         target = hermes/'desktop-plugins/hermes-codex-visual/plugin.js'
         target.parent.mkdir(parents=True)
@@ -883,7 +1071,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertFalse(journal['installed'])
 
     def test_install_staging_requires_tested_zip_and_owner(self):
-        path, _ = self.make_verified_official_archive()
+        path, _ = self.make_verified_official_archive(initial_performance_reference=True)
         hermes = self.root / 'Hermes'
         out = self.root / '.local/install-stage'
         with self.assertRaises(Exception):

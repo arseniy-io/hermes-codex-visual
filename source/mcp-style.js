@@ -10,6 +10,10 @@ export function registerMcpStyle(ctx, active) {
     backdrop-filter: none;
     background-color: light-dark(#0000004d, #00000080);
   }
+  /* Hermes gives this dialog a transition duration before the popup sheet
+     is mounted. Apply its final corners on the first frame and leave the
+     opening keyframes and nested controls alone. */
+  ${details} { transition-property: none; }
   /* Russian status labels need more space than their English equivalents. */
   ${details} header > div.grid > div.flex {
     flex-wrap: wrap;

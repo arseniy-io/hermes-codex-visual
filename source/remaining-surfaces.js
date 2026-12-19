@@ -33,7 +33,7 @@ export function registerRemainingSurfaces(ctx, active) {
   // roster is still loading and has no rows to anchor a selector to.
   const botPane = `${active} [data-hcv-sidebar-shell]:has(> [data-panel-header] [data-tree-tab="hermes-bots:pane"][aria-selected="true"]) > .relative.flex-1 > .absolute.inset-0:not([data-pane-hidden]) > .h-full.flex-col`
   const botLoading = `${botPane} > div:has(> [role="status"] > .glyph-spinner)`
-  const terminalRail = `${active}:has([data-hcv-sidebar-shell] [data-tree-tab="terminal"][aria-selected="true"]) [data-pane-host="terminal"] [data-suppress-pane-reveal] > [role="tablist"]`
+  const terminalRail = `${active} [data-pane-host="terminal"][data-hcv-sidebar-terminal] [data-suppress-pane-reveal] > [role="tablist"]`
   mountCSS(ctx, 'data-hcv-remaining-surfaces', `
 @media (forced-colors: none) {
   ${codexIconRules(`${active} button[aria-haspopup="menu"] > .codicon-add`, 'plus')}
@@ -287,7 +287,7 @@ export function registerRemainingSurfaces(ctx, active) {
 @media (forced-colors: none) {
   ${terminalRail} { padding-block-start: 6px; }
 }
-`, { surface: '[data-tree-tab="terminal"][aria-selected="true"]' })
+`, { surface: '[data-pane-host="terminal"][data-hcv-sidebar-terminal]', retainAfterFirstUse: true })
   mountCSS(ctx, 'data-hcv-dialog-fields', `
 @media (forced-colors: none) {
   ${dialog} :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]) {

@@ -14,6 +14,7 @@ from uuid import uuid4
 import release_lock as shared
 import release_queue_build as builder
 import release_queue_install as installer
+import release_queue_live_b2 as desktop_b2
 import release_queue_live_fence as fence
 import release_queue_live_plan as plans
 import release_workflow as workflow
@@ -42,7 +43,34 @@ COMMENTARY_MATERIAL = {COMMENTARY_STAGER} | {
     prefix + suffix for prefix in COMMENTARY_FAMILIES for suffix in ("/manifest.json", "/core.patch")
 }
 COMMENTARY_MATERIAL_SHA256 = "b097fb360d6dbf06f948af0a0fe6a92b38acdc3f67fb65276ea35acfc00eaf6a"
-LIVE_CORE_REPLACEMENTS = {MANAGED_WORKER}.union(*COMMENTARY_FAMILIES.values())
+# Exact pair of complete core bundles. Only the four standalone helpers
+# need new runtime bytes, the other changes are their manifests and docs.
+HELPER_BUNDLES = (
+    "65e0dbc7718f1fb3b507b124d0be4a8d63f9ed3568c2c114f91d97cff80fe701",
+    "0d7ae88af2cd5d9883dc1986112ac9a00c4adf5ae558ac5bf0f0ee84c83ddab7",
+)
+# The 145 recovery fix changes one runtime helper. Four standalone
+# installers and the helper manifest also contribute to the ZIP identity.
+STOP_HELPER_BUNDLES = (
+    "0d7ae88af2cd5d9883dc1986112ac9a00c4adf5ae558ac5bf0f0ee84c83ddab7",
+    "fa329013f80e00f0e9c0584bb6047e4309f252c3c45aaac05be0ef73a3186495",
+)
+REVIEWED_HELPERS = {
+    "gateway/hcv_tree_owner.py": "source/hermes-turn-control/hcv_tree_owner.py",
+    "tools/hcv_inproc_tree.py": "source/hermes-turn-control/hcv_inproc_tree.py",
+    "tui_gateway/hcv_stop_tree.py": "source/hermes-turn-control/hcv_stop_tree.py",
+    "tools/hcv_file_changes.py": "source/hermes-timeline/file_capture.py",
+}
+# The two picker upgrades and their helper were reviewed together. Match the
+# entire old and new runtime bundles before interpreting any upgrade hunks.
+PICKER_BUNDLES = (
+    STOP_HELPER_BUNDLES[1],
+    "63bb5fba3c8197c67638cbfd58b923322d1b8a52d1b6b73a021eebd17cebaabb",
+)
+PICKER_UPGRADES = frozenset({"agent/codex_service_tiers.py", "gateway/session_config.py"})
+PICKER_HELPER = "agent/hcv_model_speed.py"
+LIVE_CORE_REPLACEMENTS = {MANAGED_WORKER, PICKER_HELPER}.union(
+    *COMMENTARY_FAMILIES.values(), REVIEWED_HELPERS, PICKER_UPGRADES)
 
 
 class LiveError(QueueError):
@@ -223,11 +251,16 @@ class Maintenance:
         self.probe_package = probe
         self.marker = workflow.plain(self.root / fence.MARKER_NAME)
         self.permit = workflow.plain(self.root / fence.PROBE_NAME)
+        self.companion = None
         self.proven = True
 
     def validate_targets(self, intent_id, targets):
         desktop, agent = installed_package_roots(self.root)
         core = {self.root / "hermes-agent" / name for name in LIVE_CORE_REPLACEMENTS}
+        if self.companion:
+            if not self.companion.targets.keys() <= set(targets):
+                raise LiveError("Incomplete Desktop update in installation journal")
+            core.update(self.companion.targets)
         for target in targets:
             if not (target == desktop / "plugin.js" or target in core or target.is_relative_to(agent)
                     or target.is_relative_to(self.project)):
@@ -275,6 +308,8 @@ class Maintenance:
         if not self.marker_owner(intent_id):
             raise LiveError("The durable Hermes startup barrier was lost")
         self._verify_core(self.store.current_base())
+        if self.companion:
+            self.companion.verify(expected, "old")
 
     def _verify_core(self, base):
         pins = base.get("core_files", {})
@@ -298,6 +333,8 @@ class Maintenance:
                 if target in expected:
                     pins[name] = expected[target]
         self._verify_core({"core_files": pins})
+        if self.companion:
+            self.companion.verify(expected, version)
         if version == "new":
             record = self.store.candidate(intent["selection"]["key"]) if intent else None
             if not record or record["state"] != "ready":
@@ -436,7 +473,67 @@ def stage_commentary_update(project, core, old_parts, new_parts, pins):
     return proposed_pins, replacements
 
 
+def _stage_picker_update(project, core, old_parts, new_parts, pins):
+    """Prepare only the two reviewed in-place upgrades and the packaged helper."""
+    prefix = "source/hermes-model-speed/"
+    manifest = prefix + "manifest.json"
+    before, after = (json.loads(parts[manifest]) for parts in (old_parts, new_parts))
+    engine = workflow.plain(project / COMMENTARY_STAGER)
+    if not workflow.regular(engine) == old_parts[COMMENTARY_STAGER] == new_parts[COMMENTARY_STAGER]:
+        raise LiveError("The installed picker patch engine differs from the reviewed source")
+    stager = run_path(str(engine))
+
+    def preimage(name, expected):
+        data = workflow.regular(workflow.plain(core / name))
+        if workflow.digest(data) != expected or pins.get(name) != expected:
+            raise LiveError(f"The picker runtime differs from its installed pin: {name}")
+        return data
+
+    replacements = {}
+    for name in sorted(PICKER_UPGRADES):
+        previous = before["files"].pop(name)
+        current = after["files"].pop(name)
+        upgrade = current["upgrade"]
+        if previous["baseline"] != current["baseline"] or previous["candidate"] != upgrade["from"]:
+            raise LiveError(f"Incorrect picker upgrade base: {name}")
+        edits = stager["patches"](upgrade["patch"])
+        if set(edits) != {name}:
+            raise LiveError(f"Unexpected picker upgrade target: {name}")
+        data = stager["apply"](preimage(name, upgrade["from"]), edits[name], name)
+        if workflow.digest(data) != current["candidate"]:
+            raise LiveError(f"Incorrect picker upgrade result: {name}")
+        replacements[name] = data
+    previous, current = before.pop("helper"), after.pop("helper")
+    if (before != after or previous["target"] != PICKER_HELPER or current["target"] != PICKER_HELPER
+            or current["source"] != previous["source"] or previous["candidate"] != current["baseline"]):
+        raise LiveError("Unexpected picker manifest change")
+    source = prefix + current["source"]
+    if (preimage(PICKER_HELPER, current["baseline"]) != old_parts[source]
+            or workflow.digest(new_parts[source]) != current["candidate"]):
+        raise LiveError("Incorrect picker helper bytes")
+    replacements[PICKER_HELPER] = new_parts[source]
+    for name, data in replacements.items():
+        compile(data, name, "exec")
+    return replacements
+
+
 def stage_core_updates(project, core, old_parts, new_parts, pins):
+    bundles = tuple(workflow.inputs_hash({k: workflow.digest(v) for k, v in parts.items()})
+                    for parts in (old_parts, new_parts))
+    if bundles == PICKER_BUNDLES:
+        return pins, _stage_picker_update(project, core, old_parts, new_parts, pins)
+    if bundles in (HELPER_BUNDLES, STOP_HELPER_BUNDLES):
+        replacements = {}
+        for target, source in REVIEWED_HELPERS.items():
+            if bundles == STOP_HELPER_BUNDLES and target != "tui_gateway/hcv_stop_tree.py":
+                continue
+            current = workflow.regular(workflow.plain(core / target))
+            if current != old_parts[source] or workflow.digest(current) != pins.get(target):
+                raise LiveError(f"The reviewed helper differs from the installed base: {target}")
+            compile(new_parts[source], target, "exec")
+            replacements[target] = new_parts[source]
+        return pins, replacements
+
     changes = {name for name in old_parts.keys() | new_parts.keys() if old_parts.get(name) != new_parts.get(name)}
     replacements = {}
     if changes & COMMENTARY_MATERIAL:
@@ -451,7 +548,7 @@ def stage_core_updates(project, core, old_parts, new_parts, pins):
     return pins, replacements
 
 
-def file_plan(project, state, root, base):
+def file_plan(project, state, root, base, *, companion=None):
     desktop, agent = installed_package_roots(root)
     core = root / "hermes-agent"
 
@@ -468,10 +565,14 @@ def file_plan(project, state, root, base):
             pins, replacements = stage_core_updates(project, core, plans.core_parts(previous.members, previous.agents),
                                                     plans.core_parts(files, agents), pins)
         evidence = plans.ActiveCore(old_digest, new_digest, pins, replacements)
-        verified = plans.make_plan(project, state, desktop, agent, core, active_core=evidence)(
-            old, new, files, receipt)
-        return [item for item in verified if not item["target"].is_relative_to(core)
-                or item["target"].relative_to(core).as_posix() in replacements]
+        preimages = companion.preimages if companion else None
+        verified = plans.make_plan(project, state, desktop, agent, core, active_core=evidence,
+                                   project_before=preimages)(old, new, files, receipt)
+        changes = [item for item in verified if not item["target"].is_relative_to(core)
+                   or item["target"].relative_to(core).as_posix() in replacements]
+        if companion:
+            changes.extend(companion.plan(receipt))
+        return changes
 
     return create
 
@@ -539,7 +640,6 @@ def install(project, state, store, request_install, *, request=None):
     config = workflow.read_json(state / "live.json")
     maintenance = Maintenance(project, state, config, store, probe_isolated)
     host = maintenance.host
-    plan = file_plan(project, state, maintenance.root, store.current_base())
     with project_owner(project, state):
         if not maintenance.marker.exists():
             pending = store.pending_install()
@@ -556,6 +656,11 @@ def install(project, state, store, request_install, *, request=None):
                 assert_desktop_closed(host)
             except LiveError as error:
                 return {"status": "waiting_for_exit", "request": request, "reason": str(error)}
+        intent = store.pending_install()
+        if request and not intent:
+            intent = store.installed(request)
+        maintenance.companion = desktop_b2.for_intent(state, maintenance.root / "hermes-agent", intent)
+        plan = file_plan(project, state, maintenance.root, store.current_base(), companion=maintenance.companion)
         assert_setup_not_staged(maintenance.root)
         snapshot = host.read("inspect")
         if snapshot["unavailable"] or any(owner["active_agents"] or owner["active_items"]

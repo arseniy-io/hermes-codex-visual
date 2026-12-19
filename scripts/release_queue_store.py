@@ -191,12 +191,15 @@ def _identity(item):
     return [item["task_id"], item["revision"], item["base_id"], item["digest"]]
 
 
-def _selection_key(base, items):
+def _selection_key(base, items, owners=()):
     identities = []
     for item in items:
         previous = item["installed_revision"]
         identities.append([_identity(item), None if previous is None else _identity(previous)])
-    return sha256(_json({"base": base, "items": identities}).encode("ascii")).hexdigest()
+    document = {"base": base, "items": identities}
+    if owners:
+        document["owners"] = [_identity(i) for i in owners]
+    return sha256(_json(document).encode("ascii")).hexdigest()
 
 
 def _record(row):
@@ -334,6 +337,27 @@ class QueueStore:
             item["installed_revision"] = _record(previous)
         return item
 
+    def _owners(self, db, items, generation):
+        # Only the last installed revision of an unselected task can still
+        # own an edit. Selected replacements declare their own final delta.
+        paths = {entry["path"] for item in items if item["installed_revision"]
+                 for entry in item["installed_revision"]["payload"]["files"]}
+        if not paths:
+            return []
+        replacing = {item["task_id"] for item in items}
+        result = []
+        rows = db.execute("""SELECT r.task_id, max(r.revision) AS installed_revision
+                             FROM revisions r JOIN bases b ON b.id = r.installed_base_id
+                             WHERE b.generation <= ? GROUP BY r.task_id ORDER BY r.task_id""", (generation,))
+        for task in rows:
+            number = task["installed_revision"]
+            if not number or task["task_id"] in replacing:
+                continue
+            other = _record(self._revision(db, task["task_id"], number))
+            if any(entry["path"] in paths for entry in other["payload"]["files"]):
+                result.append(other)
+        return result
+
     def _selection(self, db):
         row = self._current(db)
         base = None if row is None else json.loads(row["document"])
@@ -343,7 +367,12 @@ class QueueStore:
             installed = task["installed_revision"]
             if latest is not None and latest > (installed or 0):
                 items.append(self._item(db, task["task_id"], latest, installed))
-        return {"base": base, "key": _selection_key(base, items), "items": items}
+        result = {"base": base, "key": _selection_key(base, items), "items": items}
+        owners = self._owners(db, items, row["generation"]) if row else []
+        if owners:
+            result["owners"] = owners
+            result["key"] = _selection_key(base, items, owners)
+        return result
 
     def selection(self) -> dict:
         with self._transaction() as db:
@@ -356,9 +385,11 @@ class QueueStore:
         return db.execute("SELECT * FROM intents WHERE id = ?", (intent_id,)).fetchone()
 
     def _frozen(self, db, intent):
-        base = db.execute("SELECT document FROM bases WHERE id = ?", (intent["base_id"],)).fetchone()
+        base = db.execute("SELECT document, generation FROM bases WHERE id = ?", (intent["base_id"],)).fetchone()
         items = [self._item(db, *ref) for ref in json.loads(intent["refs"])]
+        owners = self._owners(db, items, base["generation"])
         return {"id": intent["id"], "selection": {
+            **({"owners": owners} if owners else {}),
             "base": json.loads(base["document"]), "key": intent["selection_key"], "items": items,
         }}
 
@@ -403,7 +434,7 @@ class QueueStore:
             return None
         return {"key": key, "state": row["state"], "details": json.loads(row["details"])}
 
-    def _validate_selection(self, db, base, key, items):
+    def _validate_selection(self, db, base, key, items, owners):
         known = db.execute("SELECT * FROM bases WHERE id = ?", (base["id"],)).fetchone()
         if known is None or known["document"] != _base_json(base):
             raise QueueError("Candidate base does not match an approved base record")
@@ -427,11 +458,13 @@ class QueueStore:
             if revision <= (previous or 0) or _json(item) != _json(expected):
                 raise QueueError("Candidate item does not match the exact queued revision and installed predecessor")
             verified_items.append(expected)
-        if key != _selection_key(base, verified_items):
+        if owners != self._owners(db, verified_items, known["generation"]):
+            raise QueueError("Candidate is missing the installed owners of shared edits")
+        if key != _selection_key(base, verified_items, owners):
             raise QueueError("Candidate selection key does not match its exact contents")
 
     def save_candidate(self, selection: dict, state: str, details: dict) -> dict:
-        if not isinstance(selection, dict) or set(selection) != {"base", "key", "items"}:
+        if not isinstance(selection, dict) or set(selection) - {"owners"} != {"base", "key", "items"}:
             raise QueueError("Candidate must refer to a queue selection")
         base, key, items = selection["base"], selection["key"], selection["items"]
         _base_json(base)
@@ -447,7 +480,7 @@ class QueueStore:
             if _version(details.get("version")) <= _version(base["version"]):
                 raise QueueError("Candidate version must be newer than its base")
         with self._transaction(write=True) as db:
-            self._validate_selection(db, base, key, items)
+            self._validate_selection(db, base, key, items, selection.get("owners", []))
             existing = self._candidate(db, key)
             if existing is not None and existing["state"] == "ready":
                 if state == "blocked" or existing["details"] == details:
@@ -463,7 +496,7 @@ class QueueStore:
         details = {"reason": reason, "build_request": build_request, "retry_pending": True}
         document = _json(details)
         with self._transaction(write=True) as db:
-            self._validate_selection(db, selection["base"], key, selection["items"])
+            self._validate_selection(db, selection["base"], key, selection["items"], selection.get("owners", []))
             if self._candidate(db, key) != previous:
                 raise QueueError("Candidate changed while scheduling its checks")
             db.execute("""INSERT INTO candidates VALUES (?, 'blocked', ?)

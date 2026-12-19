@@ -153,12 +153,14 @@ export function registerSummarySources(ctx, active) {
   const style = document.createElement('style')
   style.dataset.hcvSummarySources = ''
   style.textContent = `
-    ${view} {
+    ${active} [data-hcv-sources-compact],
+    ${active} [data-hcv-sources-pane],
+    ${active} [data-hcv-summary-items] {
       --hcv-source-tertiary: light-dark(rgb(26 28 31 / 50%), rgb(255 255 255 / 50%));
       color: var(--hcv-text); font: 13px/20px var(--hcv-ui-font); text-align: start; min-inline-size: 0;
     }
     ${view} ul { list-style: none; margin: 0; padding: 0; }
-    ${view} :is(button, p) { margin: 0; }
+    ${view} button, ${view} p { margin: 0; }
     ${view} button { appearance: none; background: transparent; border: 0; color: inherit; font: inherit; text-align: inherit; cursor: pointer; }
     ${view} button:focus-visible { outline: 2px solid var(--hcv-focus); outline-offset: -2px; }
     ${view} .hcv-source-leading { display: grid; place-items: center; flex: 0 0 18px; inline-size: 18px; }

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
+import { localPathKey } from '../source/local-environment-run.js'
 
 const source = fs.readFileSync(new URL('../source/local-environment.js', import.meta.url), 'utf8')
 const code = source.slice(source.indexOf('export function registerLocalEnvironment('), source.indexOf('\nfunction styles('))
   .replace('export function ', 'function ')
 
-function fixture({ delayed = false, pauseAt = delayed ? 1 : 0 } = {}) {
+function fixture({ delayed = false, pauseAt = delayed ? 1 : 0, platform = 'win32', trees = [] } = {}) {
   let current = true, resolvePath, release, registered, run
   const stored = new Map(), writes = []
   const atom = initial => { let value=initial; return { get:()=>value, set:next=>{value=next} } }
@@ -21,9 +22,9 @@ function fixture({ delayed = false, pauseAt = delayed ? 1 : 0 } = {}) {
     if (paths === pauseAt) return new Promise(resolve => { resolvePath = () => resolve(cwd) })
     return cwd
   }
-  const dependencies = { document, atom, host, desktopPlatform: ()=>'win32', localPathKey: value=>value.toLowerCase(),
+  const dependencies = { document, atom, host, desktopPlatform: ()=>platform, localPathKey,
     styles: () => '', mountStyle() {}, window: { hermesDesktop: {} }, checkedLocalPath,
-    readWorkspaceTrees: async () => [], runLocalScript: options => { run=options; return () => {} },
+    readWorkspaceTrees: async () => trees, runLocalScript: options => { run=options; return () => {} },
     crypto: { randomUUID: ()=>'new-revision' }, TITLEBAR_AREAS: { center:'center' }, h: (_component,props)=>props,
     EnvironmentSlot: () => {}, words: () => ({ setup:'setup', saved:'saved', path:'path' }),
     emptyEnvironment: name => ({ name, setup:{}, cleanup:{}, actions:[] }), folderName: value=>value.split('/').at(-1),
@@ -34,6 +35,15 @@ function fixture({ delayed = false, pauseAt = delayed ? 1 : 0 } = {}) {
     get model() { return registered.render().model.get() }, get save() { return registered.render().save },
     get run() { return run }, close() { release() } }
 }
+
+test('a POSIX root checkout owns nested folders outside other worktrees', async () => {
+  const f = fixture({ platform: 'linux', trees: [{ path: '/', isMain: true }, { path: '/app' }] })
+  try {
+    assert.equal(await f.api.open({ cwd: '/apple', projectName: 'A', isCurrent: f.isCurrent }), true)
+    assert.equal(f.model.cwd, '/')
+    assert.equal(f.model.source, '/')
+  } finally { f.close() }
+})
 
 test('changing focus while local settings are being opened cannot open a dialog for the prior tile', async () => {
   const f = fixture({ delayed:true })

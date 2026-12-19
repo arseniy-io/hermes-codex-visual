@@ -22,13 +22,20 @@ from email.parser import BytesParser
 
 # Only the reviewed run-local.ps1 is interpreted.  A new runner needs review;
 # a guess at PowerShell semantics could silently select the wrong interpreter.
-TRUSTED_RUNNERS = frozenset({
+PINNED_RUNNERS = frozenset({
+    "85e466293312a7bfe5476032a5af0f065509f4afbf313ef656f39d6ea9c0c48f",
+    "24d0660e92817ebef9212cd5fc44d0f98a3bd1ec3d57941cafb7a4e073068533",
+    "ad3b86d195b085b624545736c7c8881afb3101ba4b3f32c41300de1e2d5be94d",
+})
+RUNTIME_GUARD_SHA256 = "df91a2578d999f38d67c2a44db04057ca362d797c28b54d1787f527fde0d7a97"
+TRUSTED_RUNNERS = PINNED_RUNNERS | frozenset({
     "9afed5d8c4d3b60643cedfebce47bba99f8af27e957dadac9cbfc98fbc633dc6",
 })
 # The AST checks below describe only these reviewed source bytes.  The host
 # resolves _core dynamically; these hashes do not prove runtime binding.
 TRUSTED_MCP_SOURCES = frozenset({
     "6cc73f8ec7d270bf30433a85c5b05a6384afdd08d543368c54187f94840e04e5",
+    "60633eecc51ff986de1b71f8a3a23e8c7b2d4bd1cd06d1d49557522e6d74a843",
 })
 TRUSTED_HOST_SOURCES = frozenset({
     "5fa2b2077d0dedc5c36cd40eecfa58a9a3a4d8875406c77e676fb285b183b990",
@@ -126,8 +133,11 @@ def _json_object(pairs):
 
 
 def _runner_selection(raw, allowed):
-    if hashlib.sha256(raw).hexdigest() not in allowed:
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest not in allowed:
         raise Unknown("runner_not_reviewed")
+    if digest in PINNED_RUNNERS:
+        return None  # The private test venv is intentionally separate from installs/.../facts.json.
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeError as exc:
@@ -136,6 +146,30 @@ def _runner_selection(raw, allowed):
     if len(matches) != 1:
         raise Unknown("unsupported_runner")
     return matches[0]
+
+
+def _pinned_venv(project: Path, hermes: Path):
+    """Resolve the reviewed guard's inputs without running the guard or its Python."""
+    guard = _safe_read(project / "scripts" / "test_runtime_guard.py")
+    if hashlib.sha256(guard).hexdigest() != RUNTIME_GUARD_SHA256:
+        raise Unknown("runtime_guard_not_reviewed")
+    raw = _safe_read(project / "verification" / "test-runtime-pin.json")
+    pin = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_json_object)
+    if (not isinstance(pin, dict) or set(pin) != {"schema", "runtime_id", "manifest_sha256", "tree_sha256"}
+            or type(pin["schema"]) is not int or pin["schema"] != 1
+            or not isinstance(pin["runtime_id"], str) or not GENERATION.fullmatch(pin["runtime_id"])
+            or not all(isinstance(pin[k], str) and re.fullmatch("[0-9a-f]{64}", pin[k])
+                       for k in ("manifest_sha256", "tree_sha256"))):
+        raise Unknown("invalid_runtime_pin")
+    folder = hermes.parent / "hermes-codex-visual-test" / "runtimes" / pin["runtime_id"]
+    raw = _safe_read(folder / "manifest.json")
+    if hashlib.sha256(raw).hexdigest() != pin["manifest_sha256"]:
+        raise Unknown("runtime_manifest_changed")
+    manifest = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_json_object)
+    if (not isinstance(manifest, dict) or type(manifest.get("schema")) is not int
+            or any(manifest.get(k) != pin[k] for k in ("schema", "runtime_id", "tree_sha256"))):
+        raise Unknown("inconsistent_runtime_manifest")
+    return folder / "venv"
 
 
 def _version_from_metadata(site: Path):
@@ -157,6 +191,8 @@ def _required_mcp(raw):
     try:
         data = tomllib.loads(raw.decode("utf-8"))
         project = data["project"]
+        if not isinstance(project, dict):
+            raise ValueError()
         lists = [project.get("dependencies", [])]
         extras = project.get("optional-dependencies", {})
         if not isinstance(extras, dict):
@@ -252,20 +288,27 @@ def diagnose(project: Path, hermes: Path, *, allowed_runners=TRUSTED_RUNNERS,
         _inspect_path(hermes, leaf_directory=True)
         agent = hermes / "hermes-agent"
         _inspect_path(agent, leaf_directory=True)
-        key = hashlib.sha256(str(agent.resolve(strict=True)).encode("utf-8")).hexdigest()[:16]
-        if not KEY.fullmatch(key):
-            raise Unknown("unexpected_install_key")
         runner = _safe_read(project / "verification" / "run-local.ps1")
-        runner_key, runner_generation = _runner_selection(runner, allowed_runners)
-        if runner_key != key:
-            raise Unknown("runner_install_key_mismatch")
-        env_root = hermes / "installs" / key / "environments"
-        _inspect_path(env_root, leaf_directory=True)
-        fact_path = hermes / "installs" / key / "facts.json"
-        facts = _safe_read(fact_path)
-        selected, selected_generation = _fact_venv(facts, env_root)
-        test_env = env_root / runner_generation / "venv"
-        for env in (test_env, selected):
+        legacy = _runner_selection(runner, allowed_runners)
+        if legacy is None:
+            test_env = _pinned_venv(project, hermes)
+            environments = (test_env,)
+            selection = "private_pin"
+        else:
+            runner_key, runner_generation = legacy
+            key = hashlib.sha256(str(agent.resolve(strict=True)).encode("utf-8")).hexdigest()[:16]
+            if not KEY.fullmatch(key):
+                raise Unknown("unexpected_install_key")
+            if runner_key != key:
+                raise Unknown("runner_install_key_mismatch")
+            env_root = hermes / "installs" / key / "environments"
+            _inspect_path(env_root, leaf_directory=True)
+            facts = _safe_read(hermes / "installs" / key / "facts.json")
+            selected, selected_generation = _fact_venv(facts, env_root)
+            test_env = env_root / runner_generation / "venv"
+            environments = (test_env, selected)
+            selection = "same" if selected_generation == runner_generation else "different"
+        for env in environments:
             _inspect_path(env, leaf_directory=True)
             _inspect_path(env / "Scripts" / "python.exe", leaf_directory=False)
             _safe_read(env / "pyvenv.cfg")
@@ -280,7 +323,6 @@ def diagnose(project: Path, hermes: Path, *, allowed_runners=TRUSTED_RUNNERS,
             raise Unknown("host_source_not_reviewed")
         signature = _signature(mcp_source)
         host = _host_call(host_source)
-        selection = "same" if selected_generation == runner_generation else "different"
         version_state = "same" if version == requirement else "different"
         static_conflict = host == "present" and signature == "absent"
         status = "static_mismatch" if selection == "different" or version_state == "different" or static_conflict else "no_detected_static_mismatch"

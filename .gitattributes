@@ -8,3 +8,6 @@
 /scripts/stage-hermes-model-speed.py -text
 /source/hermes-model-speed/hcv_codex_diff_bridge.py -text
 /source/hermes-model-speed/manifest.json -text
+/scripts/release_desktop.py -text
+/scripts/release_queue_live_job.py -text
+/verification/run-local.ps1 -text

@@ -147,7 +147,7 @@ class PlanTest(unittest.TestCase):
                         for name in outputs},
         }
 
-    def build(self, root, version, label, *, agent_version=None, extra_core_files=None):
+    def build(self, root, version, label, *, agent_version=None, extra_core_files=None, legacy=False):
         manifest = {"name": PLUGIN, "version": version, "hermesAgentPackage": True, "hermesTimelineCore": True}
         write_json(root / "package.json", manifest)
         write_json(root / "package-lock.json", {"version": version})
@@ -158,6 +158,10 @@ class PlanTest(unittest.TestCase):
         put(root / "verification/sandbox.spec.mjs", b"fixture\n")
         for name in ("package.py", "build.mjs"):
             put(root / "scripts" / name, (PROJECT / "scripts" / name).read_bytes())
+        if legacy:
+            builder_path = root / "scripts/build.mjs"
+            put(builder_path, builder_path.read_bytes().replace(
+                b"['plugin.yaml', 'dashboard/manifest.json']", repr(["plugin.yaml", *AGENT_FILES]).encode()))
         put(root / "scripts/stage-hermes-timeline.py", b"# synthetic core stage\n")
         put(root / "scripts/install-hermes-timeline.py", b"# synthetic installer\n")
         folder = root / "source/hermes-timeline"
@@ -180,7 +184,8 @@ class PlanTest(unittest.TestCase):
         put(root / ".local/plugin.js", (root / "plugin.js").read_bytes())
         declared, agents = workflow.declared_files(root, manifest)
         for name in agents:
-            put(root / name, declared[name].read_bytes())
+            if legacy or name not in workflow.AGENT_PYTHON:
+                put(root / name, declared[name].read_bytes())
         archive = root / "dist" / f"{PLUGIN}-v{version}-local.zip"
         archive.parent.mkdir()
         with ZipFile(archive, "w") as package:
@@ -226,6 +231,32 @@ class PlanTest(unittest.TestCase):
         self.assertNotIn(self.agent / "source/hermes-timeline/timing.py", mapped)
         self.assertEqual((self.desktop / "plugin.js").read_bytes(), self.old_members["plugin.js"])
         self.assertFalse((self.project / "dist" / self.archive.name).exists())
+
+    def test_frozen_full_build_updates_sources_and_installed_agent_but_preserves_git_entries(self):
+        old = self.build(self.root / "legacy", "1.0.0", "old", legacy=True)
+        self.old, archive, _, _ = old
+        self.old["archive_sha256"] = workflow.digest(archive.read_bytes())
+        put(self.old_archive, archive.read_bytes())
+        put(self.project / "dist/SHA256SUMS.txt", (archive.parent / "SHA256SUMS.txt").read_bytes())
+        self.workspace = self.state / "legacy" / "workspace"
+        self.new, self.archive, self.members, self.agents = self.build(self.workspace, "1.0.1", "new", legacy=True)
+        self.save_candidate_receipt()
+        for name in ("__init__.py", "dashboard/plugin_api.py"):
+            put(self.project / name, b"Git entry")
+        targets = {row["target"]: row["after"] for row in self.plan()}
+        for name in workflow.AGENT_PYTHON:
+            self.assertIn(name, self.receipt["outputs"])
+            self.assertNotIn(self.project / name, targets)
+        source = self.project / "source/usage-backend/activity.py"
+        self.assertEqual(targets[source], b"new")
+        self.assertEqual(targets[self.agent / "activity.py"], b"new")
+        put(source, b"unrelated edit")
+        with self.assertRaisesRegex(PlanError, "Unreviewed file.*activity.py"):
+            self.plan()
+        put(source, b"old")
+        self.receipt["outputs"]["activity.py"]["sha256"] = "0" * 64
+        with self.assertRaisesRegex(PlanError, "Ready build output differs from the ZIP"):
+            self.plan()
 
     def test_project_cas_preserves_foreign_and_allows_exact_preapplied(self):
         affected = self.project / "source/new.js"
@@ -296,6 +327,107 @@ class PlanTest(unittest.TestCase):
         })
         with self.assertRaisesRegex(PlanError, "not a candidate or approved successor"):
             self.plan(active_core=bogus)
+
+    def test_picker_upgrades_are_limited_to_the_reviewed_pair_and_preimages(self):
+        from unittest.mock import patch
+        import difflib
+        import release_queue_live as live
+
+        prefix = "source/hermes-model-speed/"
+        manifest = prefix + "manifest.json"
+        source = prefix + "hcv_model_speed.py"
+        engine = (PROJECT / live.COMMENTARY_STAGER).read_bytes()
+        put(self.project / live.COMMENTARY_STAGER, engine)
+        old = {live.COMMENTARY_STAGER: engine, source: b"value = 1\n", prefix + "core.patch": b"old"}
+        new = {**old, source: b"value = 2\n", prefix + "core.patch": b"new"}
+        original, revised = {}, {}
+        pins, expected = {}, {}
+        for name in live.PICKER_UPGRADES:
+            first, second = "answer = 1\n", "answer = 2\n"
+            put(self.core / name, first.encode())
+            pins[name] = workflow.digest(first.encode())
+            expected[name] = second.encode()
+            original[name] = {"baseline": "unchanged", "candidate": pins[name]}
+            change = "".join(difflib.unified_diff([first], [second], "a/" + name, "b/" + name))
+            revised[name] = {"baseline": "unchanged", "candidate": workflow.digest(expected[name]),
+                             "upgrade": {"from": pins[name], "patch": change}}
+        name = live.PICKER_HELPER
+        put(self.core / name, old[source])
+        pins[name] = workflow.digest(old[source])
+        expected[name] = new[source]
+        for parts, files, baseline in ((old, original, "previous"), (new, revised, pins[name])):
+            helper = {"target": name, "source": "hcv_model_speed.py", "baseline": baseline,
+                      "candidate": workflow.digest(parts[source])}
+            parts[manifest] = json.dumps({"files": files, "helper": helper}).encode()
+        pair = tuple(workflow.inputs_hash({k: workflow.digest(v) for k, v in part.items()})
+                     for part in (old, new))
+
+        def stage(parts=new, installed=pins):
+            return live.stage_core_updates(self.project, self.core, old, parts, installed)
+
+        with patch.object(live, "PICKER_BUNDLES", pair):
+            self.assertEqual(stage(), (pins, expected))
+            self.assertLessEqual(expected.keys(), live.LIVE_CORE_REPLACEMENTS)
+            for target in expected:
+                self.assertEqual(workflow.digest(read(self.core / target)), pins[target])
+                with self.assertRaisesRegex(LiveError, "installed pin"):
+                    stage(installed={**pins, target: "changed"})
+            with self.assertRaises(LiveError):
+                stage({**new, source: b"unreviewed"})
+            put(self.core / name, b"unexpected")
+            with self.assertRaisesRegex(LiveError, "installed pin"):
+                stage()
+
+    def test_helper_update_needs_both_complete_bundles_and_exact_installed_bytes(self):
+        from unittest.mock import patch
+        import release_queue_live as live
+
+        old = {source: b"value = 1" for source in live.REVIEWED_HELPERS.values()}
+        new = {source: b"value = 2" for source in old}
+        pins = {}
+        for target, source in live.REVIEWED_HELPERS.items():
+            put(self.core / target, old[source])
+            pins[target] = workflow.digest(old[source])
+        pair = tuple(workflow.inputs_hash({k: workflow.digest(v) for k, v in part.items()})
+                     for part in (old, new))
+
+        def stage(parts=new, installed=pins):
+            return live.stage_core_updates(self.project, self.core, old, parts, installed)
+
+        with self.assertRaises(LiveError):
+            stage()
+        with patch.object(live, "HELPER_BUNDLES", pair):
+            self.assertEqual(stage(), (pins, {name: new[src] for name, src in live.REVIEWED_HELPERS.items()}))
+            for name, src in live.REVIEWED_HELPERS.items():
+                self.assertEqual(read(self.core / name), old[src])
+            with self.assertRaises(LiveError):
+                stage({**new, "other": b"unexpected"})
+            with self.assertRaisesRegex(LiveError, "installed base"):
+                stage(installed={})
+            put(self.core / name, b"unexpected")
+            with self.assertRaisesRegex(LiveError, "installed base"):
+                stage()
+
+    def test_stop_recovery_plan_only_stages_the_one_pinned_helper(self):
+        from unittest.mock import patch
+        import release_queue_live as live
+
+        target = "tui_gateway/hcv_stop_tree.py"
+        source = live.REVIEWED_HELPERS[target]
+        old = {source: b"value = 1", "scripts/install-hermes-turn-control.py": b"old"}
+        new = {source: b"value = 2", "scripts/install-hermes-turn-control.py": b"new"}
+        put(self.core / target, old[source])
+        pins = {target: workflow.digest(old[source])}
+        pair = tuple(workflow.inputs_hash({k: workflow.digest(v) for k, v in part.items()})
+                     for part in (old, new))
+        with patch.object(live, "STOP_HELPER_BUNDLES", pair):
+            staged = live.stage_core_updates(self.project, self.core, old, new, pins)
+            self.assertEqual(staged, (pins, {target: new[source]}))
+            self.assertEqual(read(self.core / target), old[source])
+            with self.assertRaisesRegex(LiveError, "installed base"):
+                live.stage_core_updates(self.project, self.core, old, new, {})
+            with self.assertRaises(LiveError):
+                live.stage_core_updates(self.project, self.core, old, {**new, "extra": b"x"}, pins)
 
     def test_stages_a_pinned_worker_without_writing_the_live_file(self):
         original, updated = b"value = 1\n", b"value = 2\n"

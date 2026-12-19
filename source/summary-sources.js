@@ -69,13 +69,12 @@ function sourceFrom(node) {
   return { kind, key: reference || link?.href || name, name, meta: link?.href || reference, attached, action, section }
 }
 
-export function useChatSources(getChat, scopeKey, enabled) {
+export function useChatSources(surface, scopeKey, enabled) {
   const [snapshot, setSnapshot] = useState(null)
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || !surface) return
     let frame = 0
-    let chat = null
-    let body = null
+    let body
     // Text changes inside a source must update its label, without observing
     // every streamed text node in the rest of the conversation.
     const labels = new MutationObserver(queue)
@@ -87,24 +86,33 @@ export function useChatSources(getChat, scopeKey, enabled) {
           node instanceof Element && (node.matches(sourceNodes) || node.querySelector(sourceNodes)),
         )))) queue()
     })
-    // The primary chat is replaced by navigation. Only the mounted transcript
-    // is scanned; there is no separate history, file or network request.
-    const mounts = new MutationObserver((records) => {
-      if (!chat?.isConnected || !body?.isConnected || records.some((record) =>
-        [...record.addedNodes, ...record.removedNodes].some((node) =>
-          node instanceof Element && (node.matches(transcript) || node.querySelector(transcript)),
-        ))) queue()
+    // Focus supplies the chat. Its transcript may be mounted later or replaced inside that same surface.
+    const mounts = new MutationObserver(records => {
+      if (!body || !surface.contains(body)) queue()
+      else if (records.some(record => Array.prototype.some.call(record.removedNodes,
+        node => node === body || (node instanceof Element && node.contains(body))))) watchMounts()
     })
+    function watchMounts() {
+      mounts.disconnect()
+      if (!body) {
+        mounts.observe(surface, { childList: true, subtree: true })
+        return
+      }
+      for (let parent = body.parentElement; parent; parent = parent.parentElement) {
+        mounts.observe(parent, { childList: true })
+        if (parent === surface) break
+      }
+    }
     function collect() {
       frame = 0
-      chat = getChat()
-      const next = chat?.querySelector(transcript)
+      const next = body && surface.contains(body) ? body : surface.querySelector(transcript)
       if (next !== body) {
         content.disconnect()
         body?.removeEventListener('load', queue, true)
         body = next
+        watchMounts()
         if (body) {
-          content.observe(body, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'src', 'alt', 'title'] })
+          content.observe(body, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'src', 'alt', 'title', 'data-directive-id', 'data-ref'] })
           body.addEventListener('load', queue, true)
         }
       }
@@ -124,17 +132,16 @@ export function useChatSources(getChat, scopeKey, enabled) {
         if (key && !unique.has(key)) unique.set(key, row)
       }
       const rows = [...unique.values()]
-      setSnapshot((old) => old?.scopeKey === scopeKey && old.rows.length === rows.length &&
+      setSnapshot((old) => old?.surface === surface && old.scopeKey === scopeKey && old.rows.length === rows.length &&
         rows.every((row, i) => row.action === old.rows[i].action && row.key === old.rows[i].key &&
           row.name === old.rows[i].name && row.thumbnail === old.rows[i].thumbnail &&
           row.kind === old.rows[i].kind && row.meta === old.rows[i].meta && row.attached === old.rows[i].attached &&
           row.section === old.rows[i].section)
-        ? old : { scopeKey, rows })
+        ? old : { scopeKey, surface, rows })
     }
     function queue() {
       if (!frame) frame = requestAnimationFrame(collect)
     }
-    mounts.observe(document.body, { childList: true, subtree: true })
     queue()
     return () => {
       if (frame) cancelAnimationFrame(frame)
@@ -143,6 +150,6 @@ export function useChatSources(getChat, scopeKey, enabled) {
       labels.disconnect()
       body?.removeEventListener('load', queue, true)
     }
-  }, [getChat, scopeKey, enabled])
-  return enabled && snapshot?.scopeKey === scopeKey ? snapshot.rows : []
+  }, [surface, scopeKey, enabled])
+  return enabled && snapshot?.surface === surface && snapshot?.scopeKey === scopeKey ? snapshot.rows : []
 }

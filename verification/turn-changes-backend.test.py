@@ -1,5 +1,6 @@
 from __future__ import annotations
 import importlib.util
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -40,11 +41,18 @@ class TurnChangesTest(unittest.TestCase):
         self.home_patch.start()
         self.addCleanup(self.home_patch.stop)
 
+    def captured(self, diff, *changes, cwd=None):
+        def digest(data):
+            return hashlib.sha256(data.encode()).hexdigest() if data is not None else None
+        return {"version": 1, "cwd": str(cwd or self.repo), "cwdBackend": "local", "diff": diff,
+                "files": [{"path": name, "operation": "add" if old is None else "delete" if new is None else "update",
+                           "beforeSha256": digest(old), "afterSha256": digest(new)} for name, old, new in changes]}
+
     def batch(self, old, new, path="one.txt"):
         import difflib
         text = "".join(difflib.unified_diff(old.splitlines(True), new.splitlines(True),
                                             fromfile="a/" + path, tofile="b/" + path))
-        result = mod.normalized_batch(text, str(self.repo))
+        result = mod.normalized_batch(text, str(self.repo), captured=self.captured(text, (path, old, new)))
         result.update(sourceRowId=path + old + new, savedPatch=text)
         return result
 
@@ -58,6 +66,24 @@ class TurnChangesTest(unittest.TestCase):
     def body(self, snapshot, action="undo"):
         return {**{key: snapshot[key] for key in ("scope", "snapshotId", "revision")},
                 "sessionId": "child", "parentId": "parent", "action": action}
+
+    def test_malformed_tool_entries_do_not_discard_valid_file_history(self):
+        diff = "--- a/note.txt\n+++ b/note.txt\n@@ -1 +1 @@\n-before\n+after\n"
+        rows = [
+            {"role": "user", "id": 1},
+            {"role": "assistant", "tool_calls": [
+                None, "bad", {"id": [], "name": "bad"}, {"id": "bad", "function": "bad"},
+                {"id": "p", "function": {"name": "patch"}},
+            ]},
+            {"role": "tool", "id": 2, "tool_call_id": "p", "content": {"diff": diff}},
+            None, {"role": "assistant", "tool_calls": 42},
+            {"role": "tool", "id": 3, "tool_call_id": [], "name": ["bad"]},
+            {"role": "tool", "id": {}, "_tool_call_uid": ["bad"]},
+        ]
+        with patch.object(mod, "_is_human", return_value=True):
+            turns = mod.collect_turns(rows, {})
+        self.assertEqual(len(turns), 1)
+        self.assertEqual([batch["savedPatch"] for batch in turns[0]["batches"]], [diff])
 
     def test_two_edits_same_path_reverse_in_order_and_reapply(self):
         first = self.batch("before\n", "middle\n")
@@ -77,6 +103,34 @@ class TurnChangesTest(unittest.TestCase):
         self.assertEqual(mod.apply_turn_changes(self.body(refreshed, "reapply"))["status"], "success")
         self.assertEqual((self.repo / "one.txt").read_text(), "after\n")
 
+    def test_private_stage_ignores_any_repository_above_the_temp_directory(self):
+        subdir = self.repo / "subdir"
+        subdir.mkdir()
+        target = subdir / "one.txt"
+        target.write_bytes(b"after\n")
+        text = self.batch("before\n", "after\n")["savedPatch"]
+        capture = self.captured(text, ("one.txt", "before\n", "after\n"), cwd=subdir)
+        batch = mod.normalized_batch(text, str(subdir), captured=capture)
+        batch.update(sourceRowId="subdir-edit", savedPatch=text)
+        snap = self.snapshot([batch])
+        self.assertEqual(snap["files"][0]["path"], "subdir/one.txt")
+        with patch.object(tempfile, "tempdir", str(self.repo)):
+            outcome = mod.apply_turn_changes(self.body(snap))
+            self.assertEqual(outcome["status"], "success")
+            self.assertEqual(target.read_bytes(), b"before\n")
+            current = mod.turn_changes("child", "parent")["turns"][0]
+            self.assertEqual(mod.apply_turn_changes(self.body(current, "reapply"))["status"], "success")
+            self.assertEqual(target.read_bytes(), b"after\n")
+
+    def test_profile_change_while_reading_turns_does_not_relabel_saved_edits(self):
+        turn = {"id": "turn", "batches": [self.batch("before\n", "after\n")]}
+        def read(*args, **kwargs):
+            mod._home.return_value = self.root / "other-profile"
+            return [turn]
+        with patch.object(mod, "_read_turns", side_effect=read), self.assertRaises(mod.HTTPException) as error:
+            mod.turn_changes("child", "parent")
+        self.assertEqual(error.exception.status_code, 409)
+
     def test_conflict_does_not_change_user_edit(self):
         batch = self.batch("before\n", "after\n")
         (self.repo / "one.txt").write_bytes(b"hand edit\n")
@@ -86,10 +140,196 @@ class TurnChangesTest(unittest.TestCase):
         self.assertEqual(outcome["errorCode"], "conflict")
         self.assertEqual((self.repo / "one.txt").read_text(), "hand edit\n")
 
+    def test_similar_blocks_and_manual_restore_are_not_shifted_by_git(self):
+        target = self.repo / "one.txt"
+        plain = "0\nA\nB\nC\nD\nE\nF\n7\n"
+        edited = plain.replace("C\n", "C\nX\n")
+        for index, (before, after) in enumerate(((plain + edited, edited * 2), (plain * 2, edited + plain))):
+            with self.subTest(case=index):
+                batch = self.batch(before, after)
+                target.write_bytes(before.encode())
+                snap = self.snapshot([batch])
+                conflict = mod.apply_turn_changes(self.body(snap))
+                self.assertEqual(conflict["errorCode"], "conflict")
+                self.assertEqual(target.read_bytes(), before.encode())
+                target.write_bytes(after.encode())
+                snap = mod.turn_changes("child", "parent")["turns"][0]
+                self.assertEqual(mod.apply_turn_changes(self.body(snap))["status"], "success")
+                self.assertEqual(target.read_bytes(), before.encode())
+                snap = mod.turn_changes("child", "parent")["turns"][0]
+                target.write_bytes(after.encode())
+                result = mod.apply_turn_changes(self.body(snap, "reapply"))
+                self.assertEqual(result["errorCode"], "conflict")
+                self.assertEqual(target.read_bytes(), after.encode())
+                target.write_bytes(before.encode())
+                snap = mod.turn_changes("child", "parent")["turns"][0]
+                self.assertEqual(mod.apply_turn_changes(self.body(snap, "reapply"))["status"], "success")
+                self.assertEqual(target.read_bytes(), after.encode())
+
+    def test_change_during_final_publication_preserves_all_other_paths(self):
+        paths = self.repo / "one.txt", self.repo / "two.txt"
+        for path in paths:
+            path.write_bytes(b"after\n")
+        snap = self.snapshot([self.batch("before\n", "after\n", item.name) for item in paths])
+        rename = Path.rename
+        def race(path, dest):
+            if path == paths[0]:
+                path.write_bytes(b"hand edit between check and write\r\n")
+            return rename(path, dest)
+        with patch.object(Path, "rename", race):
+            result = mod.apply_turn_changes(self.body(snap))
+        self.assertEqual(result["errorCode"], "conflict")
+        self.assertEqual(result["appliedPaths"], [])
+        self.assertEqual([p.read_bytes() for p in paths], [b"hand edit between check and write\r\n", b"after\n"])
+        self.assertFalse(list(self.repo.glob(".hcv-patch-*")))
+
+    def test_file_creation_roundtrip_and_conflict_with_recreated_path(self):
+        target = self.repo / "one.txt"
+        data = b"created\r\nno terminal newline"
+        diff = ("--- /dev/null\n+++ b/one.txt\n@@ -0,0 +1,2 @@\n"
+                "+created\r\n+no terminal newline\n\\ No newline at end of file\n")
+        batch = mod.normalized_batch(diff, str(self.repo), captured=self.captured(
+            diff, ("one.txt", None, data.decode())))
+        batch.update(sourceRowId="creation", savedPatch=diff)
+        snap = self.snapshot([batch])
+        target.write_bytes(data)
+        self.assertEqual(mod.apply_turn_changes(self.body(snap))["status"], "success")
+        self.assertFalse(target.exists())
+        target.write_bytes(b"")
+        snap = mod.turn_changes("child", "parent")["turns"][0]
+        self.assertEqual(mod.apply_turn_changes(self.body(snap, "reapply"))["errorCode"], "conflict")
+        self.assertEqual(target.read_bytes(), b"")
+        target.unlink()
+        snap = mod.turn_changes("child", "parent")["turns"][0]
+        self.assertEqual(mod.apply_turn_changes(self.body(snap, "reapply"))["status"], "success")
+        self.assertEqual(target.read_bytes(), data)
+
+    def test_non_contiguous_steps_and_incorrect_final_digest_never_publish(self):
+        target = self.repo / "one.txt"
+        target.write_bytes(b"after\n")
+        broken = self.snapshot([self.batch("before\n", "middle\n"), self.batch("different\n", "after\n")])
+        self.assertFalse(broken["canApply"])
+        with self.assertRaises(mod.HTTPException):
+            mod.apply_turn_changes(self.body(broken))
+        batch = self.batch("before\n", "after\n")
+        batch["hashes"]["one.txt"] = ("0" * 64, hashlib.sha256(b"after\n").hexdigest())
+        snap = self.snapshot([batch])
+        with patch.object(mod, "_write_change", side_effect=AssertionError("Must not publish")):
+            self.assertEqual(mod.apply_turn_changes(self.body(snap))["errorCode"], "conflict")
+        self.assertEqual(target.read_bytes(), b"after\n")
+
+    def test_git_root_is_revalidated_between_preflight_and_publication(self):
+        target = self.repo / "one.txt"
+        target.write_bytes(b"after\n")
+        snap = self.snapshot([self.batch("before\n", "after\n")])
+        with patch.object(mod, "_saved_patch_root", return_value=self.root):
+            result = mod.apply_turn_changes(self.body(snap))
+        self.assertEqual(result["errorCode"], "conflict")
+        self.assertEqual(target.read_bytes(), b"after\n")
+
+    def test_new_nested_repository_at_write_boundary_cancels_the_action(self):
+        target = self.repo / "nested/one.txt"
+        target.parent.mkdir()
+        target.write_bytes(b"after\n")
+        snap = self.snapshot([self.batch("before\n", "after\n", "nested/one.txt")])
+        write = mod._write_change
+        def switch_root(target, before, after, root):
+            subprocess.run(["git", "init", "-q", str(target.parent)], check=True)
+            return write(target, before, after, root)
+        with patch.object(mod, "_write_change", side_effect=switch_root):
+            self.assertEqual(mod.apply_turn_changes(self.body(snap))["errorCode"], "conflict")
+        self.assertEqual(target.read_bytes(), b"after\n")
+        self.assertFalse(list(target.parent.glob(".hcv-patch-*")))
+
+    def test_one_selected_turn_does_not_query_each_older_repository(self):
+        from hermes_state import SessionDB
+        other = self.root / "other"
+        other.mkdir()
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        for folder in (self.repo, other):
+            (folder / "one.txt").write_bytes(b"after\n")
+        diff = self.batch("before\n", "after\n")["savedPatch"]
+        for count in (1, 75):
+            sid = f"session-{count}"
+            with SessionDB(self.home / "state.db") as db:
+                db.create_session(sid, "cli", profile_name="default", cwd=str(self.repo))
+                for i in range(count):
+                    cwd = self.repo if i == count - 1 else other
+                    saved = self.captured(diff, ("one.txt", "before\n", "after\n"), cwd=cwd)
+                    db.append_message(sid, "user", "Edit fixture", message_uid=f"{sid}-prompt-{i}")
+                    db.append_message(sid, "tool", '{"verified":true}', tool_name="write_file",
+                                      display_metadata={"hcv_file_changes": saved})
+            snap = mod.turn_changes(sid, sid)["turns"][-1]
+            body = {**self.body(snap), "sessionId": sid, "parentId": sid, "turnId": snap["turnId"]}
+            with patch.object(mod, "_git", wraps=mod._git) as calls:
+                self.assertEqual(mod.apply_turn_changes(body)["status"], "success")
+            self.assertEqual(calls.call_count, 4)
+            self.assertEqual([entry.args[0] for entry in calls.call_args_list if "rev-parse" in entry.args],
+                             [str(self.repo)] * 3)
+            with self.assertRaises(mod.HTTPException):
+                mod.apply_turn_changes(body)
+            self.assertEqual((self.repo / "one.txt").read_bytes(), b"before\n")
+            self.assertEqual((other / "one.txt").read_bytes(), b"after\n")
+            (self.repo / "one.txt").write_bytes(b"after\n")
+
+    def test_one_state_connection_and_legacy_alias_collision(self):
+        import sqlite3
+        from contextlib import closing
+        path = mod._state_file()
+        path.parent.mkdir(parents=True)
+        batch = self.batch("before\n", "after\n")
+        history = [{"id": str(i), "batches": [batch], "owners": (["old", "new"], ["old", "new", "parent"])}
+                   for i in range(200)]
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE patch_state (id TEXT PRIMARY KEY,revision INTEGER,next_action TEXT,status TEXT,result TEXT)")
+            for turn, sid in ((history[0], "old"), (history[0], "new"), (history[1], "new")):
+                key = mod._digest(mod._snapshot_identity(turn, sid, "parent", legacy=True))
+                db.execute("INSERT INTO patch_state VALUES(?,2,'reapply','ready',NULL)", (key,))
+            db.commit()
+        for count in (0, 1, 200):
+            with patch.object(mod, "_read_turns", return_value=history[:count]), \
+                 patch.object(mod.sqlite3, "connect", wraps=sqlite3.connect) as connections:
+                values = mod.turn_changes("new", "parent")["turns"]
+            self.assertEqual(len(values), count)
+            self.assertEqual(connections.call_count, min(1, count))
+            if count:
+                self.assertEqual(values[0]["status"], "partial")
+                self.assertFalse(values[0]["canApply"])
+                self.assertFalse(values[0]["canReconcile"])
+            if count > 1:
+                self.assertEqual(values[1]["nextAction"], "reapply")
+                self.assertEqual(values[1]["revision"], 2)
+                self.assertTrue(all(v["status"] == "ready" and v["nextAction"] == "undo" for v in values[2:]))
+
+    def test_maximum_history_and_utf8_byte_cap(self):
+        from hermes_state import SessionDB
+        with SessionDB(self.home / "state.db") as db:
+            db.create_session("s", "cli", profile_name="default", cwd=str(self.repo))
+        for count in (9999, 10000, 10001):
+            rows = [{"role": "assistant", "content": "ok"}] * count
+            def page(session_id, offset, limit, **kwargs):
+                return rows[offset:offset + limit]
+            with patch.object(SessionDB, "get_messages", side_effect=page), \
+                 patch.object(SessionDB, "resolve_resume_session_id", return_value="s"), \
+                 patch.object(SessionDB, "_resume_lineage_ids", return_value=["s"]), \
+                 patch.object(SessionDB, "get_session", return_value={"id": "s"}):
+                if count <= 10000:
+                    self.assertEqual(mod._read_turns("s", "s"), [])
+                else:
+                    with self.assertRaises(mod.HTTPException) as error:
+                        mod._read_turns("s", "s")
+                    self.assertEqual(error.exception.status_code, 413)
+                rows = [{"role": "assistant", "content": "ю" * 513}]
+                with patch.object(mod, "_LIMIT", 256), self.assertRaises(mod.HTTPException) as error:
+                    mod._read_turns("s", "s")
+                self.assertEqual(error.exception.status_code, 413)
+
     def test_multifile_first_touched_order_and_counts(self):
         one = self.batch("old\n", "new\n", "z.txt")
         two = self.batch("first\n", "second\n", "a.txt")
-        combined = mod.normalized_batch(one["patch"] + two["patch"], str(self.repo))
+        text = one["patch"] + two["patch"]
+        combined = mod.normalized_batch(text, str(self.repo), captured=self.captured(
+            text, ("z.txt", "old\n", "new\n"), ("a.txt", "first\n", "second\n")))
         combined.update(sourceRowId="tool-result", savedPatch=one["patch"] + two["patch"])
         (self.repo / "z.txt").write_bytes(b"new\n")
         (self.repo / "a.txt").write_bytes(b"second\n")
@@ -111,7 +351,7 @@ class TurnChangesTest(unittest.TestCase):
             self.assertEqual(exc.exception.status_code, 409)
         self.assertEqual((self.repo / "one.txt").read_text(), "after\n")
 
-    def test_partial_fences_following_duplicate(self):
+    def test_conflict_preflights_all_paths_before_any_publication(self):
         old = self.batch("first\n", "middle\n")
         new = self.batch("middle\n", "after\n")
         broken = self.batch("original\n", "changed\n", "two.txt")
@@ -119,18 +359,41 @@ class TurnChangesTest(unittest.TestCase):
         (self.repo / "two.txt").write_bytes(b"manual\n")
         snap = self.snapshot([old, broken, new])
         result = mod.apply_turn_changes(self.body(snap))
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["appliedPaths"], [])
+        self.assertTrue(result["retryable"])
+        self.assertEqual((self.repo / "one.txt").read_bytes(), b"after\n")
+        self.assertEqual((self.repo / "two.txt").read_bytes(), b"manual\n")
+
+    def test_partial_fences_following_duplicate(self):
+        old = self.batch("first\n", "middle\n")
+        new = self.batch("middle\n", "after\n")
+        second = self.batch("original\n", "changed\n", "two.txt")
+        (self.repo / "one.txt").write_bytes(b"after\n")
+        (self.repo / "two.txt").write_bytes(b"changed\n")
+        snap = self.snapshot([old, second, new])
+        write = mod._write_change
+        def fail_second(target, *versions):
+            if target.name == "two.txt":
+                raise OSError("Interruption between writes")
+            return write(target, *versions)
+        with patch.object(mod, "_write_change", side_effect=fail_second):
+            result = mod.apply_turn_changes(self.body(snap))
         self.assertEqual(result["status"], "partial")
-        self.assertEqual((self.repo / "one.txt").read_text(), "middle\n")
+        self.assertEqual(result["appliedPaths"], ["one.txt"])
+        self.assertEqual((self.repo / "one.txt").read_bytes(), b"first\n")
         fresh = mod.turn_changes("child", "parent")["turns"][0]
         self.assertEqual(fresh["status"], "partial")
+        self.assertFalse(fresh["canApply"])
         with self.assertRaises(mod.HTTPException):
             mod.apply_turn_changes(self.body(fresh))
-        self.assertEqual((self.repo / "one.txt").read_text(), "middle\n")
+        self.assertEqual((self.repo / "one.txt").read_bytes(), b"first\n")
+        self.assertEqual((self.repo / "two.txt").read_bytes(), b"changed\n")
 
     def test_reapply_survives_compression_and_migrates_legacy_state(self):
         from hermes_state import SessionDB
         batch = self.batch("before\n", "after\n")
-        captured = {"version": 1, "cwd": str(self.repo), "cwdBackend": "local", "diff": batch["savedPatch"]}
+        captured = self.captured(batch["savedPatch"], ("one.txt", "before\n", "after\n"))
         target = self.repo / "one.txt"
         target.write_bytes(b"after\n")
         with SessionDB(self.home / "state.db") as db:
@@ -186,7 +449,7 @@ class TurnChangesTest(unittest.TestCase):
     def test_real_native_db_saved_patch_parent_proof_and_display_sidecar(self):
         from hermes_state import SessionDB
         batch = self.batch("before\n", "after\n")
-        captured = {"version": 1, "cwd": str(self.repo), "cwdBackend": "local", "diff": batch["savedPatch"]}
+        captured = self.captured(batch["savedPatch"], ("one.txt", "before\n", "after\n"))
         with SessionDB(self.home / "state.db") as db:
             db.create_session("parent", "cli", profile_name="default", cwd=str(self.repo))
             db.create_session("child", "cli", parent_session_id="parent", profile_name="default", cwd=str(self.repo))
@@ -228,7 +491,7 @@ class TurnChangesTest(unittest.TestCase):
                     {"id": call_id, "function": {"name": "write_file", "arguments": "{}"}},
                 ])
                 saved_patch = f"--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-before\n+after\n"
-                captured = {"version": 1, "cwd": str(cwd), "cwdBackend": "local", "diff": saved_patch}
+                captured = self.captured(saved_patch, (name, "before\n", "after\n"), cwd=cwd)
                 db.append_message("child", "tool", json.dumps({"success": True}),
                                   tool_name="write_file", tool_call_id=call_id,
                                   display_metadata={"hcv_file_changes": captured})
@@ -253,7 +516,7 @@ class TurnChangesTest(unittest.TestCase):
                 mod.apply_turn_changes(self.body(snapshot))
             self.assertEqual(error.exception.status_code, 409)
             self.assertEqual([call.args for call in git.call_args_list], [
-                (str(cwd), "rev-parse", "--show-toplevel") for cwd, _ in edits
+                (str(cwd), "rev-parse", "--show-toplevel") for cwd in (self.repo, subdir)
             ])
         self.assertTrue(all((cwd / name).read_bytes() == b"after\n" for cwd, name in edits))
 
@@ -313,6 +576,57 @@ class FileCaptureTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.target.read_bytes(), after)
 
+    def test_partial_patch_shows_only_verified_writes_and_allows_undo_and_reapply(self):
+        from tools.file_operations_common import PatchResult
+        before, after = b"before\n", b"after\n"
+        self.target.write_bytes(after)
+        failed = self.repo / "unchanged.txt"
+        failed.write_bytes(before)
+        result = PatchResult(success=False, error="Second operation failed", files_modified=[str(self.target)],
+                             diff="--- a/unchanged.txt\n+++ b/unchanged.txt\n@@ -1 +1 @@\n-before\n+failed\n",
+                             _writes=[(str(self.target), hashlib.sha256(before).hexdigest(),
+                                       hashlib.sha256(after).hexdigest())])
+        edits = self.capture.capture_patch({str(self.target): before, str(failed): before}, result)
+        value = self.capture.decorate_result(json.dumps(result.to_dict()), edits=edits)
+        row = {"id": 2, "role": "tool", "tool_name": "patch", "is_error": True, "content": str(value),
+               "display_metadata": {"hcv_timeline": {"version": 1, "cwdBackend": "local", "cwd": str(self.repo)}}}
+        rows = [{"id": 1, "role": "user"}, row]
+        with patch.object(mod, "_is_human", return_value=True):
+            self.assertEqual(mod.collect_turns(rows, {}), [])
+            self.capture.attach(row, value)
+            turns = mod.collect_turns(rows, {})
+        self.assertEqual(len(turns), 1)
+        with patch.object(mod, "_read_turns", return_value=turns), patch.object(mod, "_home", return_value=self.root):
+            for action, expected in (("undo", before), ("reapply", after)):
+                card = mod.turn_changes("chat", "chat")["turns"][0]
+                self.assertEqual([f["path"] for f in card["files"]], [self.target.name])
+                self.assertEqual(card["nextAction"], action)
+                request = {key: card[key] for key in ("scope", "snapshotId", "revision")}
+                status = mod.apply_turn_changes({**request, "sessionId": "chat", "parentId": "chat", "action": action})
+                self.assertEqual(status["status"], "success")
+                self.assertEqual(self.target.read_bytes(), expected)
+                self.assertEqual(failed.read_bytes(), before)
+
+    def test_native_patch_metadata_uses_verified_edits_and_local_occurrence_cwd(self):
+        from types import SimpleNamespace
+        self.target.write_bytes(b"after\n")
+        verified = SimpleNamespace(_writes=[(str(self.target), hashlib.sha256(b"before\n").hexdigest(),
+                                               hashlib.sha256(b"after\n").hexdigest())], files_deleted=[])
+        edits = self.capture.capture_patch({str(self.target): b"before\n"}, verified)
+        value = self.capture.decorate_result("model response", edits=edits)
+        for backend in ("local", "ssh"):
+            message = {"content": str(value), "display_metadata": {
+                "hcv_timeline": {"version": 1, "cwdBackend": backend, "cwd": str(self.repo)}}}
+            self.capture.attach(message, value)
+            self.assertEqual(message["content"], "model response")
+            if backend == "local":
+                proof = message["display_metadata"]["hcv_file_changes"]
+                batch = mod.normalized_batch(proof["diff"], str(self.repo), captured=proof)
+                self.assertEqual(batch["hashes"]["fixture.txt"],
+                                 tuple(hashlib.sha256(data).hexdigest() for data in (b"before\n", b"after\n")))
+            else:
+                self.assertNotIn("hcv_file_changes", message["display_metadata"])
+
     def test_snapshot_is_private_string_attribute_and_native_metadata(self):
         snapshot = self.after(b"before\n", b"after\n")
         raw = '{"bytes_written":6,"verified":true}'
@@ -359,7 +673,10 @@ class FileCaptureTest(unittest.TestCase):
                 return SimpleNamespace(error=None, verified=True, _content_sha256=hashlib.sha256(data).hexdigest(),
                                        to_dict=lambda: {"bytes_written": len(data), "verified": True})
         ops = Ops()
-        source = (Path(__file__).resolve().parents[1] / '.local/hermes-timeline-check/candidate/tools/file_tools.py').read_text(encoding='utf8')
+        import runpy
+        stage = Path(__file__).resolve().parents[1] / 'scripts/stage-hermes-timeline.py'
+        _, pinned = runpy.run_path(str(stage))['candidates']()
+        source = pinned['tools/file_tools.py'].decode('utf8')
         fn = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef) and node.name == 'write_file_tool')
         scope = {'Path': Path, 'json': json, 'ExitStack': ExitStack, 'file_state': SimpleNamespace(lock_path=lock_path),
                  '_resolve_or_none': lambda path, task: path, '_get_file_ops': lambda task: ops,

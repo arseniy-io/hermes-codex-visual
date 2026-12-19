@@ -103,8 +103,10 @@ def test_actual_inproc_authority_stop_and_continue_native_child_receipt(tmp_path
             worker.join(3)
         assert all(not worker.is_alive() for worker in workers)
         assert not has_live_for_session(parent_session_id='root', profile_home=home)
+        assert authority._hcv_inproc_trees['root'].finished
         stopped = asyncio.run(tree_status(connection, ref, {'checkpoint_id': timed_out['checkpoint_id']}))
         assert stopped['state'] == 'stopped', stopped
+        assert 'root' not in authority._hcv_inproc_trees
         assert authority.delivered_stops['root'] == row['generation'], 'Native authority.interrupt must own the root stop'
         assert stopped['root_stored_id'] == 'root'
         repeated = asyncio.run(stop_tree(connection, ref, {'execution_generation':row['generation'],
@@ -159,3 +161,63 @@ def test_actual_inproc_authority_stop_and_continue_native_child_receipt(tmp_path
         from hermes_state_registry import close_all_under
         close_all_under(home)
         reset_hermes_home_override(token)
+
+
+def test_completed_inproc_releases_agents_without_retiring_the_reused_id(tmp_path, monkeypatch):
+    import gc
+    import weakref
+    from gateway import hcv_tree_owner as owner
+    from tools import hcv_inproc_tree as tree, hcv_managed_tree as managed
+
+    class TestAgent:
+        def __init__(self, sid):
+            self.session_id, self._session_db = sid, None
+
+    authority = SimpleNamespace(profile_id=str(tmp_path), db=None, sessions={}, adopted={}, executing={})
+    monkeypatch.setattr(owner, 'human_revision', lambda *args: 0)
+    monkeypatch.setattr(managed, 'store_compression_ids', lambda store, sid: [sid])
+    monkeypatch.setattr(tree, 'get_session_admission', lambda db, admission_id: {
+        'admission_id': admission_id, 'generation': authority.executing[admission_id],
+        'target_session_id': admission_id, 'status': 'started'})
+
+    def begin(sid, generation, *, admitted=True):
+        agent = TestAgent(sid)
+        authority.sessions[sid] = SimpleNamespace(event_stream=SimpleNamespace(
+            lock=threading.Lock(), execution={'admission_id': sid}))
+        authority.adopted[sid] = generation, agent
+        authority.executing[sid] = generation
+        turn = SimpleNamespace(_approval_owner=(authority, sid, generation),
+                               _ctx=SimpleNamespace(session_key=sid))
+        assert prepare_inproc(turn, agent) is admitted
+        return turn, weakref.ref(agent)
+
+    refs = []
+    for index in range(50):
+        turn, ref = begin('session-' + str(index), 1)
+        refs.append(ref)
+        finish_inproc(turn)
+        authority.adopted.clear()
+        authority.sessions.clear()
+        authority.executing.clear()
+    gc.collect()
+    assert not authority._hcv_inproc_trees
+    assert all(ref() is None for ref in refs)
+    old, _ = begin('same', 1)
+    new, _ = begin('same', 2)
+    finish_inproc(old)
+    assert authority._hcv_inproc_trees['same'] is new._hcv_tree_adapter
+    finish_inproc(new)
+    assert not authority._hcv_inproc_trees
+
+    owner._store(authority).write({'schema': 1, 'state': 'stopped', 'owner': owner._owner(authority, 'blocked'),
+                                   'checkpoint_id': 'paused', 'nodes': []})
+    rejected, _ = begin('blocked', 3, admitted=False)
+    assert rejected._hcv_tree_adapter is None and not authority._hcv_inproc_trees
+    with patch.object(tree, '_admit', side_effect=ValueError("broken checkpoint")):
+        try:
+            begin('failure', 1)
+        except ValueError as exc:
+            assert str(exc) == "broken checkpoint"
+        else:
+            raise AssertionError("an admission error was swallowed")
+    assert not authority._hcv_inproc_trees

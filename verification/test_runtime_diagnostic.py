@@ -77,6 +77,54 @@ class DiagnosticTest(unittest.TestCase):
     def set_fact(self, value):
         self.write(self.facts, json.dumps({"schema": 1, "packages": {"venv": {"environment": value}}}))
 
+    def use_private_runner(self):
+        self.write(self.runner, (HERE / "run-local.ps1").read_bytes())
+        self.allowed = diagnostic.TRUSTED_RUNNERS
+        self.guard = self.project / "scripts" / "test_runtime_guard.py"
+        self.write(self.guard, (SCRIPT.parent / "test_runtime_guard.py").read_bytes())
+        self.pin = self.runner.with_name("test-runtime-pin.json")
+        runtime = self.hermes.parent / "hermes-codex-visual-test" / "runtimes" / NEW
+        self.manifest = runtime / "manifest.json"
+        record = {"schema": 1, "runtime_id": NEW, "tree_sha256": "a" * 64}
+        self.write(self.manifest, json.dumps(record))
+        record["manifest_sha256"] = hashlib.sha256(self.manifest.read_bytes()).hexdigest()
+        self.write(self.pin, json.dumps(record))
+        env = runtime / "venv"
+        self.write(env / "Scripts" / "python.exe", b"synthetic, never execute")
+        self.write(env / "pyvenv.cfg", "version_info = 3.14.9\n")
+        site = env / "Lib" / "site-packages"
+        self.write(site / "mcp-2.3.0.dist-info" / "METADATA", "Name: mcp\nVersion: 2.3.0\n\n")
+        self.private_client = site / "mcp" / "client" / "streamable_http.py"
+        self.write(self.private_client, GOOD_CLIENT)
+
+    def test_pinned_runner_uses_private_mcp_without_legacy_facts(self):
+        self.use_private_runner()
+        self.facts.unlink()
+        result = self.diagnose()
+        self.assertEqual(result["status"], "no_detected_static_mismatch", result)
+        self.assertEqual(result["runner_vs_recorded_selection"], "private_pin")
+        self.assertEqual(result["test_env_mcp_metadata_version"], "2.3.0")
+        self.assertFalse(result["runtime_binding_verified"])
+        self.write(self.private_client, OLD_CLIENT)
+        self.assertEqual(self.diagnose()["status"], "static_mismatch")
+
+    def test_pinned_runner_rejects_changed_inputs_without_legacy_fallback(self):
+        self.use_private_runner()
+        for path, data, reason in (
+            (self.guard, b"# changed", "runtime_guard_not_reviewed"),
+            (self.pin, self.pin.read_bytes().replace(NEW.encode(), b"../other"), "invalid_runtime_pin"),
+            (self.manifest, b"{}", "runtime_manifest_changed"),
+        ):
+            with self.subTest(path=path.name):
+                original = path.read_bytes()
+                self.write(path, data)
+                self.assertEqual(self.diagnose()["reason"], reason)
+                self.write(path, original)
+
+    def test_non_table_project_is_unknown(self):
+        self.write(self.pyproject, 'project = "wrong"\n')
+        self.assertEqual(self.diagnose()["reason"], "invalid_pyproject")
+
     def test_observed_conflict(self):
         result = self.diagnose()
         self.assertEqual(result["status"], "static_mismatch")

@@ -29,7 +29,7 @@ def _signature(function, result, *arguments):
     return function
 
 
-def run(argv, *, cwd, env, startupinfo, timeout):
+def run(argv, *, cwd, env, startupinfo, timeout, stdout=subprocess.PIPE, stderr=subprocess.PIPE):
     """Start suspended, admit into a non-breakaway Job, then run."""
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     create = _signature(kernel.CreateJobObjectW, wintypes.HANDLE, ctypes.c_void_p, wintypes.LPCWSTR)
@@ -49,15 +49,15 @@ def run(argv, *, cwd, env, startupinfo, timeout):
         if not set_limits(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
             raise ctypes.WinError(ctypes.get_last_error())
         proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                stdout=stdout, stderr=stderr, text=True,
                                 encoding="utf-8", errors="replace", startupinfo=startupinfo,
                                 creationflags=0x4 | subprocess.CREATE_NO_WINDOW)
         if not assign(job, int(proc._handle)):
             raise ctypes.WinError(ctypes.get_last_error())
         if resume(int(proc._handle)) != 0:
             raise OSError("Could not resume the private activation process")
-        stdout, stderr = proc.communicate(timeout=timeout)
-        return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
+        output, errors = proc.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(argv, proc.returncode, output, errors)
     finally:
         close(job)
         if proc is not None and proc.poll() is None:

@@ -58,14 +58,16 @@ function sample() {
   const historyListeners = new Set()
   const stopListeners = new Set()
   const disposers = []
+  const events = new Map()
   const snapshots = new Map()
   const requestedStops = new Map()
   const deliveries = []
   const transcriptQueries = []
   const frames = new Map()
   let frameId = 0
-  const atom = { get: () => null, listen: () => () => {} }
-  window.host = { state: new Proxy({}, { get: () => atom }) }
+  const values = { activeSessionId: 'one', focusedSessionId: 'one', focusedStoredSessionId: 'one', connectionId: 'local', profile: 'default' }
+  window.host = { state: Object.fromEntries(Object.entries(values).map(([name, value]) =>
+    [name, { get: () => value, listen: () => () => {} }])) }
   const busyBySession = new Map()
   const busyFor = session => {
     if (!busyBySession.has(session)) busyBySession.set(session, { value: false, listeners: new Set() })
@@ -95,7 +97,7 @@ function sample() {
   window.eval(textObservation + '\n' + source + '\nglobalThis.registerFixture = registerTurnExperience')
 
   const subscribe = listeners => listener => { listeners.add(listener); return () => listeners.delete(listener) }
-  const ctx = { onEvent() {}, onDispose: dispose => disposers.push(dispose) }
+  const ctx = { onEvent: (type, callback) => events.set(type, callback), onDispose: dispose => disposers.push(dispose) }
   const stopHistory = { forSurface: surface => prompt => requestedStops.get(surface.dataset.session)?.get(prompt),
     subscribe: subscribe(stopListeners) }
   const turnTimeline = { forSurface: surface => snapshots.get(surface.dataset.session), subscribe: subscribe(historyListeners) }
@@ -126,7 +128,7 @@ function sample() {
 
   window.registerFixture(ctx, '[data-theme="fixture"]', stopHistory, turnTimeline)
   return {
-    document, deliveries, paint, requestedStops, textRecords,
+    document, deliveries, paint, requestedStops, textRecords, events,
     setBusy(session, value) {
       const state = busyFor(session)
       state.value = value
@@ -198,6 +200,9 @@ test('a streaming reply has no synthetic activity row and still gets its complet
     await fixture.paint()
     assert.equal(group.querySelector('[data-hcv-turn-line]').textContent, 'Worked for 12s')
     assert(group.querySelector('[data-hcv-turn-finish]'))
+    fixture.document.documentElement.lang = 'ru-RU'
+    await fixture.paint()
+    assert.match(group.querySelector('[data-hcv-turn-line]').textContent, /^Работал на протяжении 12\s*с$/)
   } finally {
     fixture.close()
   }
@@ -310,4 +315,48 @@ test('sending in an open chat updates the end of that chat without scanning the 
   } finally {
     fixture.close()
   }
+})
+
+test('completing a main reply updates its own nested groups without visiting another turn or pane', async () => {
+  const fixture = sample()
+  try {
+    const group = fixture.document.querySelector('#main-live ' + response)
+    group.querySelector('[data-message-streaming]').remove()
+    group.querySelector('[data-slot="aui_assistant-message-root"]').insertAdjacentHTML('beforeend', '<div data-slot="aui_msg-actions"></div>')
+    const reply = group.querySelector('[data-slot="aui_assistant-message-content"]')
+    reply.insertAdjacentHTML('beforeend', `<div id="nested-detail"><div data-slot="aui_response-group">
+      <div data-slot="aui_assistant-message-root"><div data-slot="aui_msg-actions"></div></div></div></div>
+      <div id="separate-turn" data-slot="aui_turn-pair"><div data-slot="aui_user-message-root"></div>
+      <div data-slot="aui_response-group"><div data-slot="aui_assistant-message-root">
+        <div data-slot="aui_msg-actions"></div></div></div></div>`)
+    await fixture.paint()
+    fixture.deliveries.length = fixture.transcriptQueries.length = 0
+    fixture.events.get('message.start')({ session_id: 'one' })
+    fixture.events.get('message.complete')({ session_id: 'one', payload: { status: 'complete' } })
+    await fixture.paint()
+    assert.deepEqual(fixture.deliveries, ['main-live', 'nested-detail'])
+    assert.deepEqual(fixture.transcriptQueries, [])
+    assert(group.querySelector('[data-hcv-turn-line]').textContent.startsWith('Worked for '))
+    assert(reply.querySelector('#nested-detail [data-hcv-turn-line]').textContent.startsWith('Worked for '))
+    assert.equal(reply.querySelector('#separate-turn [data-hcv-turn-line]'), null)
+  } finally { fixture.close() }
+})
+
+test('ordinary streaming Markdown additions keep the active reply intact while native controls still update it', async () => {
+  const fixture = sample()
+  try {
+    const root = fixture.document.querySelector('#main-live [data-slot="aui_assistant-message-content"]')
+    const markdown = fixture.document.createElement('div')
+    markdown.className = 'aui-md'
+    root.append(markdown)
+    await fixture.paint()
+    fixture.deliveries.length = 0
+    markdown.insertAdjacentHTML('beforeend', '<p>Next <strong>words</strong></p>')
+    await fixture.paint()
+    assert.equal(markdown.textContent, 'Next words')
+    assert.deepEqual(fixture.deliveries, [])
+    markdown.insertAdjacentHTML('beforeend', '<div><span data-slot="aui_turn-duration">2s</span></div>')
+    await fixture.paint()
+    assert.deepEqual(fixture.deliveries, ['main-live'])
+  } finally { fixture.close() }
 })

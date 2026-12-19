@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 export async function verifyChatApproval({ page, expect, projectChat, projectFolder, screenshot,
-  openThemeSettings, closeSettings, themeCard }) {
+  openThemeSettings, closeSettings, themeCard, readMode }) {
   await projectChat('Ревью интерфейса').click()
   const chat = page.locator('[data-chat-surface][data-composer-target="main"]:visible')
   const composer = chat.locator('[data-slot="composer-rich-input"]')
@@ -22,6 +22,20 @@ export async function verifyChatApproval({ page, expect, projectChat, projectFol
     await screenshot('approval-secondary-before.png')
     await card.locator('[data-approval-deny]').click()
     return { baseline: true, secondaryPanel: true, missingReview: true, disabledApproval: true }
+  }
+  // Two seed messages plus the question, tool commentary and final answer
+  // for each turn. The busiest chat has two turns (eight text messages).
+  const primaryStack = chat.locator('[data-approval-stack]')
+  const nextPrimary = async title => {
+    await composer.click()
+    const previous = await primaryStack.getAttribute('data-session-id')
+    assert(previous)
+    await projectChat(title).click()
+    await expect.poll(async () => {
+      const current = await primaryStack.getAttribute('data-session-id')
+      return Boolean(current && current !== previous)
+    }, { timeout: 30000 }).toBe(true)
+    await expect(composer).toBeEnabled({ timeout: 30000 })
   }
   const ask = async prompt => {
     await composer.click()
@@ -98,15 +112,10 @@ export async function verifyChatApproval({ page, expect, projectChat, projectFol
   assert.equal(fs.readFileSync(path.join(projectFolder, 'nested', 'AGENTS.md'), 'utf8'), 'Вложенное правило.\n')
 
   await expect(composer).toBeEnabled({ timeout: 30000 })
-  card = await ask('Тест разрешения: несколько файлов')
-  await expect(card.getByRole('button', { name: 'Разрешить', exact: true })).toBeEnabled()
-  await card.getByRole('button', { name: 'Разрешить', exact: true }).click()
-  await expect.poll(() => fs.readFileSync(agents, 'utf8'), { timeout: 30000 }).toBe('Новое правило.\n')
-  await expect.poll(() => fs.readFileSync(note, 'utf8'), { timeout: 30000 }).toContain('Новое примечание.')
-  await expect(composer).toBeEnabled({ timeout: 30000 })
 
   // The secondary tile has its own runtime and owner. Its approval must not
-  // depend on the primary workspace being the same chat.
+  // depend on the primary workspace being the same chat. Check this before
+  // any sidebar navigation can replace the split view.
   const secondary = page.locator('[data-chat-surface]:not([data-composer-target="main"]):visible')
   await expect(secondary).toHaveCount(1)
   const secondaryComposer = secondary.locator('[data-slot="composer-rich-input"]')
@@ -129,14 +138,33 @@ export async function verifyChatApproval({ page, expect, projectChat, projectFol
     .toBe('Правило второй панели.\n')
   await expect(secondaryComposer).toBeEnabled({ timeout: 30000 })
 
-  await composer.click()
+  await nextPrimary('Согласование файлов')
+  card = await ask('Тест разрешения: несколько файлов')
+  await expect(card.getByRole('button', { name: 'Разрешить', exact: true })).toBeEnabled()
+  await card.getByRole('button', { name: 'Разрешить', exact: true }).click()
+  await expect.poll(() => fs.readFileSync(agents, 'utf8'), { timeout: 30000 }).toBe('Новое правило.\n')
+  await expect.poll(() => fs.readFileSync(note, 'utf8'), { timeout: 30000 }).toContain('Новое примечание.')
+  await expect(composer).toBeEnabled({ timeout: 30000 })
+
+  await nextPrimary('Согласование команды')
   const mode = chat.locator('[data-hcv-approval]')
   await mode.click()
   await page.locator('[data-hcv-approval-menu]').getByRole('menuitemradio', { name: /^Ручной/ }).click()
+  await expect(mode).toHaveText('Ручной')
+  await expect.poll(readMode, { timeout: 15000 }).toBe('manual')
+  await composer.click()
   await composer.fill('Тест разрешения: обычная команда')
   await composer.press('Enter')
   const command = chat.locator('[data-slot="tool-approval-card"]:visible')
-  await expect(command).toHaveCount(1, { timeout: 120000 })
+  try {
+    await expect(command).toHaveCount(1, { timeout: 120000 })
+  } catch (error) {
+    console.log('Command approval state', JSON.stringify({ mode: readMode(),
+      owner: await primaryStack.getAttribute('data-session-id'), cards: await page.locator('[data-slot="tool-approval-card"]:visible').count(),
+      visible: (await chat.innerText()).slice(-800) }))
+    await screenshot('approval-command-failure.png')
+    throw error
+  }
   await expect(command).not.toHaveAttribute('data-hcv-protected-approval', '')
   await command.locator('[data-approval-deny]').click()
   await expect(command).toHaveCount(0, { timeout: 30000 })

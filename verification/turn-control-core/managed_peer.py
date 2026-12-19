@@ -14,9 +14,9 @@ wire = sys.stdout
 sys.stdout = sys.stderr
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(RUNTIME))
-sys.path.insert(0, str(HERE.parents[1] / ".local/hermes-turn-control-check/candidate"))
-for name in ("tools", "agent", "gateway", "tui_gateway"):
-    __import__(name).__path__.insert(0, str(HERE.parents[1] / ".local/hermes-turn-control-check/candidate" / name))
+sys.path.insert(0, str(HERE))
+from staged import mount
+mount()
 import psutil
 from hermes_cli.process_identity import worker_birth
 import agent.runtime_session_store as stores

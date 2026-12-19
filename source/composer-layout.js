@@ -26,7 +26,7 @@ export function registerComposerLayout(ctx, active) {
   const editor = '[data-slot="composer-rich-input"]'
   const controls = `${grid} > :is(${leading}, ${trailing})`
   const reasoning = '[data-testid="reasoning-pill"]'
-  const ghost = `${controls} :is(button[aria-haspopup="menu"], button[data-tour="model-pill"], [data-slot="fan-menu-anchor"] > button):not([data-hcv-approval], [data-tour="model-pill"]:has(> span.truncate), ${reasoning})`
+  const ghost = `${controls} :is(button[aria-haspopup="menu"], button[data-tour="model-pill"], [data-slot="fan-menu-anchor"] > button):not([data-hcv-approval], [data-tour="model-pill"]:has(> span.truncate), button:has(+ ${reasoning}), ${reasoning})`
   const rail = `${active} [data-hcv-composer-changes]`
   const chip = `${rail} [data-hcv-composer-changes-chip]`
   const approval = `${active} [data-hcv-approval]`
@@ -226,7 +226,7 @@ export function registerComposerLayout(ctx, active) {
         mask: ${codexMask('dictationStop')} center / contain no-repeat;
       }
       ${active} [data-hcv-approval-anchor] { display: contents; }
-      ${active}:has([data-hcv-approval]:not([data-pane-hidden] *)) [data-hcv-approval-source] { display: none; }
+      ${active} [data-hcv-approval-source][data-hcv-approval-hidden] { display: none; }
       ${approval} {
         display: flex; flex: none; align-items: center; gap: 4px;
         block-size: 28px; padding-inline: 6px;

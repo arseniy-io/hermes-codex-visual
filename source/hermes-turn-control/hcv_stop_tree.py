@@ -199,6 +199,10 @@ class TreeControl:
                 expected = old.get("resume_generation") if old["state"] == "resumed" else old.get("stop_generation")
                 if self.adapter.root_running() and expected is not None and expected != self._generation():
                     raise StopControlError("Stale Stop generation cannot interrupt a newer turn")
+            # A new prompt can supersede an interrupted dispatch after recovery.
+            # Only a fresh Stop may snapshot that prompt and its current children.
+            if old and old.get("invalidated_by_new_turn"):
+                old = None
             if old and old["state"] in {"stopped", "resuming", "resumed"}:
                 # A later running turn gets a new checkpoint. A repeated click
                 # on the stopped/continuing generation never sends more signals.
@@ -217,6 +221,9 @@ class TreeControl:
                                   "process_results": [], "errors": [], "stop_generation": self._generation()}
                     aliases = getattr(self.adapter, 'root_aliases', None)
                     checkpoint['root_aliases'] = aliases() if callable(aliases) else []
+                    if hasattr(self.adapter, 'human_revision'):
+                        checkpoint['stop_tip'] = self._tip()
+                        checkpoint['process_owners'] = sorted(self.adapter._process_owners(checkpoint))
                     self.store.write(checkpoint)
                 self.adapter.fence(checkpoint)
             # The native root interrupt is sent BEFORE waiting for descendants.
@@ -275,7 +282,8 @@ class TreeControl:
             # silently retry a possibly successful child/root turn.
             checkpoint.pop('resume_error', None)
             checkpoint.update(state="resuming", resume_started_at=time.time(),
-                              resume_attempt=int(checkpoint.get('resume_attempt', 0)) + 1)
+                              resume_attempt=int(checkpoint.get('resume_attempt', 0)) + 1,
+                              resume_generation=self._generation())
             self.store.write(checkpoint)
             try:
                 self.adapter.unfence(checkpoint)

@@ -165,6 +165,75 @@ test('a fully collapsed continuation does not leave an empty message row', () =>
   }
 })
 
+for (const detach of ['response', 'continuation']) {
+  test(`reusing a detached ${detach} for prose leaves the reply visible`, () => {
+    const dom = new JSDOM(`<!doctype html><div data-slot="aui_response-group">
+      <div data-slot="aui_assistant-message-root"><div data-slot="aui_assistant-message-content">
+        <div data-slot="tool-block"></div>
+      </div></div>
+      <div data-slot="aui_assistant-message-root"><div data-slot="aui_assistant-message-content">
+        <div data-slot="tool-block"></div>
+      </div></div>
+    </div>`)
+    const previousDocument = globalThis.document
+    globalThis.document = dom.window.document
+    try {
+      const doc = dom.window.document
+      const response = doc.querySelector('[data-slot="aui_response-group"]')
+      const continuation = response.lastElementChild
+      const groups = activityGroups(() => [{ toolName: 'terminal', args: {}, result: {}, completedAt: 1 }])
+      groups.sync(response, true)
+      assert(continuation.hasAttribute(emptyActivityOwner))
+      if (detach === 'response') response.remove()
+      else continuation.remove()
+      continuation.firstElementChild.innerHTML = '<div class="aui-md">Ответ</div>'
+      if (detach === 'response') groups.prune()
+      else groups.sync(response, true)
+      response.replaceChildren(continuation)
+      doc.body.append(response)
+      groups.sync(response, true)
+      assert.equal(continuation.hasAttribute(emptyActivityOwner), false)
+      groups.clear()
+    } finally {
+      globalThis.document = previousDocument
+      dom.window.close()
+    }
+  })
+}
+
+test('a visible native call separates earlier and later activity summaries', () => {
+  const dom = new JSDOM(`<!doctype html><div data-slot="aui_response-group">
+    <div data-slot="aui_assistant-message-root"><div data-slot="aui_assistant-message-content">
+      <div data-slot="tool-block"></div><div data-slot="tool-block"></div>
+      <div data-slot="tool-block" id="native"><button>Native tool</button></div>
+      <div data-slot="tool-block"></div><div data-slot="tool-block"></div>
+    </div></div></div>`)
+  const previousDocument = globalThis.document
+  globalThis.document = dom.window.document
+  try {
+    const response = document.querySelector('[data-slot="aui_response-group"]')
+    const rows = [...response.querySelectorAll('[data-slot="tool-block"]')]
+    const native = rows[2]
+    const groups = activityGroups(node => node === native ? native.parts :
+      [{ toolName: 'terminal', args: {}, result: {}, completedAt: 1 }])
+    for (const parts of [[{ toolName: 'unknown_tool', result: {} }], [], [{ toolName: 'terminal', args: {} }]]) {
+      native.parts = parts
+      groups.sync(response, true)
+      const buttons = [...response.querySelectorAll(`[${activityGroup}] > button`)]
+      assert.deepEqual(buttons.map(groups.panels), [rows.slice(0, 2), rows.slice(3)])
+      assert.equal(native.hasAttribute(activityMember), false)
+      assert.equal(native.nextElementSibling, buttons[1].parentElement)
+    }
+    native.remove()
+    groups.sync(response, true)
+    assert.equal(response.querySelectorAll(`[${activityGroup}]`).length, 1)
+    groups.clear()
+  } finally {
+    globalThis.document = previousDocument
+    dom.window.close()
+  }
+})
+
 test('an unconfirmed old call is not presented as running or completed', () => {
   const dom = new JSDOM(`<!doctype html><div data-slot="aui_response-group">
     <div data-slot="aui_assistant-message-root"><div data-slot="aui_assistant-message-content">

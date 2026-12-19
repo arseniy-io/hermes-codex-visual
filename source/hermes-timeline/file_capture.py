@@ -178,10 +178,28 @@ def decorate_result(value, snapshot=None, edits=None):
     return result
 
 
+def _saved_edits(edits, timeline):
+    # patch_tool already verified these exact file versions under its write lock.
+    # Record their fingerprints alongside the diff, never in the model response.
+    if (not edits or not isinstance(timeline, dict) or timeline.get("version") != 1
+            or timeline.get("cwdBackend") != "local" or not isinstance(timeline.get("cwd"), str)
+            or not Path(timeline["cwd"]).is_absolute()):
+        return None
+    files, sections = [], []
+    for path, before, after in edits:
+        display = _file_path(path).replace("\\", "/")
+        section = _body(display, before, after)
+        if not section:
+            return None
+        sections.append(section)
+        files.append({"path": display, "operation": "add" if before is None else "delete" if after is None else "update",
+                      "beforeSha256": _hash(before) or None, "afterSha256": _hash(after) or None})
+    return {"version": 1, "cwd": timeline["cwd"], "cwdBackend": "local",
+            "diff": "".join(sections), "files": files}
+
+
 def attach(message, result):
     snapshot = getattr(result, "_hcv_file_changes", None)
-    if not isinstance(snapshot, dict):
-        return
     metadata = message.get("display_metadata")
     if isinstance(metadata, str):
         try:
@@ -190,6 +208,13 @@ def attach(message, result):
             metadata = {}
     if not isinstance(metadata, dict):
         metadata = {}
+    if not isinstance(snapshot, dict):
+        try:
+            snapshot = _saved_edits(getattr(result, "_hcv_native_edits", None), metadata.get("hcv_timeline"))
+        except (ValueError, OSError):
+            return
+        if not snapshot:
+            return
     message["display_metadata"] = {**metadata, "hcv_file_changes": snapshot}
 
 

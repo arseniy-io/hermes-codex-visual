@@ -113,11 +113,18 @@ def _signed(method: str, path: str, *, body: Any = None, headers: dict | None = 
         raise HTTPException(status_code=503, detail="Не удалось получить данные OpenAI") from None
 
 
-def _finish(snapshot):
-    newer = _snapshot()
-    if newer.identity != snapshot.identity or _scope(newer.identity) != _scope(snapshot.identity):
-        raise HTTPException(status_code=409, detail="Аккаунт изменился. Обновите данные")
-    return _scope(snapshot.identity)
+def _begin():
+    home = assistant._profile_home()
+    snapshot = _snapshot()
+    if assistant._profile_home() != home:
+        raise HTTPException(status_code=409, detail="Профиль изменился. Обновите данные")
+    return snapshot, _scope(snapshot.identity)
+
+
+def _finish(scope):
+    # Compare against the profile and account captured before the request.
+    if _scope(_snapshot().identity) != scope:
+        raise HTTPException(status_code=409, detail="Профиль или аккаунт изменился. Обновите данные")
 
 
 def _iso(value: Any) -> str | None:
@@ -152,7 +159,8 @@ def _resets(payload: dict) -> list[dict]:
     for entry in values:
         if (not isinstance(entry, dict) or entry.get("status") != "available"
                 or entry.get("is_supported_by_plan") is not True
-                or not isinstance(entry.get("id"), str) or not entry["id"].strip()):
+                or not isinstance(entry.get("id"), str) or not entry["id"].strip()
+                or len(entry["id"]) > assistant._MAX_CREDIT_ID):
             continue
         try:
             expiry = assistant._credit_expiry(entry.get("expires_at"))
@@ -236,7 +244,7 @@ def antigravity_models() -> dict[str, list[dict[str, str]]]:
 
 @router.get("/overview")
 def overview():
-    before = _snapshot()
+    before, scope = _begin()
     raw = before.raw if isinstance(before.raw, dict) else {}
     credits = raw.get("credits") if isinstance(raw.get("credits"), dict) else {}
     windows = [
@@ -249,7 +257,7 @@ def overview():
         resets, reset_error = _resets(reset_data), None
     except HTTPException:
         resets, reset_error = None, "Список сбросов сейчас недоступен"
-    scope = _finish(before)
+    _finish(scope)
     try:
         assistant_status = assistant.get_status(scope)
         assistant_available = _assistant_supported()
@@ -275,8 +283,8 @@ def assistant_setting(body: dict):
     expected = body.get("scope") if isinstance(body, dict) else None
     if type(enabled) is not bool or not isinstance(expected, str):
         raise HTTPException(status_code=400, detail="Не удалось проверить настройку")
-    before = _snapshot()
-    scope = _finish(before)
+    _, scope = _begin()
+    _finish(scope)
     if expected != scope:
         raise HTTPException(status_code=409, detail="Аккаунт изменился. Обновите данные")
     try:
@@ -290,7 +298,7 @@ def assistant_setting(body: dict):
     return {"scope": scope, **status}
 
 
-def _rows_for_profile():
+def _rows_for_profile(*, omissions=None):
     """Read listable desktop sessions from the authenticated profile only."""
     from hermes_constants import get_hermes_home
     from hermes_state import SessionDB
@@ -343,6 +351,7 @@ def _rows_for_profile():
                 children.setdefault(item[0], []).append(item[1])
 
         prepared = []
+        oversized = False
         claimed: set[str] = set()
         for row in sessions:
             ids = [sid for sid in (row.get("_lineage_ids") or [row.get("id")]) if isinstance(sid, str) and sid]
@@ -356,6 +365,9 @@ def _rows_for_profile():
                 # Never attach a shared segment to two chats.
                 continue
             if len(ids) > _MAX_IDS:
+                oversized = True
+                if omissions is not None:
+                    omissions.add("group_too_large")
                 continue
             claimed.update(ids)
             started = row.get("started_at")
@@ -364,7 +376,8 @@ def _rows_for_profile():
                 "created_at": _iso(started), "updated_at": _iso(row.get("last_active") or started),
                 "query": {"thread_id": ids[0], "created_at": _iso(started), "descendant_thread_ids": ids[1:]},
             })
-        return prepared[:_MAX_CHAT_COUNT], len(prepared) > _MAX_CHAT_COUNT or len(sessions) >= _SEARCH_LIMIT
+        truncated = oversized or len(prepared) > _MAX_CHAT_COUNT or len(sessions) >= _SEARCH_LIMIT
+        return prepared[:_MAX_CHAT_COUNT], truncated
 
 
 def _thread_usage(value: Any) -> dict | None:
@@ -376,8 +389,9 @@ def _thread_usage(value: Any) -> dict | None:
 
 @router.get("/chats")
 def chats():
-    before = _snapshot()
-    rows, truncated = _rows_for_profile()
+    _, scope = _begin()
+    omissions = set()
+    rows, truncated = _rows_for_profile(omissions=omissions)
     grouped: list[list[dict]] = []
     batch: list[dict] = []
     ids_count = 0
@@ -401,12 +415,13 @@ def chats():
             if isinstance(item, dict) and isinstance(item.get("thread_id"), str):
                 result[item["thread_id"]] = item
         stamps.append(payload.get("data_as_of"))
-    scope = _finish(before)
+    _finish(scope)
     out = []
     for row in rows:
         query = row.pop("query")
         out.append({**row, "usage": _thread_usage(result.get(query["thread_id"]))})
     return {"scope": scope, "rows": out, "truncated": truncated,
+            "omissions": sorted(omissions), "group_limit": _MAX_IDS,
             "data_as_of": min(stamps) if stamps and all(isinstance(x, str) for x in stamps) else None}
 
 
@@ -414,21 +429,21 @@ def chats():
 def history(days: int = Query(7), offset: int = Query(0)):
     if days not in (7, 30) or not 0 <= offset <= 520:
         raise HTTPException(status_code=400, detail="Неверный период")
-    before = _snapshot()
+    _, scope = _begin()
     end = datetime.now(timezone.utc).date() - timedelta(days=days * offset)
     start = end - timedelta(days=days - 1)
     query = urlencode({"start_date": start.isoformat(), "end_date": end.isoformat(), "group_by": "day"})
     payload = _signed("GET", "/usage/daily-token-usage-breakdown?" + query, headers=_CATEGORIES)
-    scope = _finish(before)
+    _finish(scope)
     return {"scope": scope, "data_scope": "account", "start_date": start.isoformat(), "end_date": end.isoformat(),
             "units": payload.get("units"), "data": payload.get("data"), "data_as_of": payload.get("data_as_of")}
 
 
 @router.get("/plan-history")
 def plan_history():
-    before = _snapshot()
+    _, scope = _begin()
     payload = _signed("GET", "/usage/plan_limit_history?days=30")
-    scope = _finish(before)
+    _finish(scope)
     allowed = ("data_as_of", "coverage_start", "coverage_complete", "approximate", "boundary_tolerance_seconds", "periods")
     return {"scope": scope, "data_scope": "account", **{key: payload.get(key) for key in allowed}}
 
@@ -438,13 +453,13 @@ def reset_prepare(body: dict):
     credit_id = body.get("credit_id") if isinstance(body, dict) else None
     expected = body.get("scope") if isinstance(body, dict) else None
     pending_id = body.get("pending_id") if isinstance(body, dict) else None
-    if not isinstance(credit_id, str) or not credit_id or len(credit_id) > 160:
+    if not isinstance(credit_id, str) or not credit_id.strip() or len(credit_id) > assistant._MAX_CREDIT_ID:
         raise HTTPException(status_code=400, detail="Не указан доступный сброс")
     if not isinstance(expected, str) or (pending_id is not None and not isinstance(pending_id, str)):
         raise HTTPException(status_code=400, detail="Не удалось проверить аккаунт или запрос")
-    before = _snapshot()
+    before, scope = _begin()
     credits = _resets(_signed("GET", "/rate-limit-reset-credits"))
-    scope = _finish(before)
+    _finish(scope)
     if expected != scope:
         raise HTTPException(status_code=409, detail="Аккаунт изменился. Обновите данные")
     selected = next((credit for credit in credits if credit["id"] == credit_id), None)
@@ -499,13 +514,11 @@ def reset_confirm(body: dict):
 
 
 def _complete_reset(pending: dict, deadline: float):
-    before = _snapshot()
-    if _scope(before.identity) != pending["scope"]:
-        raise HTTPException(status_code=409, detail="Аккаунт изменился. Начните подтверждение заново")
-    credits = _resets(_signed("GET", "/rate-limit-reset-credits"))
-    scope = _finish(before)
+    _, scope = _begin()
     if scope != pending["scope"]:
         raise HTTPException(status_code=409, detail="Аккаунт изменился. Начните подтверждение заново")
+    credits = _resets(_signed("GET", "/rate-limit-reset-credits"))
+    _finish(scope)
     if not any(credit["id"] == pending["credit_id"] for credit in credits):
         raise HTTPException(status_code=409, detail="Этот сброс уже недоступен. Обновите список")
     if time.time() >= deadline:

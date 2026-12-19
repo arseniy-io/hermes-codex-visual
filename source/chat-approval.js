@@ -7,6 +7,8 @@ import { approvalReview, localizedApprovalActivity, protectedApproval } from './
 
 const stackSelector = '[data-approval-stack]'
 const cardSelector = '[data-slot="tool-approval-card"]'
+const hiddenReview = '[hidden], [data-pane-hidden], [inert], [data-chat-surface][data-session-switching] [data-slot="aui_thread-viewport"]'
+const visibilityAttributes = ['hidden', 'data-pane-hidden', 'inert', 'data-session-switching']
 const extra = 'data-hcv-protected-approval'
 const panelAttr = 'data-hcv-approval-explanation'
 const nativeActivity = 'data-hcv-approval-native-activity'
@@ -118,6 +120,7 @@ export function registerChatApproval(ctx, active) {
   const forcedColors = window.matchMedia('(forced-colors: active)')
   const modifiedButtons = new Map()
   const requests = new Map()
+  const runtimeStops = new Map()
   let frame = 0
   let disposed = false
   // The review is a functional safety surface, so it must remain available
@@ -223,7 +226,7 @@ export function registerChatApproval(ctx, active) {
   ${active} [${nativeActivity}] { display: none; }
   ${active} [${customActivity}] { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
-  `, chatStyles)
+  `, { surface: '[data-slot="tool-approval-card"], [data-approval-stack] button', retainAfterFirstUse: true })
 
   function restoreButton(button) {
     const original = modifiedButtons.get(button)
@@ -259,13 +262,13 @@ export function registerChatApproval(ctx, active) {
     return scope.socket.request('approval.pending', payload, 12000)
   }
 
-  function syncCard(card, used) {
+  function syncCard(card, used, runtimes) {
     const request = requestForCard(card)
     const data = protectedApproval(request)
     const actions = card.querySelector(':scope > [data-slot="tool-approval-actions"]')
     if (!data || !actions || card.hasAttribute('inert')) return clearCard(card)
     const lang = isRussian() ? 'ru' : 'en'
-    const scope = currentScope(card, request)
+    const scope = currentScope(card, request, runtimes)
     // The paired core companion is installed on this computer only. A remote
     // gateway has its own approvals and must retain its native controls.
     if (scope?.connection && scope.connection !== 'local') return clearCard(card)
@@ -304,7 +307,9 @@ export function registerChatApproval(ctx, active) {
       actions.before(panel)
     }
     card.setAttribute(extra, '')
-    if (state.review && !state.markAttempted && card.getClientRects().length) {
+    // Both inactive panes and the transparent viewport during a chat switch
+    // retain layout boxes even though their reviews are not visible yet.
+    if (state.review && !state.markAttempted && !card.closest(hiddenReview) && card.getClientRects().length) {
       state.markAttempted = true
       pending(scope, { hcv_seen_request_id: request.requestId })
         .then(response => {
@@ -320,8 +325,8 @@ export function registerChatApproval(ctx, active) {
       button.setAttribute('aria-label', text[lang].allow)
       button.setAttribute('data-hcv-approval-button-label', text[lang].allow)
       if (!state.review || !state.seen) {
-        button.disabled = true
-        button.setAttribute('data-hcv-approval-disabled', '')
+        if (!button.disabled) button.disabled = true
+        if (!button.hasAttribute('data-hcv-approval-disabled')) button.setAttribute('data-hcv-approval-disabled', '')
       } else if (button.hasAttribute('data-hcv-approval-disabled')) {
         button.removeAttribute('data-hcv-approval-disabled')
         button.disabled = nativeButtonDisabled(button, modifiedButtons.get(button))
@@ -329,9 +334,12 @@ export function registerChatApproval(ctx, active) {
     }
   }
 
-  function currentScope(card, request) {
+  function currentScope(card, request, runtimes) {
     if (!card.isConnected) return null
     const native = nativeSessionView(card)
+    // The card can mount before its own view confirms the session. Focus and
+    // viewport visibility can both settle before that last runtime update.
+    if (native) runtimes?.add(native.view.$runtimeId)
     const session = native?.view.$runtimeId.get()
     const owner = native?.nativeOwner || (native?.view.kind === 'primary'
       ? { profile: host.state.profile.get() || 'default', connectionId: host.state.connectionId.get() } : null)
@@ -374,6 +382,8 @@ export function registerChatApproval(ctx, active) {
     document.querySelectorAll(`[${nativeActivity}]`).forEach(node => node.removeAttribute(nativeActivity))
     document.querySelectorAll(`[${customActivity}]`).forEach(node => node.remove())
     for (const button of modifiedButtons.keys()) restoreButton(button)
+    for (const stop of runtimeStops.values()) stop()
+    runtimeStops.clear()
     requests.clear()
   }
 
@@ -382,10 +392,13 @@ export function registerChatApproval(ctx, active) {
     if (disposed) return
     if (!enabled()) return clear()
     const used = new Set()
+    const runtimes = new Set()
     document.querySelectorAll(stackSelector).forEach(stack => {
       syncActivity(stack)
-      stack.querySelectorAll(cardSelector).forEach(card => syncCard(card, used))
+      stack.querySelectorAll(cardSelector).forEach(card => syncCard(card, used, runtimes))
     })
+    for (const [atom, stop] of runtimeStops) if (!runtimes.has(atom)) { stop(); runtimeStops.delete(atom) }
+    for (const atom of runtimes) if (!runtimeStops.has(atom)) runtimeStops.set(atom, atom.listen(schedule))
     for (const key of requests.keys()) if (!used.has(key)) requests.delete(key)
     for (const button of modifiedButtons.keys()) if (!button.isConnected) modifiedButtons.delete(button)
   }
@@ -393,17 +406,19 @@ export function registerChatApproval(ctx, active) {
   function schedule() {
     if (!frame && !disposed) frame = requestAnimationFrame(sync)
   }
+  const containsStack = node => node instanceof Element && (node.matches(stackSelector) || node.querySelector(stackSelector))
   const observer = new MutationObserver(records => {
     if (records.some(record => {
+      if (record.attributeName === 'data-session-switching' && !requests.size && !modifiedButtons.size) return false
       const target = record.target instanceof Element ? record.target : record.target.parentElement
       return target && !target.closest(`[${panelAttr}], [${customActivity}]`) &&
-        (target.closest(stackSelector) || (['hidden', 'data-pane-hidden'].includes(record.attributeName) &&
-          target.querySelector(stackSelector)) || [...record.addedNodes].some(node => node instanceof Element &&
-          (node.matches(stackSelector) || node.querySelector(stackSelector))))
+        (target.closest(stackSelector) || (visibilityAttributes.includes(record.attributeName) &&
+          target.querySelector(stackSelector)) || [...record.addedNodes].some(containsStack) ||
+          (runtimeStops.size && [...record.removedNodes].some(containsStack)))
     })) schedule()
   })
   observer.observe(document.body, { childList: true, characterData: true, subtree: true,
-    attributes: true, attributeFilter: ['inert', 'data-request-id', 'data-session-id', 'hidden', 'data-pane-hidden'] })
+    attributes: true, attributeFilter: ['disabled', 'data-request-id', 'data-session-id', ...visibilityAttributes] })
   const theme = new MutationObserver(schedule)
   theme.observe(root, { attributes: true, attributeFilter: ['data-hermes-theme', 'lang'] })
   ctx.addEventListener(forcedColors, 'change', schedule)

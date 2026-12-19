@@ -9,6 +9,24 @@ const chatSurface = '[data-chat-surface]:not([data-pane-hidden] *, [hidden] *)'
 const rowOf = button => button.locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," row-hover ")][1]')
 const idleDot = 'span[aria-hidden="true"][class~="size-1"][class~="rounded-full"]'
 
+async function verifyTitlebarOffsets(page) {
+  const offsets = await page.locator('[data-tree-group="grp-main"][data-window-top]:not([data-pane-host])').evaluate(group => {
+    const read = node => {
+      const style = getComputedStyle(node)
+      return ['--panel-titlebar-left', '--panel-titlebar-right'].map(name => style.getPropertyValue(name).trim())
+    }
+    return {
+      group: read(group),
+      header: read(group.querySelector(':scope > [data-panel-header]')),
+      body: read(group.querySelector(':scope > [data-zone-body="grp-main"]')),
+    }
+  })
+  assert(offsets.group.every(value => value.endsWith('px')), 'Missing measured titlebar offsets')
+  assert.deepEqual(offsets.header, offsets.group)
+  assert.deepEqual(offsets.body, ['', ''], 'Titlebar offsets leaked into the main pane')
+  return offsets
+}
+
 async function sampleMarquee(label) {
   return label.evaluate((node) => {
     const content = node.querySelector('.hover-marquee-inner')
@@ -143,9 +161,15 @@ export async function verifySessionNavigation({ app, page, expect, projectChat, 
     }
   }
 
-  async function sample(action, expected) {
-    await page.evaluate(({ expected, surface }) => {
+  async function sample(action, expected, previous) {
+    await page.evaluate(({ expected, previous, surface, tabStrip }) => {
       const state = { started: performance.now(), emptyFrames: 0, loadingFrames: 0, firstComposer: null, firstHistory: null, styleChanges: [], frame: 0 }
+      const selected = () => document.querySelector(tabStrip + ' [role="tab"][aria-selected="true"]')?.dataset.treeTab
+      // Desktop starts dragging on press and activates the tab on release.
+      // Keep every frame from pointerdown, including a held press. A blank
+      // frame is a failure on either side of the activation boundary.
+      if (previous) state.tabs = { from: selected(), up: null, click: null, missingTarget: 0,
+        restoring: 0, firstShown: null, frames: [] }
       const observer = new MutationObserver(records => {
         for (const { addedNodes, removedNodes } of records) {
           for (const [verb, nodes] of [['add', addedNodes], ['remove', removedNodes]]) {
@@ -162,17 +186,69 @@ export async function verifySessionNavigation({ app, page, expect, projectChat, 
         const elapsed = performance.now() - state.started
         const visible = [...document.querySelectorAll(surface)]
         if (visible.some(chat => chat.querySelector('[data-slot="composer-rich-input"]'))) state.firstComposer ??= elapsed
-        const targetHistory = visible.some(chat => chat.querySelector('[data-slot="aui_thread-content"]')?.textContent.includes(expected))
-        if (targetHistory) state.firstHistory ??= elapsed
-        else {
+        const history = chat => chat.querySelector('[data-slot="aui_thread-content"]')
+        const targetHistory = visible.some(chat => history(chat)?.textContent.includes(expected))
+        let valid = targetHistory
+        if (previous) {
+          const tabs = state.tabs
+          const held = tabs.up === null
+          const active = selected()
+          const pane = visible.length === 1 ? visible[0].dataset.sessionAnchor : null
+          const body = visible.length === 1 && history(visible[0])
+          const prior = !!body && body.textContent.includes(previous)
+          const shown = !!body && body.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+          const viewport = body ? body.closest('[data-slot="aui_thread-viewport"]') : null
+          const switching = !!body && visible[0].hasAttribute('data-session-switching')
+          const opacity = viewport ? getComputedStyle(viewport).opacity : null
+          // Both tabs are already populated. Require the destination text
+          // immediately on release, even while Desktop positions its rows.
+          // Desktop settles after two stable frames, restarting on layout
+          // changes. Our observer can run before the native RAF on a frame.
+          const restoring = !held && switching && !shown && opacity === '0' &&
+            !!viewport.clientHeight && tabs.firstShown === null
+          const height = viewport?.scrollHeight
+          const client = viewport?.clientHeight
+          const top = viewport?.scrollTop
+          const last = tabs.frames.at(-1)
+          // Both destinations follow the bottom. Count the initial height
+          // as stable, then reset only on an observed scrollHeight change.
+          let stable = 0
+          if (restoring) {
+            if (!last?.restoring) stable = 1
+            else if (last.height === height) stable = last.stable + 1
+          }
+          if (restoring) tabs.restoring++
+          if (!targetHistory) tabs.missingTarget++
+          valid = !!pane && active === pane && (held
+            ? active === tabs.from && prior && !targetHistory && shown && !switching
+            : active === tabs.to && targetHistory && !prior &&
+              (restoring ? (!last?.restoring || last.stable < 2) && tabs.restoring <= 16 : shown && !switching))
+          if (!held && valid && shown) tabs.firstShown ??= elapsed
+          tabs.frames.push({ elapsed, held, active, pane, prior, targetHistory, shown, switching, opacity,
+            following: viewport?.dataset.following, height, client, top, restoring, stable, valid })
+        }
+        if (targetHistory && (!previous || state.tabs.up !== null)) state.firstHistory ??= elapsed
+        if (!valid) {
           state.emptyFrames++
           if (document.querySelector('[role="status"]:has(> [role="presentation"] svg):not([data-pane-hidden] *, [hidden] *)')) state.loadingFrames++
         }
-        if (!targetHistory && elapsed < 12000) state.frame = requestAnimationFrame(frame)
+        if ((previous || !targetHistory) && elapsed < 12000) state.frame = requestAnimationFrame(frame)
       }
-      state.start = () => { state.started = performance.now(); state.frame = requestAnimationFrame(frame) }
+      state.start = event => {
+        state.started = performance.now()
+        if (previous) {
+          state.tabs.to = event.target.closest('[data-tree-tab]')?.dataset.treeTab
+          state.up = e => {
+            if (e.pointerId === event.pointerId) state.tabs.up ??= performance.now() - state.started
+          }
+          state.click = () => { state.tabs.click ??= performance.now() - state.started }
+          window.addEventListener('pointerup', state.up, true)
+          window.addEventListener('click', state.click, true)
+        }
+        state.frame = requestAnimationFrame(frame)
+      }
       document.addEventListener('pointerdown', state.start, { capture: true, once: true })
-    }, { expected, surface: chatSurface })
+    }, { expected, previous, surface: chatSurface, tabStrip })
     const a = await metrics()
     await action()
     await expect(page.locator(chatSurface).getByText(expected, { exact: false }).last()).toBeVisible({ timeout: 15000 })
@@ -180,10 +256,12 @@ export async function verifySessionNavigation({ app, page, expect, projectChat, 
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     const b = await metrics()
     const timing = await page.evaluate(() => {
-      const { observer, frame, start, ...data } = window.hcvNavigationSample
+      const { observer, frame, start, up, click, ...data } = window.hcvNavigationSample
       observer.disconnect()
       cancelAnimationFrame(frame)
       document.removeEventListener('pointerdown', start, true)
+      if (up) window.removeEventListener('pointerup', up, true)
+      if (click) window.removeEventListener('click', click, true)
       delete window.hcvNavigationSample
       return data
     })
@@ -192,6 +270,7 @@ export async function verifySessionNavigation({ app, page, expect, projectChat, 
 
   const cold = await sample(() => long.click(), longReply)
   await expect(longTab).toHaveCount(1)
+  if (checking) await verifyTitlebarOffsets(page)
   const addShort = await sample(() => short.click({ modifiers: ['Control'] }), shortReply)
   await expect(shortTab).toHaveCount(1)
   const tabLabel = longTab.locator('.pane-tab-content .truncate')
@@ -204,8 +283,8 @@ export async function verifySessionNavigation({ app, page, expect, projectChat, 
   }
   const warm = []
   for (let pass = 0; pass < 3; pass++) {
-    warm.push(await sample(() => longTab.click(), longReply))
-    warm.push(await sample(() => shortTab.click(), shortReply))
+    warm.push(await sample(() => longTab.click(), longReply, shortReply))
+    warm.push(await sample(() => shortTab.click(), shortReply, longReply))
   }
   console.log('Tab navigation', JSON.stringify({ sidebar, tab, cold, addShort, warm }))
 
@@ -213,6 +292,8 @@ export async function verifySessionNavigation({ app, page, expect, projectChat, 
     const swappedSheets = warm.flatMap(sample => sample.styleChanges)
     assert.equal(swappedSheets.filter(change => /data-hcv-(?:chat-tables-style|summary-sources|workspace-card)$/.test(change)).length, 0)
     assert(warm.every(sample => sample.emptyFrames === 0))
+    assert(warm.every(({ tabs }) => tabs.from && tabs.to && tabs.from !== tabs.to &&
+      tabs.up !== null && tabs.firstShown !== null && tabs.frames.some(frame => !frame.held && frame.targetHistory)))
     await expect(tabLabel).toHaveCSS('text-overflow', 'clip')
     await expect(tabLabel).toHaveAttribute('data-hcv-title-overflow', '')
     assert.match((await geometry(tabLabel)).mask, /linear-gradient/)
@@ -316,6 +397,8 @@ async function observeProjectRow({ page, expect, long, short, shortRow, screensh
   }
   await long.click()
   await expect(visibleHistory.getByText(longReply, { exact: false }).last()).toBeVisible({ timeout: 15000 })
+  const checking = process.env.HERMES_VISUAL_NAVIGATION_BEFORE !== '1'
+  const titlebar = checking ? { long: await verifyTitlebarOffsets(page) } : null
   await page.mouse.move(2, 2)
   const idle = await capture('idle')
   await shortRow.hover()
@@ -343,8 +426,9 @@ async function observeProjectRow({ page, expect, long, short, shortRow, screensh
   }
   await short.click()
   await expect(visibleHistory.getByText(shortReply, { exact: false }).last()).toBeVisible({ timeout: 15000 })
+  if (checking) titlebar.short = await verifyTitlebarOffsets(page)
   await page.mouse.move(2, 2)
   const selected = await capture('selected')
   assert(!selected.hovered, 'The selected capture still shows pointer hover')
-  return { idle, hover, hoverMode, selected }
+  return { idle, hover, hoverMode, selected, titlebar }
 }

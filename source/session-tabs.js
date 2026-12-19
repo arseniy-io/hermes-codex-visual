@@ -1,4 +1,5 @@
-import { mountStyle } from './style-scope.js'
+import { sessionAncestors, sidebarSession } from './sidebar-session-state.js'
+import { mountCSS } from './style-scope.js'
 import { createElement as h, useRef, useState } from 'react'
 import {
   atom, Button, Dialog, DialogContent, DialogDescription, DialogFooter,
@@ -20,6 +21,27 @@ const sidebarChatRow = '[data-sessions-mode="projects"] [data-sessions-project] 
 const sidebarChatButton = 'button[data-slot="row-button"]:has(.hover-marquee)'
 const labelSelector = '.pane-tab-content .truncate'
 const mainChatTab = `[data-zone-tabstrip="grp-main"] :is(${chatTab}):has(> .pane-tab-content):not([data-vertical])`
+const singlePreference = 'showSingleChatTab'
+const hiddenStrip = 'data-hcv-hidden-chat-strip'
+
+// Desktop honours "never" for a stack, but forces the last tab and + back.
+// Only supplement that rule for a lone, horizontal main workspace. Keep
+// the actual layout, other pane types and the window controls untouched.
+function loneWorkspace(tabs) {
+  const tab = tabs.find(item => item.matches(workspaceTab) && item.matches(mainChatTab))
+  const strip = tab?.closest(tabStrip)
+  if (!strip || strip.querySelectorAll('[data-tree-tab]').length !== 1) return null
+  const group = strip.closest('[data-tree-group="grp-main"]')
+  if (!group || !group.hasAttribute('data-window-top') || !group.querySelector('[data-chat-surface]')) return null
+  for (const fiber of sessionAncestors(group)) {
+    const node = fiber.memoizedProps?.node
+    if (node?.type !== 'group' || node.id !== 'grp-main') continue
+    if (node.minimized || node.active !== 'workspace' || node.panes?.length !== 1 || node.panes[0] !== 'workspace') return null
+    return { strip, visible: node.tabStrip !== 'never' }
+  }
+  return null
+}
+
 const draftLabels = new Set(['New session', 'Untitled session', 'Новая сессия', 'Сеанс без названия'])
 const copy = {
   ru: {
@@ -42,7 +64,7 @@ const copy = {
 // outside Recents. Use that to distinguish fallback text from a real title.
 function tabSession(tab) {
   for (const dot of tab.querySelectorAll('.pane-tab-content span.rounded-full')) {
-    for (let node = committedFiber(dot); node; node = node.return) {
+    for (const node of sessionAncestors(dot)) {
       const props = node.memoizedProps
       if (props?.['data-tree-tab']) break
       if (props && 'storedSessionId' in props && 'session' in props) return props
@@ -56,19 +78,9 @@ function tabId(tab) {
   if (pane.startsWith(tilePrefix)) return pane.slice(tilePrefix.length)
   const session = tabSession(tab)
   if (session) return session.storedSessionId || null
-  for (let node = committedFiber(tab); node; node = node.return) {
+  for (const node of sessionAncestors(tab)) {
     const props = node.memoizedProps
     if (props?.tabPaneId === 'workspace' && props.storedSessionId) return props.storedSessionId
-  }
-  return null
-}
-
-// The sidebar's row owns the real session and its profile. Read the committed
-// row instead of inferring an ID from its visible, possibly truncated title.
-function sidebarSession(button) {
-  for (let node = committedFiber(button); node; node = node.return) {
-    const props = node.memoizedProps
-    if (typeof props?.session?.id === 'string' && typeof props.onResume === 'function') return props.session
   }
   return null
 }
@@ -77,11 +89,23 @@ function sidebarOwner(session) {
   return sessionRowOwner(session, host.state.connectionId.get())
 }
 
+// The Desktop rotates freshDraftKey for each unsaved chat. The form and
+// the tab may be recreated while the same draft is still active.
+function draftIdentity(tab) {
+  const surface = tab.closest('[data-tree-group]')?.querySelector('[data-chat-surface][data-composer-target="main"]')
+  const input = surface && composerForSurface(surface)?.querySelector(composerRichInput)
+  for (const node of sessionAncestors(input)) {
+    const key = node.memoizedProps?.freshDraftKey
+    if (typeof key === 'string' && key) return key
+  }
+  return null
+}
+
 function draftSubmit(tab) {
   const group = tab.closest('[data-tree-group]')
   const surface = group?.querySelector('[data-chat-surface][data-composer-target="main"]')
   const input = surface && composerForSurface(surface)?.querySelector(composerRichInput)
-  for (let node = committedFiber(input); node; node = node.return) {
+  for (const node of sessionAncestors(input)) {
     const props = node.memoizedProps
     if (typeof props?.onSubmit === 'function' && 'busy' in props && 'cwd' in props) return props.onSubmit
   }
@@ -161,11 +185,12 @@ function RenameSlot({ model, close, save, recover, unsettled }) {
 }
 
 function sessionTabStyles(active) {
-  const dialog = `${active} [data-hcv-rename-chat]`
-  const close = `${dialog} [data-slot="dialog-close-button"]`
   const tab = `${active} ${mainChatTab}`
   return `
   ${tab} { inline-size: 9rem; min-inline-size: 9rem; max-inline-size: 9rem; }
+  ${active} [data-zone-tabstrip="grp-main"][${hiddenStrip}]:not(:has([data-tree-tab]:not([data-tree-tab="workspace"]))) {
+    display: none !important;
+  }
 
 @media (forced-colors: none) {
   /* Keep the native draft label and its spacing, but do not paint its dot. */
@@ -179,6 +204,15 @@ function sessionTabStyles(active) {
     clip-path: inset(50%);
   }
   ${fadingTitleStyles(`${tab} ${labelSelector}`, '1rem')}
+}
+`
+}
+
+function sessionRenameStyles(active) {
+  const dialog = `${active} [data-hcv-rename-chat]`
+  const close = `${dialog} [data-slot="dialog-close-button"]`
+  return `
+@media (forced-colors: none) {
   ${active} .hcv-rename-overlay { background: #0002; backdrop-filter: none; }
   ${dialog} {
     inline-size: min(420px, calc(100vw - 32px));
@@ -239,6 +273,16 @@ function sessionTabStyles(active) {
 `
 }
 
+// Register after the generic pane rules so chat titles keep their fade.
+export function registerSessionTabStyles(ctx, active) {
+  mountCSS(ctx, 'data-hcv-session-tabs', sessionTabStyles(active), {
+    surface: '[data-zone-tabstrip="grp-main"] [role="tab"][data-tree-tab]', retainAfterFirstUse: true,
+  })
+  mountCSS(ctx, 'data-hcv-session-rename-style', sessionRenameStyles(active), {
+    surface: '[data-hcv-rename-chat], .hcv-rename-overlay', retainAfterFirstUse: true,
+  })
+}
+
 export function registerSessionTabs(ctx, active) {
   const root = document.documentElement
   const model = atom(null)
@@ -247,7 +291,21 @@ export function registerSessionTabs(ctx, active) {
   const sidebarNamed = new Map()
   const renameSession = createSessionRenamer(options => window.hermesDesktop.api(options))
   const uncertainRpc = createUncertainRpcRegistry()
-  const measureTitles = trackTitleOverflow()
+  const draftKeys = new WeakMap()
+  let draftNumber = 0
+  function rpcIdentity(tab, id) {
+    if (id) return id
+    const key = draftIdentity(tab)
+    if (key) return ['draft', key]
+    if (!draftKeys.has(tab)) draftKeys.set(tab, ++draftNumber)
+    return ['tab', draftKeys.get(tab)]
+  }
+  const single = atom(null)
+  const wide = window.matchMedia('(forced-colors: none) and (min-width: 800px) and (min-height: 480px)')
+  let showSingle = ctx.storage.get(singlePreference, null)
+  let suppressed = null
+  let measureTitles = null
+  let structureChanged = true
   const sessions = new BroadcastChannel('hermes:sessions')
   let requestKey = 0
   let frame = 0
@@ -292,13 +350,35 @@ export function registerSessionTabs(ctx, active) {
   }
   const labels = () => {
     frame = 0
-    for (const [text, entry] of translated) {
-      if (!enabled() || !text.isConnected || text.data !== entry.shown) restore(text, entry)
+    const activeNow = enabled()
+    const tabs = activeNow ? Array.from(document.querySelectorAll(chatTab)) : []
+    if (structureChanged || !activeNow) {
+      structureChanged = false
+      const solo = wide.matches && tabs.length ? loneWorkspace(tabs) : null
+      const show = solo ? showSingle ?? solo.visible : null
+      const off = show === false ? solo.strip : null
+      if (off !== suppressed) {
+        suppressed?.removeAttribute(hiddenStrip)
+        suppressed = off
+        suppressed?.setAttribute(hiddenStrip, '')
+      }
+      single.set(show)
     }
-    if (!enabled()) { watchLabels([]); return measureTitles() }
+    for (const [text, entry] of translated) {
+      if (!activeNow || !text.isConnected || text.data !== entry.shown || suppressed?.contains(text)) restore(text, entry)
+    }
+    if (!activeNow) {
+      measureTitles?.([])
+      measureTitles = null
+      return watchLabels([])
+    }
     const openIds = new Set()
     const mainLabels = []
-    for (const tab of document.querySelectorAll(chatTab)) {
+    const scopes = new Set()
+    for (const tab of tabs) {
+      const strip = tab.closest(tabStrip)
+      if (!strip || strip === suppressed) continue
+      scopes.add(strip)
       const id = tabId(tab)
       const label = tab.querySelector(labelSelector)
       if (label && tab.matches(mainChatTab)) mainLabels.push(label)
@@ -323,7 +403,7 @@ export function registerSessionTabs(ctx, active) {
       )) named.delete(key)
       const saved = key && named.get(key)?.title
       const shown = saved
-        ? saved
+        ? saved.replaceAll('\u2014', '-')
         : draftLabels.has(original) && !row?.title?.trim() && !row?.preview?.trim() ? words().fresh : original
       if (previous?.shown === shown) continue
       if (previous) restore(text, previous)
@@ -365,21 +445,25 @@ export function registerSessionTabs(ctx, active) {
       }
       if (!(text instanceof Text)) continue
       const previous = translated.get(text)
-      if (previous?.shown === renamed.title) continue
+      const shown = renamed.title.replaceAll('\u2014', '-')
+      if (previous?.shown === shown) continue
       if (previous) restore(text, previous)
-      translated.set(text, { original: text.data, shown: renamed.title, label, tooltip: label.title })
-      if (label.title === text.data) label.title = renamed.title
-      text.data = renamed.title
+      translated.set(text, { original: text.data, shown, label, tooltip: label.title })
+      if (label.title === text.data) label.title = shown
+      if (text.data !== shown) text.data = shown
     }
-    measureTitles(mainLabels)
+    if (mainLabels.length) measureTitles ??= trackTitleOverflow()
+    measureTitles?.(mainLabels)
+    if (!mainLabels.length) measureTitles = null
     for (const key of named.keys()) if (!openIds.has(key)) named.delete(key)
-    watchLabels(document.querySelectorAll(sidebarNamed.size ? `${tabStrip}, ${sidebar}` : tabStrip))
+    if (sidebarNamed.size) for (const pane of document.querySelectorAll(sidebar)) scopes.add(pane)
+    watchLabels([...scopes])
   }
-  const schedule = () => { frame ||= requestAnimationFrame(labels) }
-  const sheet = document.createElement('style')
-  sheet.dataset.hcvSessionTabs = ''
-  sheet.textContent = sessionTabStyles(active)
-  mountStyle(ctx, sheet)
+  const schedule = () => { if (!disposed) frame ||= requestAnimationFrame(labels) }
+  const refresh = () => {
+    structureChanged = true
+    schedule()
+  }
 
   let labelScopes = []
   const labelObserver = new MutationObserver(changes => {
@@ -397,24 +481,27 @@ export function registerSessionTabs(ctx, active) {
     labelScopes = Array.from(scopes)
     for (const scope of labelScopes) labelObserver.observe(scope, { subtree: true, childList: true, characterData: true })
   }
-  // Text changes in the chat are unrelated to names. Discover tab strip and
-  // sidebar mounts here, and observe text only within the relevant controls.
-  const mounts = new MutationObserver(changes => {
-    if (!enabled()) return
-    const selector = sidebarNamed.size ? `${tabStrip}, ${chatTab}, ${sidebar}` : `${tabStrip}, ${chatTab}`
-    if (changes.some(record => !record.target.closest('[data-chat-surface]') && movedElementMatches(record, selector))) schedule()
-  })
+  // The shell already discovers mounts. A hidden strip needs no observer
+  // on the document, the sessions/bots strip, or the transcript.
   const themeObserver = new MutationObserver(() => {
     if (!enabled()) close()
-    schedule()
+    refresh()
   })
   themeObserver.observe(root, { attributes: true, attributeFilter: ['data-hermes-theme', 'lang'] })
-  mounts.observe(document.body, { subtree: true, childList: true })
+  wide.addEventListener('change', refresh)
 
   function targetState(target) {
     const current = target.sidebar ? sidebarSession(target.tab) : null
     const currentId = target.sidebar ? current?.id : tabId(target.tab)
     if (!enabled() || !target.tab.isConnected || currentId !== target.id) throw new Error('Chat changed')
+    if (!target.id) {
+      const focusedOwner = host.state.focusedSessionOwner.get()
+      if (!focusedOwner || focusedOwner.connectionId !== target.owner?.connectionId ||
+          focusedOwner.profile !== target.owner?.profile ||
+          JSON.stringify(target.rpcId) !== JSON.stringify(rpcIdentity(target.tab, null))) {
+        throw new Error('Draft changed')
+      }
+    }
     const currentOwner = current && sidebarOwner(current)
     if (current && (currentOwner?.connectionId !== target.owner?.connectionId ||
         currentOwner?.profile !== target.owner?.profile)) throw new Error('Chat owner changed')
@@ -448,7 +535,7 @@ export function registerSessionTabs(ctx, active) {
     return result
   }
 
-  const unsettled = target => target.owner && (uncertainRpc.get(target.owner, target.id) ||
+  const unsettled = target => target.owner && (uncertainRpc.get(target.owner, target.id ?? target.rpcId) ||
     (target.id ? renameSession.unsettled(target.owner, target.id) : null))
 
   async function save(target, title, fence) {
@@ -499,7 +586,8 @@ export function registerSessionTabs(ctx, active) {
         // migration refuses to replace a non-empty draft and leaves files behind.
         if ((await api(id)).title !== title) throw new Error('Title not saved')
       } catch (error) {
-        uncertainRpc.mark(owner, id || null, title)
+        uncertainRpc.mark(owner, target.rpcId, title)
+        if (id) uncertainRpc.mark(owner, id, title)
         throw error
       }
     }
@@ -609,7 +697,7 @@ export function registerSessionTabs(ctx, active) {
       return
     }
     const tab = origin?.closest(chatTab)
-    if (!tab || model.get() || !tab.closest('[data-zone-tabstrip]')) return
+    if (!tab || model.get() || !tab.closest(tabStrip) || suppressed?.contains(tab)) return
     const control = origin.closest('button, a, input, [role="button"]')
     if (control && control !== tab) return
     event.preventDefault()
@@ -628,7 +716,7 @@ export function registerSessionTabs(ctx, active) {
     const title = translation && draftLabels.has(translation.original) && !named.has(sessionOwnerKey(owner, id))
       ? '' : label?.textContent.trim() || ''
     model.set({
-      key: ++requestKey, tab, id, title, words: words(),
+      key: ++requestKey, tab, id, rpcId: rpcIdentity(tab, id), title, words: words(),
       owner, runtime: sameOwner ? host.state.focusedSessionId.get() : null,
     })
   }, true)
@@ -637,11 +725,20 @@ export function registerSessionTabs(ctx, active) {
   ctx.onDispose(() => {
     disposed = true
     close()
-    mounts.disconnect()
+    wide.removeEventListener('change', refresh)
     themeObserver.disconnect()
     cancelAnimationFrame(frame)
     labels()
     sessions.close()
-    sheet.remove()
   })
+  return {
+    refresh, single,
+    toggleSingle() {
+      const visible = single.get()
+      if (visible === null || !enabled()) return
+      showSingle = !visible
+      ctx.storage.set(singlePreference, showSingle)
+      refresh()
+    },
+  }
 }

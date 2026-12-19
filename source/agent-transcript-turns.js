@@ -14,7 +14,7 @@ const hasAssistantText = row => row.role === 'assistant' && row.display_kind !==
 // Explicit native turn IDs own future history. Legacy actual user boundaries
 // remain useful, but legacy assistant completion timestamps do NOT become
 // final-answer-start times. Missing/compacted history breaks adjacency.
-export function agentTranscriptTurns(rows, { nowMs = Date.now(), historyComplete = true } = {}) {
+export function agentTranscriptTurns(rows, { nowMs = Date.now(), historyComplete = true, deferClock = false } = {}) {
   const groups = []
   let current = null
   if (!historyComplete) groups.push({ key: 'missing-history', rows: [], descriptions: null })
@@ -52,6 +52,8 @@ export function agentTranscriptTurns(rows, { nowMs = Date.now(), historyComplete
     group.descriptions = descriptions
     group.finalMetadata = finalMetadata || null
   }
-  const separators = timestampSeparatorTimes(groups.map(group => group.descriptions), nowMs)
+  const descriptions = groups.map(group => group.descriptions)
+  if (deferClock) return { groups, times: now => timestampSeparatorTimes(descriptions, now) }
+  const separators = timestampSeparatorTimes(descriptions, nowMs)
   return groups.map((group, index) => ({ ...group, timestampSeparatorAtMs: separators[index] }))
 }

@@ -1,16 +1,19 @@
-import { kimiCodeEfforts, kimiCodeReasoning } from './model-speed-data.js'
+import { kimiCodeEffort, kimiCodeEfforts, kimiCodeName, kimiCodeReasoning } from './model-speed-data.js'
 import { host, queryClient } from '@hermes/plugin-sdk'
 import { codexMask } from './codex-reference.js'
-import { pinnedAntigravityEffort } from './antigravity-catalog.js'
+import { flashEffort, pinnedAntigravityEffort } from './antigravity-catalog.js'
 import { committedFiber } from './sidebar-recents.js'
 import { mountCSS } from './style-scope.js'
 import { tooltipCopy } from './tooltip-copy.js'
-import { codexModelName, compactEffort, effortMenuLabel, modelLabel, modelSpeedDescription, providerName, isAntigravityProvider } from './model-speed-data.js'
+import { codexModelName, compactEffort, effortMenuLabel, modelLabel, codexChoices, availableEffort, providerName, isAntigravityProvider } from './model-speed-data.js'
 
-const pill = '[data-slot="composer-surface"] button[data-tour="model-pill"]'
+// Tour markers only exist in the primary pane. Tiles have the same pair of buttons.
+const modelButton = 'button:is([data-tour="model-pill"], [aria-haspopup="menu"]:has(+ [data-testid="reasoning-pill"]))'
+const pill = `[data-slot="composer-surface"] ${modelButton}`
 const regularPill = `${pill}:has(> span.truncate)`
 const effort = '[data-slot="composer-surface"] [data-testid="reasoning-pill"]'
 const effortButton = '[data-testid="reasoning-pill"]'
+const familyRow = '[data-slot="dropdown-menu-sub-trigger"][class~="group/model"]'
 const pairedModel = `${regularPill}:not(:disabled):has(+ ${effortButton}:not(:disabled))`
 const pairedEffort = `${regularPill}:not(:disabled) + ${effortButton}:not(:disabled)`
 const highlightedControl = ':is(:hover, [aria-expanded="true"]):not(:disabled)'
@@ -20,19 +23,22 @@ const menus = '[data-slot="dropdown-menu-sub-content"], [data-slot="dropdown-men
 const providerHeader = '[class~="group/label"] > span.truncate'
 const header = `${catalog} ${providerHeader}`
 const tip = '[data-slot="tooltip-content"]'
+const popupSurface = `${menus}, ${tip}`
 const modelOptions = '[data-hcv-model-options]'
 const speedOption = '[data-hcv-speed-option]'
 const standardSpeed = '[data-hcv-standard-speed]'
 const speedHeading = '[data-hcv-speed-heading]'
-const speedDescription = '[data-hcv-speed-description]'
-const hiddenKimiOption = '[data-hcv-kimi-hidden]'
+const hiddenOption = '[data-hcv-option-hidden]'
 const kimiThinking = '[data-hcv-kimi-thinking]'
 const fixedKimiEffort = '[data-hcv-kimi-fixed-effort]'
+const kimiName = '[data-hcv-kimi-name]'
+const effortChecked = 'data-hcv-effective-effort'
 const effortRow = '[data-slot="dropdown-menu-radio-item"]'
 const marked = `[data-hcv-model-label], [data-hcv-model-speed], [data-hcv-provider-label], [data-hcv-effort-ultra], ${modelOptions}, ${speedOption}`
 const menuLabel = '[data-slot="dropdown-menu-label"]'
 const optionsLabel = `:scope > ${menuLabel}`
 const mountCandidates = `[data-tour="model-pill"], ${effortButton}, ${menus}, ${tip}, ${search}, ${menuLabel}`
+const transcript = '[data-slot="aui_thread-content"]'
 const acceleratedTier = tier => tier === 'fast' || tier === 'priority' || tier === 'ultrafast'
 
 // Read the native menu's owning row; never guess a model from a displayed name.
@@ -53,9 +59,46 @@ function effortValue(row) {
   return ''
 }
 
+// The unsuffixed Orchestrator id has no planner name in it. Use the same
+// catalog as this pane's options, never another profile's or a stale effort.
+const plannerLabels = new WeakMap()
+export function updatePlannerLabel(node, catalog) {
+  const view = sessionView(node)
+  const entry = plannerLabels.get(view)
+  const group = catalog?.byModel.get('gemini-pro-orchestrator')
+  if (!entry || entry.group === group) return
+  entry.group = group
+  if (isPlanner(view.$model.get())) entry.update()
+}
+const isPlanner = id => /^gemini-pro-orchestrator(?:-|$)/.test(id)
+
+function selectedEffort(view, original) {
+  const provider = view?.$provider?.get?.()
+  const model = view?.$model.get()
+  const current = view?.$reasoningEffort?.get() || compactEffort(original).toLowerCase().replace(/^extra high$/, 'xhigh')
+  if (current === 'none' && !isAntigravityProvider(provider)) return 'Off'
+  if (kimiCodeReasoning(provider, model)) return compactEffort(kimiCodeEffort(current))
+  if (isAntigravityProvider(provider)) {
+    if (isPlanner(model)) {
+      const currentPlanner = plannerLabels.get(view)?.group?.choices.find(choice => choice.id === model)
+      return currentPlanner?.planner || (document.documentElement.lang.startsWith('ru') ? 'Вариант' : 'Planner')
+    }
+    if (/^gemini-(?:3\.1-pro(?:-|$)|.*flash)/.test(model)) return compactEffort(flashEffort(model, current))
+    const pinned = pinnedAntigravityEffort(model)
+    if (pinned) return pinned
+  }
+  return compactEffort(original)
+}
+
+function restoreEffortCheck(row) {
+  if (!row.hasAttribute(effortChecked)) return
+  row.removeAttribute(effortChecked)
+  setAttribute(row, 'aria-checked', String(row.dataset.state === 'checked'))
+}
+
 // ModelPill calls useSessionView(). React retains that exact context value in
 // its committed dependencies, including each pane's own tier atoms.
-function sessionView(node) {
+export function sessionView(node) {
   for (let fiber = committedFiber(node); fiber; fiber = fiber.return) {
     for (let dependency = fiber.dependencies?.firstContext; dependency; dependency = dependency.next) {
       const view = dependency.memoizedValue
@@ -71,13 +114,23 @@ function catalogQuery(node) {
   const view = sessionView(node)
   if (typeof view?.$runtimeId?.get !== 'function') return null
   for (let fiber = committedFiber(node); fiber; fiber = fiber.return) {
-    const props = fiber.memoizedProps
+    const current = fiber.memoizedProps
+    const props = current?.model?.reasoningMenuContent?.props ?? current
     if (typeof props?.requestGateway !== 'function' || typeof props.profile !== 'string') continue
     const key = ['model-options', props.profile.trim() || 'default', view.$runtimeId.get() || 'global']
     if (props.ownerConnectionId) key.push('owner', props.ownerConnectionId)
     return queryClient?.getQueryCache().find({ queryKey: key, exact: true })
   }
   return null
+}
+
+function codexProvider(query) {
+  return query?.state.data?.providers?.find(row => row.slug === 'openai-codex')
+}
+
+function choicesFor(node, model) {
+  const query = catalogQuery(node)
+  return codexChoices(codexProvider(query), model, query?.state.status === 'error')
 }
 
 function setAttribute(node, name, value) {
@@ -93,6 +146,7 @@ export function registerModelSpeed(ctx, active) {
   const surfaces = new Map()
   const dirtyMenus = new Set()
   const views = new Map()
+  const pendingPresets = new Map()
   const writtenText = new Map()
   const controlLabels = new Map()
   const added = new Set()
@@ -111,20 +165,24 @@ export function registerModelSpeed(ctx, active) {
     const query = catalogQuery(label)
     if (!menu || !query) return
     const existing = catalogRetries.get(menu)
-    if (existing && existing.query === query && existing.model === native.model && existing.provider === native.provider) return
+    if (existing && existing.query === query && existing.model === native?.model) return
     stopCatalogRetry(menu)
-    const retry = { query, model: native.model, provider: native.provider, attempts: 0, timer: 0, stopped: false }
+    const retry = { query, model: native?.model, attempts: 0, timer: 0, stopped: false }
     catalogRetries.set(menu, retry)
     function poll() {
       if (retry.stopped || catalogRetries.get(menu) !== retry) return
       if (disposed || !menu.isConnected || !root.matches(active) ||
           catalogQuery(label) !== query) { stopCatalogRetry(menu); return }
-      const current = menuModel(label)
-      const caps = query.state.data?.providers?.find(row => row.slug === retry.provider)?.capabilities?.[retry.model]
-      if (!current || current.model !== retry.model || current.provider !== retry.provider ||
-          caps?.fast !== false || caps.ultrafast !== false ||
+      const current = native && menuModel(label)
+      const provider = codexProvider(query)
+      const pending = provider?.hcv_catalog === 'pending'
+      const caps = provider?.capabilities?.[retry.model]
+      if ((native && (!current || current.model !== retry.model || current.provider !== 'openai-codex')) ||
+          (!pending && (!native || provider?.hcv_catalog || caps?.fast !== false || caps.ultrafast !== false)) ||
           menu.querySelector(speedOption)) { stopCatalogRetry(menu); return }
-      if (query.state.status !== 'success' || query.state.fetchStatus !== 'idle') {
+      // A failed refresh keeps the last catalog in data with status 'error'.
+      // Wait for an in-flight request, then use the same bounded retries.
+      if (query.state.fetchStatus !== 'idle') {
         retry.timer = setTimeout(poll, 1000)
         return
       }
@@ -132,7 +190,7 @@ export function registerModelSpeed(ctx, active) {
       void queryClient.refetchQueries({ queryKey: query.queryKey, exact: true, type: 'active' }, { cancelRefetch: false })
         .catch(() => {}).finally(() => {
           if (retry.stopped) return
-          if (retry.attempts >= 5) { retry.exhausted = true; return }
+          if (retry.attempts >= 5) return
           retry.timer = setTimeout(poll, 1000)
         })
     }
@@ -151,24 +209,24 @@ export function registerModelSpeed(ctx, active) {
     return value
   }
 
-  function editTooltip(trigger, format) {
+  function suppressTooltip(trigger) {
     const described = trigger.getAttribute('aria-describedby')
     if (!described) return
     const accessible = document.getElementById(described)
     const tooltip = accessible?.closest(tip)
-    const label = tooltip?.querySelector('[data-slot="tooltip-label"]')
-    if (label) {
-      watch(tooltip, 'tooltip')
-      editText(label, format)
-      editText(accessible, format)
-    }
+    // Keyboard focus can mount a Tip without any pointer event. Hide the
+    // portal including its arrow, leaving the button's accessible name intact.
+    if (tooltip) tooltip.setAttribute('data-hcv-picker-tip', '')
   }
 
   function editControlLabel(button, format) {
     if (button.matches(effortButton)) {
       const view = sessionView(button)
       const fixed = kimiCodeReasoning(view?.$provider?.get?.(), view?.$model?.get()) === 'fixed'
-      setAttribute(button, 'data-hcv-kimi-hidden', fixed ? 'true' : '')
+      const choices = view?.$provider?.get() === 'openai-codex' && choicesFor(button, view.$model.get())
+      const empty = choices && !choices.levels.length && !choices.fast && !choices.ultrafast &&
+        !view.$fast.get() && !acceleratedTier(view.$serviceTier?.get())
+      setAttribute(button, 'data-hcv-option-hidden', fixed || empty ? 'true' : '')
     }
     const title = button.getAttribute('aria-label')
     const previous = controlLabels.get(button)
@@ -197,6 +255,8 @@ export function registerModelSpeed(ctx, active) {
   }
 
   function resetPresentation() {
+    pendingPresets.clear()
+    for (const node of document.querySelectorAll('[data-hcv-picker-tip]')) node.removeAttribute('data-hcv-picker-tip')
     for (const menu of catalogRetries.keys()) stopCatalogRetry(menu)
     for (const node of added) node.remove()
     added.clear()
@@ -209,12 +269,89 @@ export function registerModelSpeed(ctx, active) {
     for (const node of document.querySelectorAll(marked)) {
       for (const key of ['model-label', 'model-speed', 'provider-label', 'model-options', 'speed-option', 'effort-ultra']) node.removeAttribute(`data-hcv-${key}`)
     }
-    for (const node of document.querySelectorAll(`${hiddenKimiOption}, ${kimiThinking}`)) {
-      node.removeAttribute('data-hcv-kimi-hidden')
+    for (const node of document.querySelectorAll(`${hiddenOption}, ${kimiThinking}`)) {
+      node.removeAttribute('data-hcv-option-hidden')
       node.removeAttribute('data-hcv-kimi-thinking')
     }
+    for (const row of document.querySelectorAll(`[${effortChecked}]`)) restoreEffortCheck(row)
     for (const dispose of views.values()) for (const off of dispose) off()
     views.clear()
+  }
+
+  // On a live chat the host can restore the preset while the old model
+  // still owns SessionView. Its write is skipped, then session.info echoes
+  // the old level. Match the native picker for this exact selection.
+  // Tiles optimistically paint before approval and apply their own preset.
+  function rememberPick(trigger, row) {
+    const view = sessionView(trigger)
+    pendingPresets.delete(view)
+    const session = view?.$runtimeId?.get()
+    if (!view || view.kind === 'tile' || !row || row.querySelector(':scope > .codicon-check')) return
+    for (let fiber = committedFiber(row); fiber; fiber = fiber.return) {
+      const { family, provider, controller, defaultEffort } = fiber.memoizedProps ?? {}
+      if (!family?.id || !provider?.slug || !controller?.presetFor || !controller.applyPreset) continue
+      const model = family.id, slug = provider.slug
+      const kimi = kimiCodeReasoning(slug, model)
+      if (slug !== 'openai-codex' && (!kimi || kimi === 'fixed')) return
+      const preset = controller.presetFor(slug, model)
+      const caps = provider.capabilities?.[model]
+      const codex = slug === 'openai-codex'
+      const choices = codex ? codexChoices(provider, model, catalogQuery(trigger)?.state.status === 'error') : null
+      if (!session && !choices) return
+      const requested = preset.effort ?? (codex ? defaultEffort : undefined)
+      const effort = requested && caps?.reasoning !== false ? availableEffort(choices, requested) : undefined
+      const speed = choices ?? caps
+      const preferred = preset.serviceTier ?? (preset.fast ? 'priority' : 'normal')
+      const tier = preferred === 'ultrafast' && speed?.ultrafast ? 'ultrafast'
+        : preferred === 'priority' && speed?.fast ? 'priority' : 'normal'
+      const restoreTier = codex && controller.allowSpeed !== false
+      if (effort || restoreTier) pendingPresets.set(view, { session, controller, model, provider: slug, effort,
+        tier: restoreTier ? tier : undefined, previous: view.$model.get(), previousProvider: view.$provider.get(),
+        until: Date.now() + 10000 })
+      return
+    }
+  }
+
+  function restorePick(view, button) {
+    const pick = pendingPresets.get(view)
+    if (!pick) return
+    const model = view.$model.get()
+    if (model === pick.previous && view.$provider.get() === pick.previousProvider &&
+        Date.now() < pick.until && view.$runtimeId.get() === pick.session) return
+    if (Date.now() >= pick.until || view.$runtimeId.get() !== pick.session ||
+        model !== pick.model || view.$provider.get() !== pick.provider) {
+      pendingPresets.delete(view)
+      return
+    }
+    const choices = pick.provider === 'openai-codex' && choicesFor(button, model)
+    const effort = pick.effort && availableEffort(choices, pick.effort)
+    const patch = {}
+    if (effort && view.$reasoningEffort.get() !== effort) patch.effort = effort
+
+    // A reasoning write publishes session.info with the tier that was
+    // current when it started. Sending both writes together can therefore
+    // undo the new tier in the UI after the owner has already accepted it.
+    // Wait for this view's wire echo, then restore speed alone if needed.
+    if (pick.session && pick.tier && effort && !pick.expired) {
+      if (!pick.awaitingEffort && (patch.effort || !view.$reasoningEffortWire?.get())) {
+        pick.awaitingEffort = true
+        if (patch.effort) pick.controller.applyPreset({ effort }, { model, provider: pick.provider })
+        setTimeout(() => {
+          if (pendingPresets.get(view) !== pick) return
+          pick.expired = true
+          controlsDirty = true
+          schedule()
+        }, 1500)
+        return
+      }
+      if (pick.awaitingEffort && !view.$reasoningEffortWire?.get()) return
+    }
+    pendingPresets.delete(view)
+    if (pick.awaitingEffort) delete patch.effort
+    const tier = view.$serviceTier?.get() || (view.$fast.get() ? 'priority' : 'normal')
+    const supported = !choices || pick.tier === 'normal' || choices[pick.tier === 'priority' ? 'fast' : pick.tier]
+    if (supported && pick.tier && pick.tier !== (tier === 'fast' ? 'priority' : tier)) patch.serviceTier = pick.tier
+    if (Object.keys(patch).length) pick.controller.applyPreset(patch, { model, provider: pick.provider })
   }
 
   function labelControls() {
@@ -222,18 +359,24 @@ export function registerModelSpeed(ctx, active) {
     for (const [button, { type }] of surfaces) {
       if (type === 'effort') {
         const view = sessionView(button)
-        const pinned = isAntigravityProvider(view?.$provider?.get?.()) ? pinnedAntigravityEffort(view.$model.get()) : ''
-        const label = editText(button.querySelector(':scope > span'), original => compactEffort(pinned || original, root.lang))
-        const describe = original => effortMenuLabel(pinned ? original.replace(/(:\s*).+$/u, '$1' + pinned) : original, root.lang)
+        const choices = view?.$provider?.get() === 'openai-codex' && choicesFor(button, view.$model.get())
+        const label = editText(button.querySelector(':scope > span'), original => {
+          if (!choices) return selectedEffort(view, original)
+          const requested = view.$reasoningEffort?.get() || compactEffort(original).toLowerCase().replace(/^extra high$/, 'xhigh')
+          const value = availableEffort(choices, requested, view.$reasoningEffortWire?.get())
+          return !value ? (/^ru/i.test(root.lang) ? 'Усилия' : 'Effort') : value === 'none' ? 'Off' : compactEffort(value)
+        })
+        const describe = original => label ? original.replace(/(:\s*).+$/u, '$1' + label) : effortMenuLabel(original)
         setAttribute(button, 'data-hcv-effort-ultra', label === 'Ultra' ? 'true' : '')
-        editTooltip(button, describe)
+        suppressTooltip(button)
         editControlLabel(button, describe)
         continue
       }
       if (type !== 'model') continue
-      editControlLabel(button, tooltipCopy)
+      suppressTooltip(button)
       const node = button.querySelector(':scope > span.truncate')
       if (!node) {
+        editControlLabel(button, tooltipCopy)
         setAttribute(button, 'data-hcv-model-speed', '')
         continue
       }
@@ -249,33 +392,84 @@ export function registerModelSpeed(ctx, active) {
           controlsDirty = true
           queueOptions()
         }
-        const atoms = [view.$model, view.$provider, view.$fast, view.$serviceTier]
-        views.set(view, atoms.filter(atom => typeof atom?.listen === 'function').map(atom => atom.listen(update)))
+        const atoms = [view.$model, view.$provider, view.$reasoningEffort, view.$reasoningEffortWire, view.$fast, view.$serviceTier, view.$runtimeId]
+        plannerLabels.set(view, { update })
+        const subscriptions = atoms.filter(atom => typeof atom?.listen === 'function').map(atom => atom.listen(update))
+        views.set(view, [...subscriptions, () => plannerLabels.delete(view), () => pendingPresets.delete(view)])
       }
+      restorePick(view, button)
       const tier = view.$serviceTier?.get(), fast = view.$fast.get()
       const speed = tier === 'ultrafast' ? 'ultrafast' : fast || tier === 'priority' || tier === 'fast' ? 'fast' : ''
       // With a standard tier, a model ID ending in -fast is part of the model name.
-      const pinned = isAntigravityProvider(view.$provider?.get?.()) && pinnedAntigravityEffort(view.$model.get())
+      const provider = view.$provider?.get?.(), model = view.$model.get()
+      const pinned = isAntigravityProvider(provider) && pinnedAntigravityEffort(model)
       const name = editText(node, original => {
-        const label = pinned ? original.replace(/ (?:Minimal|Low|Medium|High|Xhigh|Max|Ultra)$/i, '') : original
-        return speed ? modelLabel(label).name : codexModelName(label)
+        const kimi = kimiCodeName(provider, model)
+        if (kimi) return kimi
+        if (isAntigravityProvider(provider) && isPlanner(model)) return 'Orchestrator'
+        const base = speed ? modelLabel(original).name : original
+        const label = pinned ? base.replace(/ (?:Minimal|Low|Medium|Extra High|High|Xhigh|Max|Ultra)$/i, '') : base
+        if (pinned && model.startsWith('claude-') && !/^Claude /i.test(label)) return 'Claude ' + label
+        return codexModelName(label)
       })
       setAttribute(node, 'data-hcv-model-label', name)
-      setAttribute(button, 'data-hcv-model-speed', speed)
-      if (name) editTooltip(button, original => original.replace(/^(Модель|Model)(?: ·)? .+$/iu, (_, label) => `${label} ${name}`))
+      const choices = speed && provider === 'openai-codex' && choicesFor(button, model)
+      setAttribute(button, 'data-hcv-model-speed', choices && !choices[speed] ? '' : speed)
+      editControlLabel(button, original => name
+        ? tooltipCopy(original).replace(/^(Модель|Model)(?: ·)? .+$/iu, (_, label) => `${label} ${name}`)
+        : tooltipCopy(original))
     }
     for (const [view, dispose] of views) if (!seen.has(view)) { for (const off of dispose) off(); views.delete(view) }
     // Consume only the labels written above. The native DOM updates are queued
     // by the observer before this animation frame.
     for (const { type, observer } of surfaces.values()) {
-      if (type === 'model' || type === 'effort' || type === 'tooltip') observer.takeRecords()
+      if (type === 'model' || type === 'effort') observer.takeRecords()
     }
   }
 
+  // Some controls exist only in the native submenu. Desktop omits the
+  // reasoning button entirely on models that offer speed alone.
+  function needsSubmenu(row) {
+    for (let fiber = committedFiber(row); fiber; fiber = fiber.return) {
+      const { family, provider, controller } = fiber.memoizedProps ?? {}
+      if (!family?.id || !provider?.slug || !controller) continue
+      const caps = provider.capabilities?.[family.id]
+      if (caps?.daybreak && controller.daybreak) return true
+      return caps?.reasoning === false && controller.allowSpeed !== false &&
+        (caps.fast || caps.ultrafast || (controller.current?.model === family.id &&
+          (controller.current.fast || acceleratedTier(controller.current.serviceTier))))
+    }
+    return false
+  }
+
   function labelCatalog(menu) {
+    const input = menu.querySelector(search)
+    if (input && codexProvider(catalogQuery(input))?.hcv_catalog === 'pending') recoverColdCatalog(input)
+    else stopCatalogRetry(menu)
+    if (menu.hasAttribute('data-hcv-model-list')) {
+      for (const row of menu.querySelectorAll(familyRow)) {
+        const keep = needsSubmenu(row)
+        setAttribute(row, 'aria-haspopup', keep ? 'menu' : '')
+        setAttribute(row, 'aria-expanded', keep ? String(row.dataset.state === 'open') : '')
+      }
+    }
     for (const node of menu.querySelectorAll(providerHeader)) {
       const value = node.textContent.trim(), short = providerName(value)
-      setAttribute(node, 'data-hcv-provider-label', short !== value ? short : '')
+      setAttribute(node, 'data-hcv-provider-label', short !== value || short === 'GPT' || short === 'Gemini' ? short : '')
+    }
+    // Keep the host's highlighted text intact for search and theme changes.
+    for (const node of menu.querySelectorAll('[class~="group/model"] > span > span.min-w-0.truncate:not([data-hcv-kimi-name])')) {
+      if (!/^(Kimi |K3\b)/i.test(node.textContent)) continue
+      for (let fiber = committedFiber(node); fiber; fiber = fiber.return) {
+        const { family, provider } = fiber.memoizedProps ?? {}
+        if (!family?.id || !provider?.slug) continue
+        const name = kimiCodeName(provider.slug, family.id)
+        if (name && name !== node.textContent) {
+          const title = writeElement(node.parentElement, kimiName, 'span', name, node)
+          if (title.className !== node.className) title.className = node.className
+        }
+        break
+      }
     }
   }
 
@@ -287,35 +481,42 @@ export function registerModelSpeed(ctx, active) {
     if (!native) {
       if (menu.hasAttribute('data-hcv-model-options')) {
         menu.removeAttribute('data-hcv-model-options')
-        for (const node of menu.querySelectorAll(`${standardSpeed}, ${speedHeading}, ${speedDescription}`)) removeElement(node)
+        for (const node of menu.querySelectorAll(`${standardSpeed}, ${speedHeading}`)) removeElement(node)
       }
       stopCatalogRetry(menu)
       return
     }
     if (!menu.hasAttribute('data-hcv-model-options')) menu.setAttribute('data-hcv-model-options', '')
     const kimi = kimiCodeReasoning(native.provider, native.model)
+    const codex = native.provider === 'openai-codex'
+    const choices = codex && choicesFor(label, native.model)
+    const raw = native.effort || native.defaultEffort
+    const effective = kimi ? kimiCodeEffort(raw) : choices && availableEffort(choices, raw, native.effortWire)
     const radioRows = [...menu.querySelectorAll(effortRow)]
     for (const row of radioRows) {
-      const value = kimi && effortValue(row)
-      setAttribute(row, 'data-hcv-kimi-hidden', value && !kimiCodeEfforts.has(value) ? 'true' : '')
-      editText(row, original => effortMenuLabel(original, root.lang))
+      const value = (kimi || choices) && effortValue(row)
+      const hidden = choices ? !choices.levels.includes(value) : value && !kimiCodeEfforts.has(value)
+      setAttribute(row, 'data-hcv-option-hidden', hidden ? 'true' : '')
+      if (value && value === effective && effective !== raw) {
+        setAttribute(row, effortChecked, 'true')
+        setAttribute(row, 'aria-checked', 'true')
+      } else restoreEffortCheck(row)
+      editText(row, original => value ? compactEffort(value) : effortMenuLabel(original))
     }
     const thinking = menu.querySelector(':scope > [data-slot="dropdown-menu-item"]:has(> [role="switch"]:not([aria-label]))')
     if (thinking) {
       setAttribute(thinking, 'data-hcv-kimi-thinking', kimi === 'toggle' ? 'true' : '')
-      setAttribute(thinking, 'data-hcv-kimi-hidden', kimi && kimi !== 'toggle' ? 'true' : '')
+      setAttribute(thinking, 'data-hcv-option-hidden', (choices ? !choices.off : kimi && kimi !== 'toggle') ? 'true' : '')
     }
     const fixed = kimi === 'fixed'
+    const hideEfforts = fixed || (choices && !choices.levels.length)
     const group = radioRows[0]?.closest('[role="group"]')
     if (group) {
-      setAttribute(group, 'data-hcv-kimi-hidden', fixed ? 'true' : '')
+      setAttribute(group, 'data-hcv-option-hidden', hideEfforts ? 'true' : '')
       const heading = group.previousElementSibling
-      if (heading?.matches(menuLabel)) setAttribute(heading, 'data-hcv-kimi-hidden', fixed ? 'true' : '')
+      if (heading?.matches(menuLabel)) setAttribute(heading, 'data-hcv-option-hidden', hideEfforts ? 'true' : '')
     }
     const separator = menu.querySelector(':scope > [data-slot="dropdown-menu-separator"]')
-    const onlyEffort = kimi && !menu.querySelector(`:scope > [data-slot="dropdown-menu-item"]:not(${hiddenKimiOption})`)
-    setAttribute(label, 'data-hcv-kimi-hidden', onlyEffort ? 'true' : '')
-    if (separator) setAttribute(separator, 'data-hcv-kimi-hidden', fixed || onlyEffort ? 'true' : '')
     if (fixed) writeElement(menu, fixedKimiEffort, 'div', isRu ? 'Размышления всегда включены' : 'Thinking is always on')
     else {
       const note = menu.querySelector(fixedKimiEffort)
@@ -329,21 +530,21 @@ export function registerModelSpeed(ctx, active) {
       const name = (control?.getAttribute('aria-label') || '').trim().toLowerCase()
       const kind = /^(?:быстрая|быстрый|fast)$/.test(name) ? 'fast' :
         /^(?:ультрабыстрая|ультрабыстрый|ultrafast)$/.test(name) ? 'ultrafast' : ''
-      setAttribute(row, 'data-hcv-speed-option', kind)
-      if (kind) {
-        rows.push(row)
-        editText(row, original => isRu ? (kind === 'fast' ? 'Быстрый' : 'Ультрабыстрый') : original)
-        writeElement(row, speedDescription, 'span', modelSpeedDescription(kind, native, root.lang))
-      } else {
-        const description = row.querySelector(speedDescription)
-        if (description) removeElement(description)
-        editText(row, original => original)
-      }
+      if (kind) setAttribute(row, 'data-hcv-option-hidden', choices && !choices[kind] ? 'true' : '')
+      const visible = kind && (!choices || choices[kind])
+      setAttribute(row, 'data-hcv-speed-option', visible ? kind : '')
+      if (visible) rows.push(row)
+      editText(row, original => visible && isRu ? (kind === 'fast' ? 'Быстрый' : 'Ультрабыстрый') : original)
     }
     const reset = items.find(row => /^(?:Использовать стандартную скорость|Use standard speed)$/iu.test(row.textContent.trim()))
-    if (!rows.length && native.provider === 'openai-codex') recoverColdCatalog(label, native)
+    const activeTier = codex && acceleratedTier(native.serviceTier)
+    const onlyEffort = (kimi || codex) && !activeTier && items.every(row => row.matches(hiddenOption))
+    const speedFirst = codex && items.every(row => row === reset || row.matches(hiddenOption) || row.matches(speedOption))
+    setAttribute(label, 'data-hcv-option-hidden', onlyEffort || speedFirst ? 'true' : '')
+    if (separator) setAttribute(separator, 'data-hcv-option-hidden', hideEfforts || onlyEffort ? 'true' : '')
+    if (!rows.length && codex && (!choices || codexProvider(catalogQuery(label))?.hcv_catalog === 'pending')) recoverColdCatalog(label, native)
     else stopCatalogRetry(menu)
-    if (!rows.length && !reset && native.provider !== 'openai-codex') {
+    if (!rows.length && !reset && !activeTier) {
       for (const node of menu.querySelectorAll(`${standardSpeed}, ${speedHeading}`)) removeElement(node)
       return
     }
@@ -356,12 +557,11 @@ export function registerModelSpeed(ctx, active) {
       standard = writeElement(menu, standardSpeed, 'div', isRu ? 'Стандартный' : 'Standard', before)
       setAttribute(standard, 'role', 'menuitemradio')
       setAttribute(standard, 'tabindex', '-1')
-      const activeTier = native.provider === 'openai-codex' && acceleratedTier(native.serviceTier)
-      setAttribute(standard, 'aria-disabled', rows.length || activeTier ? '' : 'true')
       const accelerated = activeTier || rows.some(row => row.querySelector('[role="switch"]').getAttribute('aria-checked') === 'true')
       setAttribute(standard, 'aria-checked', String(!accelerated))
     }
-    writeElement(menu, speedHeading, 'div', isRu ? 'Скорость' : 'Speed', standard || before)
+    const title = writeElement(menu, speedHeading, 'div', isRu ? 'Скорость' : 'Speed', standard || before)
+    setAttribute(title, 'data-hcv-first-section', speedFirst ? 'true' : '')
   }
 
   function sync() {
@@ -369,10 +569,11 @@ export function registerModelSpeed(ctx, active) {
     if (!enabled) return
     for (const [node, { type, observer }] of surfaces) {
       if (node.isConnected) continue
+      surfaces.get(node).detach?.()
       observer.disconnect()
       surfaces.delete(node)
       dirtyMenus.delete(node)
-      if (type === 'options') stopCatalogRetry(node)
+      if (type === 'options' || type === 'catalog') stopCatalogRetry(node)
       if (type === 'model' || type === 'effort') controlsDirty = true
     }
     if (controlsDirty) {
@@ -405,6 +606,52 @@ export function registerModelSpeed(ctx, active) {
     for (const [node, { type }] of surfaces) invalidate(node, type)
   }
 
+  function preventTip(event) {
+    // Radix delays the Tip from pointermove. Don't start that timer.
+    if (event.pointerType === 'mouse') event.preventDefault()
+  }
+
+  function listOnly(menu) {
+    const trigger = document.getElementById(menu.getAttribute('aria-labelledby'))
+    // The full composer keeps its model-only list even if a fixed model
+    // temporarily removes ReasoningPill. The compact trigger is icon-only.
+    if (!trigger?.matches(pill) || !trigger.querySelector(':scope > span.truncate')) return
+    menu.setAttribute('data-hcv-model-list', '')
+    function move(event) {
+      const row = event.target.closest(familyRow)
+      if (row && !row.hasAttribute('aria-haspopup')) event.stopPropagation()
+    }
+    function key(event) {
+      if (event.key === 'ArrowRight' && event.target.closest(`${search}, ${familyRow}`)) {
+        const row = event.target.closest(familyRow) || menu.querySelector(familyRow + '[data-kb-active]')
+        if (!row?.hasAttribute('aria-haspopup')) event.stopPropagation() // keep native text caret movement
+      }
+    }
+    function select(event) {
+      if (event.shiftKey || event.defaultPrevented || event.target.closest('button[aria-pressed]')) return
+      const row = event.target.closest(familyRow)
+      if (event.type === 'click' || event.key === 'Enter' || (row && event.key === ' ')) {
+        rememberPick(trigger, row || (event.key === 'Enter' && event.target.closest(search)
+          ? menu.querySelector(familyRow + '[data-kb-active]') : null))
+      }
+    }
+    menu.addEventListener('pointermove', move, true)
+    menu.addEventListener('keydown', key, true)
+    menu.addEventListener('keydown', select, true)
+    menu.addEventListener('click', select, true)
+    return () => {
+      menu.removeEventListener('pointermove', move, true)
+      menu.removeEventListener('keydown', key, true)
+      menu.removeEventListener('keydown', select, true)
+      menu.removeEventListener('click', select, true)
+      menu.removeAttribute('data-hcv-model-list')
+      if (menu.isConnected) for (const row of menu.querySelectorAll(familyRow)) {
+        row.setAttribute('aria-haspopup', 'menu')
+        row.setAttribute('aria-expanded', String(row.dataset.state === 'open'))
+      }
+    }
+  }
+
   function watch(node, type) {
     if (surfaces.has(node)) return
     const observer = new MutationObserver(() => invalidate(node, type))
@@ -412,7 +659,13 @@ export function registerModelSpeed(ctx, active) {
       type === 'model' || type === 'effort' ? ['aria-describedby', 'aria-label'] : null
     observer.observe(node, { subtree: true, childList: true, characterData: true,
       ...(attributes ? { attributeFilter: attributes } : {}) })
-    surfaces.set(node, { type, observer })
+    let detach
+    if (type === 'catalog') detach = listOnly(node)
+    if (type === 'model' || type === 'effort') {
+      node.addEventListener('pointermove', preventTip, true)
+      detach = () => node.removeEventListener('pointermove', preventTip, true)
+    }
+    surfaces.set(node, { type, observer, detach })
   }
 
   function discover(node) {
@@ -424,6 +677,7 @@ export function registerModelSpeed(ctx, active) {
         node.matches(catalog) ? 'catalog' :
           node.matches(menus) && menuModel(node.querySelector(optionsLabel)) ? 'options' : ''
     if (type) {
+      if (type === 'effort' && node.previousElementSibling?.matches(pill)) discover(node.previousElementSibling)
       watch(node, type)
       invalidate(node, type)
     } else if (node.matches(tip)) {
@@ -440,7 +694,20 @@ export function registerModelSpeed(ctx, active) {
   }
 
   function activate(event) {
-    if (!root.matches(active) || !(event.target instanceof Element)) return
+    if (!enabled || !(event.target instanceof Element) || !event.target.closest(modelOptions) || !root.matches(active)) return
+    if (pendingPresets.size && (event.type === 'click' || ['Enter', ' '].includes(event.key))) {
+      pendingPresets.delete(sessionView(event.target))
+    }
+    if (!event.target.closest('[role="switch"]') && (event.type === 'click' || ['Enter', ' '].includes(event.key))) {
+      const item = event.target.closest('[data-slot="dropdown-menu-item"]')
+      const toggle = item?.querySelector(':scope > [role="switch"]:not([aria-label])')
+      if (toggle && !item.hasAttribute('data-disabled')) {
+        event.preventDefault()
+        event.stopPropagation()
+        toggle.click()
+        return
+      }
+    }
     const resumeThinking = event.type === 'click' && event.target.closest(`${kimiThinking} [role="switch"][aria-checked="false"]`)
     if (resumeThinking) {
       const native = menuModel(resumeThinking.closest(menus)?.querySelector(optionsLabel))
@@ -493,10 +760,20 @@ export function registerModelSpeed(ctx, active) {
   document.addEventListener('keydown', activate, true)
   const mounts = new MutationObserver(records => {
     let removed = false
-    for (const { addedNodes, removedNodes } of records) {
+    for (const { target, addedNodes, removedNodes } of records) {
+      // The composer is outside the message list. Its menus and tooltips
+      // mount in portals, even when an action originates inside a message.
+      if (target.closest?.(transcript)) continue
       removed ||= removedNodes.length > 0
       for (const node of addedNodes) {
-        if (!(node instanceof Element) || !node.isConnected) continue
+        if (!(node instanceof Element) || !node.isConnected || node.matches(transcript)) continue
+        // Radix portals put the surface directly inside the popper. The menu
+        // itself owns its rows; submenus mount through a separate portal.
+        const surface = node.hasAttribute('data-radix-popper-content-wrapper') ? node.firstElementChild : node
+        if (surface?.matches(popupSurface)) {
+          discover(surface)
+          continue
+        }
         if (node.matches(mountCandidates)) discover(node)
         if (node.firstElementChild) for (const child of node.querySelectorAll(mountCandidates)) discover(child)
       }
@@ -512,7 +789,10 @@ export function registerModelSpeed(ctx, active) {
     frame = 0
     controlsDirty = false
     dirtyMenus.clear()
-    for (const { observer } of surfaces.values()) observer.disconnect()
+    for (const { observer, detach } of surfaces.values()) {
+      observer.disconnect()
+      detach?.()
+    }
     surfaces.clear()
     resetPresentation()
   }
@@ -533,18 +813,33 @@ export function registerModelSpeed(ctx, active) {
   }
   const theme = new MutationObserver(records => refreshTheme(records.some(record => record.attributeName === 'lang')))
   theme.observe(root, { attributes: true, attributeFilter: ['data-hermes-theme', 'lang'] })
-  const subscriptions = [host.state.profile, host.state.connectionId].map(atom => atom.listen(queueAll))
+  const subscriptions = [host.state.profile, host.state.connectionId].map(atom => atom.listen(() => {
+    pendingPresets.clear()
+    queueAll()
+  }))
   const unsubscribeCatalog = queryClient?.getQueryCache().subscribe(event => {
-    if (event.type === 'updated' && event.action.type === 'success' && event.query.queryKey[0] === 'model-options') queueOptions()
+    if (event.type !== 'updated' || event.query.queryKey[0] !== 'model-options') return
+    if (event.action.type === 'success' || event.action.type === 'error') {
+      controlsDirty = true
+      if (codexProvider(event.query)?.hcv_catalog === 'pending') {
+        for (const [menu, surface] of surfaces) if (surface.type === 'catalog') dirtyMenus.add(menu)
+      }
+      queueOptions()
+    }
   })
 
   mountCSS(ctx, 'data-hcv-model-speed-style', `
-    ${active} ${hiddenKimiOption} { display: none !important; }
+    ${active} ${hiddenOption}, ${active} ${kimiName} + span { display: none !important; }
+    ${active} [${effortChecked}]::after {
+      content: ""; margin-inline-start: auto; width: 12px; height: 12px; flex: none;
+      background: currentColor; mask: ${codexMask('check')} center / contain no-repeat;
+    }
     ${active} ${modelOptions} ${fixedKimiEffort} {
       color: var(--hcv-dropdown-muted);
       font: 400 13px/18px var(--hcv-ui-font);
       padding: 8px 10px;
     }
+    ${active} [data-hcv-picker-tip] { display: none !important; }
     ${active} ${header}[data-hcv-provider-label] { font-size: 0; text-transform: none; }
     ${active} ${header}[data-hcv-provider-label]::after { content: attr(data-hcv-provider-label); font: 400 13px/18px var(--hcv-ui-font); }
     ${active} ${pill} > [data-testid="model-pinned-dot"] { display: none; }
@@ -552,6 +847,8 @@ export function registerModelSpeed(ctx, active) {
       box-sizing: border-box;
       inline-size: min(248px, calc(100vw - 24px));
       max-inline-size: calc(100vw - 24px);
+      max-block-size: calc(100dvh - 16px);
+      overflow-y: auto;
     }
     ${active} ${modelOptions} :is(${speedHeading}, ${standardSpeed}, ${speedOption}) {
       margin-inline: 3px;
@@ -563,6 +860,10 @@ export function registerModelSpeed(ctx, active) {
       margin-block-start: 3px;
       padding: 5px 7px 2px;
     }
+    ${active} ${modelOptions} [data-hcv-first-section] {
+      border-block-start: 0;
+      margin-block-start: 0;
+    }
     ${active} ${modelOptions} :is(${standardSpeed}, ${speedOption}) {
       padding: 4px 7px;
       border-radius: 5px;
@@ -573,14 +874,7 @@ export function registerModelSpeed(ctx, active) {
       display: grid;
       grid-template-columns: minmax(0, 1fr) 16px;
       column-gap: 8px;
-      row-gap: 1px;
-    }
-    ${active} ${modelOptions} ${speedOption} > [role="switch"] { grid-area: 1 / 2 / span 2; }
-    ${active} ${modelOptions} ${speedDescription} {
-      grid-area: 2 / 1;
-      color: var(--hcv-dropdown-muted);
-      font: 400 11px/15px var(--hcv-ui-font);
-      white-space: pre-line;
+      align-items: center;
     }
     ${active} ${modelOptions} ${standardSpeed} {
       display: flex;

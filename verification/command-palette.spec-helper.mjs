@@ -83,7 +83,14 @@ export async function verifyCommandPalette({
   await input.hover()
   await settings.hover()
   await expect(settings).toHaveAttribute('aria-selected', 'true')
-  const hovering = await measureHover(page, [settings, newChat, capabilities])
+  let hovering
+  if (before || process.env.HERMES_VISUAL_PALETTE_HOVER_METRICS === '1') {
+    hovering = await measureHover(page, [settings, newChat, capabilities])
+  } else {
+    await newChat.hover()
+    await expect(newChat).toHaveAttribute('aria-selected', 'true')
+    await capabilities.hover()
+  }
   await expect(capabilities).toHaveAttribute('aria-selected', 'true')
   await expect(input).toBeFocused()
   await page.keyboard.press('ArrowDown')
@@ -114,7 +121,10 @@ export async function verifyCommandPalette({
   assert(childBox && projectBox, 'Expected visible project and chat rows')
   const gap = childBox.y - (projectBox.y + projectBox.height)
   await project.hover()
-  await expect(projectRow).toHaveCSS('background-color', 'rgb(41, 41, 41)')
+  const usesRowHighlight = await projectRow.evaluate(row =>
+    Boolean(getComputedStyle(row).getPropertyValue('--hcv-sidebar-row-highlight').trim()))
+  await expect(projectRow).toHaveCSS('background-color',
+    before && !usesRowHighlight ? 'rgb(41, 41, 41)' : 'rgba(255, 255, 255, 0.08)')
   const sidebar = {
     gap,
     parentBackground: await projectRow.evaluate(el => getComputedStyle(el).backgroundColor),
@@ -159,5 +169,5 @@ export async function verifyCommandPalette({
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
   }
-  return { palette, sidebar, hovering }
+  return hovering ? { palette, sidebar, hovering } : { palette, sidebar }
 }

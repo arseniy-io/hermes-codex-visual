@@ -8,6 +8,37 @@ const ownerPair = owner => typeof owner?.connectionId === 'string' && owner.conn
   ? { connectionId: owner.connectionId, profile: owner.profile } : null
 const sameOwner = (left, right) => left?.connectionId === right?.connectionId && left?.profile === right?.profile
 
+// React can reuse a host node and its props across two parent renders.
+// Its return links may point into the previous tree, even without an alternate
+// on the host itself. Follow the committed root down the matching branch.
+export function sessionAncestors(element, readFiber = committedFiber) {
+  const chain = []
+  for (let node = readFiber(element); node; node = node.return) chain.push(node)
+  const root = chain.at(-1)
+  if (!root || root.tag === undefined) return chain
+  let parent = root.stateNode?.current
+  if (!parent || (parent !== root && parent !== root.alternate)) return []
+  chain[chain.length - 1] = parent
+  for (let i = chain.length - 2; i >= 0; i--) {
+    const old = chain[i]
+    let child = parent.child
+    while (child && child !== old && child !== old.alternate) child = child.sibling
+    if (!child) return []
+    chain[i] = parent = child
+  }
+  return chain[0].stateNode === element ? chain : []
+}
+
+// Read the committed row. Its slot marker can be a lineage root and its
+// profile and connection can differ from the window's current ones.
+export function sidebarSession(button) {
+  for (const node of sessionAncestors(button)) {
+    const props = node.memoizedProps
+    if (typeof props?.session?.id === 'string' && typeof props.onResume === 'function') return props.session
+  }
+  return null
+}
+
 // SessionView is the same canonical renderer context read by
 // source/native-rendered-message.js. This reader never reads transcript text.
 export function nativeSessionView(surface, readFiber = committedFiber) {
@@ -18,7 +49,7 @@ export function nativeSessionView(surface, readFiber = committedFiber) {
       typeof value[key]?.get === 'function' && typeof value[key]?.listen === 'function')) candidates.add(value)
   }
   let nativeOwner = null
-  for (let fiber = readFiber(surface); fiber; fiber = fiber.return) {
+  for (const fiber of sessionAncestors(surface, readFiber)) {
     const props = fiber.memoizedProps
     add(props?.value)
     for (let context = fiber.dependencies?.firstContext; context; context = context.next) add(context.memoizedValue)
@@ -41,7 +72,7 @@ export function nativeTabSession(root, storedId, kind, readFiber = committedFibe
   for (const tab of root.querySelectorAll('[role="tab"][data-tree-tab]')) {
     if (tab.getAttribute('data-tree-tab') !== pane) continue
     for (const dot of tab.querySelectorAll('.pane-tab-content span.rounded-full')) {
-      for (let fiber = readFiber(dot); fiber; fiber = fiber.return) {
+      for (const fiber of sessionAncestors(dot, readFiber)) {
         const props = fiber.memoizedProps
         if (props?.['data-tree-tab']) break
         if (!props || !('storedSessionId' in props) || !('session' in props)) continue
@@ -55,7 +86,7 @@ export function nativeTabSession(root, storedId, kind, readFiber = committedFibe
   return sessions.size === 1 ? [...sessions][0] : null
 }
 
-export function readFocusedSession({ state, root = document, readFiber = committedFiber }) {
+export function readFocusedSession({ state, root = document, readFiber = committedFiber, pendingIds }) {
   const focusedId = atomValue(state.focusedStoredSessionId)
   if (focusedId !== null && typeof focusedId !== 'string') return null
   const matches = []
@@ -67,10 +98,19 @@ export function readFocusedSession({ state, root = document, readFiber = committ
     const native = nativeSessionView(surface, readFiber)
     if (!native) continue
     const { view, nativeOwner } = native
-    const storedId = atomValue(view.$storedId)
-    if (storedId !== focusedId) continue
-    const anchor = view.kind === 'primary' ? 'workspace' : `session-tile:${storedId}`
+    const anchor = view.kind === 'primary' ? 'workspace' : `session-tile:${focusedId}`
     if (surface.getAttribute('data-session-anchor') !== anchor) continue
+    const storedId = atomValue(view.$storedId)
+    if (storedId !== focusedId) {
+      pendingIds?.add(view.$storedId)
+      continue
+    }
+    const runtimeId = atomValue(view.$runtimeId)
+    const focusedRuntime = atomValue(state.focusedSessionId)
+    if (focusedRuntime != null && runtimeId !== focusedRuntime) {
+      pendingIds?.add(view.$runtimeId)
+      continue
+    }
     const empty = atomValue(view.$messagesEmpty)
     const cwd = atomValue(view.$cwd)
     if (typeof empty !== 'boolean' || typeof cwd !== 'string') continue
@@ -86,9 +126,39 @@ export function readFocusedSession({ state, root = document, readFiber = committ
     const owner = sdkOwner || nativeOwner || (view.kind === 'primary' && storedId === null
       ? ownerPair({ connectionId: atomValue(state.connectionId), profile: atomValue(state.profile) }) : null)
     if (!owner) continue
-    matches.push({ surface, view, storedId, runtimeId: atomValue(view.$runtimeId), cwd, empty, draft, session, owner })
+    matches.push({ surface, view, storedId, runtimeId, cwd, empty, draft, session, owner })
   }
   return matches.length === 1 ? matches[0] : null
+}
+
+// The SDK and SessionView may confirm the stored and runtime IDs in either order. Never
+// expose a mismatched view, but keep listening for its confirmation even
+// when no DOM changes accompany the handoff.
+export function watchFocusedSession({ state, root, readFiber, schedule }) {
+  const storeStops = [state.focusedStoredSessionId, state.focusedSessionId, state.focusedSessionOwner,
+    state.connectionId, state.profile].filter(atom => typeof atom?.listen === 'function').map(atom => atom.listen(schedule))
+  const watched = new Map()
+  const wanted = new Set()
+  return {
+    read() {
+      wanted.clear()
+      const next = readFocusedSession({ state, root, readFiber, pendingIds: wanted })
+      if (next) {
+        const view = next.view
+        wanted.clear()
+        for (const atom of [view.$storedId, view.$runtimeId, view.$cwd, view.$messagesEmpty]) wanted.add(atom)
+      }
+      for (const [atom, stop] of watched) if (!wanted.has(atom)) { stop(); watched.delete(atom) }
+      for (const atom of wanted) if (!watched.has(atom)) watched.set(atom, atom.listen(schedule))
+      return next
+    },
+    dispose() {
+      for (const stop of watched.values()) stop()
+      watched.clear()
+      wanted.clear()
+      for (const stop of storeStops) stop()
+    },
+  }
 }
 
 // Call sync() from the existing chrome sync to discover replaced surfaces.
@@ -97,23 +167,15 @@ export function readFocusedSession({ state, root = document, readFiber = committ
 export function attachFocusedDraft({ state, root = document, readFiber = committedFiber, onChange }) {
   let current = null
   let signature
-  let stops = []
   let frame = 0
   let disposed = false
   const schedule = () => {
     if (!disposed && !frame) frame = requestAnimationFrame(() => { frame = 0; sync() })
   }
-  const stop = () => { for (const off of stops) off(); stops = [] }
-  const storeStops = [state.focusedStoredSessionId, state.focusedSessionOwner, state.connectionId, state.profile]
-    .filter(atom => typeof atom?.listen === 'function').map(atom => atom.listen(schedule))
+  const focus = watchFocusedSession({ state, root, readFiber, schedule })
   function sync() {
     if (disposed) return null
-    const next = readFocusedSession({ state, root, readFiber })
-    if (next?.view !== current?.view) {
-      stop()
-      if (next) stops = [next.view.$storedId, next.view.$runtimeId, next.view.$cwd, next.view.$messagesEmpty]
-        .map(atom => atom.listen(schedule))
-    }
+    const next = focus.read()
     current = next
     const draft = next?.draft ? next : null
     const key = next ? JSON.stringify([
@@ -130,8 +192,7 @@ export function attachFocusedDraft({ state, root = document, readFiber = committ
       disposed = true
       if (frame) cancelAnimationFrame(frame)
       frame = 0
-      stop()
-      for (const off of storeStops) off()
+      focus.dispose()
       current = null
     },
   }
@@ -161,7 +222,9 @@ export function focusedDraftProject(draft, projects, windowOwner) {
     if (!owner || !sameOwner(owner, draft.owner)) continue
     for (const value of [project.path, ...(project.repos || []).map(repo => repo.path)]) {
       const path = comparisonPath(value)
-      if (!path || !(cwd === path || cwd.startsWith(path === '/' ? '/' : `${path}/`))) continue
+      if (!path) continue
+      const inside = path === '/' ? /^\/(?!\/)/.test(cwd) : cwd.startsWith(path + '/')
+      if (cwd !== path && !inside) continue
       if (path.length > bestLength) { bestLength = path.length; owners.clear() }
       if (path.length === bestLength) owners.add(project.id)
     }

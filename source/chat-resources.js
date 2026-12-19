@@ -180,6 +180,20 @@ ${fileCard} { display: none !important; }
   @media (prefers-reduced-motion: reduce) {
     :is(${preview}, ${artifact}, ${secondary}, ${artifact} > span:nth-child(3)) { transition: none; }
   }
+}
+`
+  // A preview can assign its icon class after mounting the SVG. Match its
+  // title and action as well without watching class changes across the app.
+  const cards = '[data-slot="aui_assistant-message-content"] div:has(> span.truncate[title] + button) > span:first-child > svg, ' +
+    'svg.tabler-icon-device-desktop-analytics, [data-slot="aui_artifact-card"]'
+  mountStyle(ctx, style, { surface: cards, retainParsed: true })
+
+  // Keep the shared download and focus rules in their original cascade.
+  // Thumbnails need these across chats, without the card layout above.
+  const images = document.createElement('style')
+  images.setAttribute('data-hcv-chat-resource-images', '')
+  images.textContent = `
+@media (forced-colors: none) {
   ${withPreview}:has(> button:last-child:focus-visible),
   :is(${artifact}, ${secondary}, ${reveal}, ${imageDownload}):focus-visible,
   ${generated} > button:first-of-type:focus-visible {
@@ -211,7 +225,10 @@ ${fileCard} { display: none !important; }
 
 }
 `
-  mountStyle(ctx, style, { surface: '[data-slot="aui_assistant-message-content"], [data-slot="aui_user-message-root"]', retainAfterFirstUse: true })
+  mountStyle(ctx, images, {
+    surface: `${cards}, [data-slot="aui_embedded-images"], [data-slot="aui_markdown-image"], [data-slot="aui_generated-image"]`,
+    retainAfterFirstUse: true,
+  })
   const players = [
     registerChatAudio(ctx, active, `${media} > audio`, forcedColors),
     registerChatVideo(ctx, active, `${media} > video`, forcedColors),
@@ -233,6 +250,7 @@ ${fileCard} { display: none !important; }
   ctx.onDispose(() => {
     mediaAppearance.disconnect()
     document.removeEventListener('click', openFromCard)
+    images.remove()
     style.remove()
   })
 }

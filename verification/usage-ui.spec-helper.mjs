@@ -97,6 +97,8 @@ export async function verifyUsageUi({ app, page, expect, screenshot, openThemeSe
     await usage.click()
     const body = page.locator('[data-hcv-usage-page]')
     await expect(body).toBeVisible()
+    const errorColor = await body.evaluate(node => getComputedStyle(node).getPropertyValue('--hcv-error').trim())
+    assert.match(errorColor, /^(#aa2626|#f28080)$/i, 'The active theme must supply its error color')
     await expect(body.getByText('Активный профиль Hermes: default')).toBeVisible()
     await expect(body.getByText('Недельный лимит', { exact: true })).toBeVisible()
     await expect(body.getByText(/Остаётся 89/)).toBeVisible()

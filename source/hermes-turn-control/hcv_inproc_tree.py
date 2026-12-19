@@ -29,6 +29,7 @@ class InprocTreeAdapter(ManagedTreeAdapter):
                         'canonical_origin_ui_session_id': self.logical_root}
         self.admission_id, self.active, self.admitted = row['admission_id'], False, False
         self.native_interrupt = None
+        self.finished = False
         self.stop_requested = threading.Event()
         if self.logical_root not in self.root_aliases():
             raise StopControlError('Canonical root is not a proven compression owner')
@@ -81,11 +82,20 @@ def prepare_inproc(turn, agent):
     row = get_session_admission(authority.db, admission_id=execution.get('admission_id'))
     if not row or row['generation'] != generation or row['target_session_id'] != sid or row['status'] != 'started':
         raise StopControlError('Current native admission cannot be verified')
-    from gateway.hcv_tree_owner import managed_bootstrap
+    from gateway.hcv_tree_owner import managed_bootstrap, register_inproc
     options = managed_bootstrap(authority, SessionRef(authority.profile_id, sid), row)
     adapter = InprocTreeAdapter(authority, sid, generation, agent, turn._ctx, row, options)
-    authority.__dict__.setdefault('_hcv_inproc_trees', {})[sid] = adapter
+    register_inproc(adapter)
     turn._hcv_tree_adapter = adapter
+    try:
+        return _admit(adapter, options)
+    finally:
+        # The native runner returns before its own finally on admission refusal.
+        if not adapter.admitted:
+            finish_inproc(turn)
+
+
+def _admit(adapter, options):
     checkpoints = Checkpoints(Path(adapter.profile_home) / 'cache/hcv-stop-checkpoints')
     controller = TreeControl(checkpoints, adapter)
     if checkpoint_id := options.get('checkpoint_id'):
@@ -101,6 +111,9 @@ def prepare_inproc(turn, agent):
                     return False
                 checkpoint['invalidated_by_new_turn'] = True
                 checkpoints.write(checkpoint)
+            if checkpoint:
+                # The canonical owner may already have published invalidation
+                # after a committed replacement instruction.
                 adapter.unfence(checkpoint)
     if adapter.stop_requested.is_set():
         return False
@@ -111,7 +124,11 @@ def prepare_inproc(turn, agent):
 def finish_inproc(turn):
     adapter = getattr(turn, '_hcv_tree_adapter', None)
     if adapter is not None:
+        from gateway.hcv_tree_owner import release_finished
         adapter.active = False
+        adapter.finished = True
+        turn._hcv_tree_adapter = None
+        release_finished(adapter)
 
 
 async def stop_tree(authority, ref, frame, generation, *, actor):

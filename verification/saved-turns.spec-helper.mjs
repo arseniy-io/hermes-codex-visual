@@ -204,8 +204,11 @@ export async function verifySavedMainTurns({ page, expect, projectChat, projectF
 
   await projectChat('Проверка каталога').click()
   await expect(chat.locator('[data-hcv-saved-turn-card]')).toHaveCount(0)
+  const reopenStart = performance.now()
   await projectChat('Ревью интерфейса').click()
   await expect(cards).toHaveCount(2, { timeout: 30000 })
+  await expect(cards.last()).toBeVisible()
+  console.log('Saved cards reopen ms', (performance.now() - reopenStart).toFixed(1))
   await expect(dates.locator('time')).toHaveAttribute('datetime', initialDate)
   await expect(cards.first()).toHaveAttribute('data-snapshot-id', snapshot)
   await expect(cards.last()).toHaveAttribute('data-snapshot-id', secondSnapshot)

@@ -66,7 +66,7 @@ export function registerChatSkills(ctx, active) {
     ${linkCSS}:is(:hover, :focus-visible) > ${label} { text-decoration: underline; text-underline-offset: 2px; }
     ${linkCSS}:focus-visible { outline: 2px solid var(--hcv-focus); outline-offset: 2px; border-radius: 2px; }
     @media (forced-colors: active) { ${linkCSS} > [aria-hidden]::before { background: LinkText; forced-color-adjust: none; } }
-  `, chatStyles)
+  `, { surface: '[data-hcv-skill-link]', retainAfterFirstUse: true })
 
   const pending = new Set()
   let frame = 0

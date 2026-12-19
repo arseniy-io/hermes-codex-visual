@@ -33,7 +33,7 @@ def replace_file(path, data):
             temp.unlink()
 
 
-def create_file(path, data):
+def create_file(path, data, *, on_publish):
     """Publish a new file without ever overwriting a concurrent creator."""
     temp = path.with_name(path.name + '.hcv-' + uuid.uuid4().hex + '.tmp')
     try:
@@ -42,6 +42,7 @@ def create_file(path, data):
             output.flush()
             os.fsync(output.fileno())
         os.link(temp, path)
+        on_publish()
     finally:
         if temp.exists():
             temp.unlink()
@@ -81,20 +82,24 @@ def main():
     try:
         if digest(authority.read_bytes()) != stage.EXPECTED or helper.exists() or helper.is_symlink():
             raise RuntimeError('Hermes changed during installation.')
-        create_file(helper, companion)
-        written.append(helper)
+        create_file(helper, companion, on_publish=lambda: written.append(helper))
         if digest(authority.read_bytes()) != stage.EXPECTED:
             raise RuntimeError('Hermes changed during installation.')
         replace_file(authority, patched)
         written.append(authority)
         if digest(authority.read_bytes()) != digest(patched) or digest(helper.read_bytes()) != digest(companion):
             raise RuntimeError('Installed files did not verify.')
-    except Exception:
+    except Exception as error:
         for path in reversed(written):
-            if path == authority and path.is_file() and digest(path.read_bytes()) == digest(patched):
-                replace_file(path, original)
-            elif path == helper and path.is_file() and digest(path.read_bytes()) == digest(companion):
-                path.unlink()
+            try:
+                if path == authority and path.is_file() and digest(path.read_bytes()) == digest(patched):
+                    replace_file(path, original)
+                elif path == helper and path.is_file() and digest(path.read_bytes()) == digest(companion):
+                    path.unlink()
+                else:
+                    error.add_note(f"Changed during rollback, left untouched: {path}. Backup: {backup}")
+            except OSError as failure:
+                error.add_note(f"Could not restore {path}: {failure}. Backup: {backup}")
         raise
     print('Backup:', backup)
     print('Installed authority:', digest(patched))

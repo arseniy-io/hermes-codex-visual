@@ -159,6 +159,59 @@ const rowSelector = (id, kind) => `[data-hcv-agent-activity="${kind}"][data-hcv-
 const startedName = sentence => sentence.replace(/ начал(?:\(-и\))? работу$/, '')
 const finishedName = sentence => sentence.replace(/ завершил(?:\(-и\))? работу$/, '')
 
+function watchTablePreview(button) {
+  const events = []
+  const controller = new AbortController()
+  const dialog = '[data-hcv-table-dialog]'
+  const name = node => node?.getAttribute?.('data-hcv-table-action') || node?.tagName || null
+  const record = (event, target, details = {}) => {
+    events.push({ at: Math.round(performance.now()), event, target: name(target),
+      connected: button.isConnected, expanded: button.getAttribute('aria-expanded'),
+      dialog: Boolean(document.querySelector(dialog)?.open), ...details })
+    if (events.length > 40) events.shift()
+  }
+  for (const type of ['pointerdown', 'pointerup', 'click', 'focus', 'blur', 'cancel', 'close']) {
+    document.addEventListener(type, event => {
+      const { clientX: x, clientY: y } = event
+      record(type, event.target, { x, y, hit: Number.isFinite(x) ? name(document.elementFromPoint(x, y)) : null })
+    }, { capture: true, signal: controller.signal })
+  }
+  const observer = new MutationObserver(records => {
+    for (const change of records) {
+      if (change.attributeName && (change.target === button || change.target.matches(dialog))) {
+        record(change.attributeName, change.target, { from: change.oldValue })
+      }
+      for (const removed of change.removedNodes) {
+        if (removed.contains(button)) record('button removed', removed)
+        if (removed.matches?.(dialog)) record('dialog removed', removed)
+      }
+      for (const added of change.addedNodes) if (added.matches?.(dialog)) record('dialog added', added)
+    }
+  })
+  observer.observe(document.body, { childList: true, subtree: true,
+    attributeFilter: ['aria-expanded', 'open'], attributeOldValue: true })
+  return {
+    async steady(current) {
+      if (current !== button) { record('button replaced', current); button = current }
+      const start = button.getBoundingClientRect()
+      for (let frame = 0; frame < 3; frame++) {
+        await new Promise(resolve => requestAnimationFrame(resolve))
+        const { x, y, width, height } = button.getBoundingClientRect()
+        const hit = document.elementFromPoint(x + width / 2, y + height / 2)
+        if (hit !== button || !button.matches(':hover') || x !== start.x || y !== start.y ||
+            width !== start.width || height !== start.height) {
+          record('moving or covered', hit, { x, y, width, height })
+          return false
+        }
+      }
+      record('ready', button, { x: start.x, y: start.y })
+      return true
+    },
+    snapshot() { record('failure', document.activeElement); return events },
+    dispose() { observer.disconnect(); controller.abort() },
+  }
+}
+
 async function rowSnapshot(row, id) {
   const text = (await row.innerText()).trim()
   const ids = JSON.parse(await row.getAttribute('data-hcv-agent-ids'))
@@ -414,11 +467,26 @@ export async function verifyAgentLifecycle({ page, expect, projectChat, screensh
   await table.hover()
   const expandTable = markdown.getByRole('button', { name: 'Развернуть таблицу' })
   await expect(expandTable).toBeVisible()
-  await expandTable.click()
-  const tableDialog = page.locator('[data-hcv-table-dialog]')
-  await expect(tableDialog.getByRole('cell', { name: 'Готово' })).toBeVisible()
-  await tableDialog.getByRole('button', { name: 'Закрыть предпросмотр таблицы' }).click()
-  await expect(tableDialog).toHaveCount(0)
+  const preview = await expandTable.evaluateHandle(watchTablePreview)
+  try {
+    await expect.poll(async () => {
+      await expandTable.hover({ timeout: 5000 })
+      return expandTable.evaluate((button, trace) => trace.steady(button), preview)
+    }, { timeout: 15000, message: 'Table control is stationary under the pointer' }).toBe(true)
+    await expandTable.click()
+    const tableDialog = page.locator('[data-hcv-table-dialog]')
+    await expect(tableDialog.getByRole('cell', { name: 'Готово' })).toBeVisible()
+    await tableDialog.getByRole('button', { name: 'Закрыть предпросмотр таблицы' }).click()
+    await expect(tableDialog).toHaveCount(0)
+  } catch (error) {
+    const events = await preview.evaluate(trace => trace.snapshot()).catch(() => [])
+    console.log('Table preview interaction', JSON.stringify(events))
+    await screenshot('agent-lifecycle-table-failure.png').catch(() => {})
+    throw error
+  } finally {
+    await preview.evaluate(trace => trace.dispose()).catch(() => {})
+    await preview.dispose()
+  }
   console.log('Verified assistant Markdown with native inline code and table expansion')
   await screenshot('agent-lifecycle-transcript.png')
   await detail.getByRole('button', { name: 'Назад к субагентам' }).click()

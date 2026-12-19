@@ -51,7 +51,13 @@ dashboard = next(item for item in discovered if item["name"] == "hermes-codex-vi
 app = FastAPI()
 assert not _mount_one_plugin_api(app, dashboard, set(), set())
 assert _mount_one_plugin_api(app, dashboard, {"hermes-codex-visual"}, set())
-response = TestClient(app).get("/api/plugins/hermes-codex-visual/health")
+client = TestClient(app)
+prefix = "/api/plugins/hermes-codex-visual"
+paths = client.get("/openapi.json").json()["paths"]
+for endpoint, method in [("/chats", "get"), ("/overview", "get"), ("/reset/prepare", "post"),
+                         ("/activity", "get"), ("/reset/confirm", "post")]:
+    assert method in paths[prefix + endpoint], endpoint
+response = client.get(prefix + "/health")
 assert response.status_code == 200 and response.json()["backend"] == "usage", response.text
 result = registry.dispatch("request_codex_limit_reset", {}, scope=manager.scope_key)
 assert isinstance(result, str)

@@ -22,7 +22,7 @@ function nativeButton(footer) {
   }
 }
 
-function ApprovalControl({ subscribe, snapshot }) {
+function ApprovalControl({ subscribe, snapshot, controlChanged }) {
   const [main, setMain] = useState(false)
   const locate = useCallback(node => {
     setMain(Boolean(node?.closest('form[data-slot="composer-root"][data-tour="composer"]:not([data-popped-out])') &&
@@ -35,7 +35,7 @@ function ApprovalControl({ subscribe, snapshot }) {
     control = h(DropdownMenu, { key: route },
       h(DropdownMenuTrigger, { asChild: true },
         h('button', {
-          type: 'button', 'data-hcv-approval': off ? 'off' : '', 'aria-label': item.title, title: item.title,
+          ref: controlChanged, type: 'button', 'data-hcv-approval': off ? 'off' : '', 'aria-label': item.title, title: item.title,
           disabled: item.disabled,
         },
         h('span', { 'data-hcv-approval-icon': '', 'aria-hidden': 'true', style: codexIconStyle(off ? 'shieldWarning' : 'shield') }),
@@ -61,18 +61,31 @@ export function registerComposerApproval(ctx, active) {
     listeners.add(listener)
     return () => listeners.delete(listener)
   }
+  const syncSourceVisibility = () => {
+    if (!source) return
+    const visible = Boolean(document.querySelector('[data-hcv-approval]:not([data-pane-hidden] *)'))
+    source.toggleAttribute('data-hcv-approval-hidden', visible)
+  }
+  // The host can mount the composer after the status bar has settled.
+  // Read after the React commit so a detached control no longer hides the source.
+  const controlChanged = () => { queueMicrotask(syncSourceVisibility) }
   const markSource = button => {
-    if (source === button) return
+    if (source === button) {
+      syncSourceVisibility()
+      return
+    }
     source?.removeAttribute('data-hcv-approval-source')
+    source?.removeAttribute('data-hcv-approval-hidden')
     source = button
     source?.setAttribute('data-hcv-approval-source', '')
+    syncSourceVisibility()
   }
   function sync() {
     frame = 0
     const enabled = contrast.matches && root.matches(active)
     if (enabled) {
       registration ??= ctx.register({
-        id: 'composer-approval', area: COMPOSER_AREAS.leading, render: () => h(ApprovalControl, { subscribe, snapshot }),
+        id: 'composer-approval', area: COMPOSER_AREAS.leading, render: () => h(ApprovalControl, { subscribe, snapshot, controlChanged }),
       })
     } else {
       registration?.()
@@ -96,10 +109,10 @@ export function registerComposerApproval(ctx, active) {
   const statusChanges = new MutationObserver(schedule)
   const observer = new MutationObserver(records => {
     if (root.matches(active) && (footer?.isConnected === false ||
-        records.some(record => movedElementMatches(record, nativeSelector)))) schedule()
+        records.some(record => record.type === 'attributes' || movedElementMatches(record, nativeSelector)))) schedule()
   })
   const themeChanges = new MutationObserver(schedule)
-  observer.observe(document.body, { childList: true, subtree: true })
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-pane-hidden'] })
   themeChanges.observe(root, { attributes: true, attributeFilter: ['data-hermes-theme', 'lang'] })
   contrast.addEventListener('change', schedule)
   const unsubscribe = [host.state.gateway, host.state.connectionId, host.state.profile, host.state.focusedSessionId]
