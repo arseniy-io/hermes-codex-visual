@@ -15,9 +15,16 @@ const plural = (n, one, few, many) => {
 
 // Hermes merges these leaves with its own Russian catalog. Do not translate
 // user content, model and service names, addresses, commands or log output.
+const introPrompts = [
+  'Опишите задачу или приложите файл. Я помогу разобраться и проверю результат.',
+  'С чего начнём? Можно задать вопрос или показать, что не работает.',
+  'Расскажите, что хотите сделать. Если понадобится уточнение, я спрошу.',
+]
+
 export const russianSystemCopy = {
   ...russianOnboardingCopy,
   ...russianOtherCopy,
+  intro: { stock: { none: introPrompts }, custom: () => introPrompts },
   externalOpenFailed: {
     title: 'Не удалось открыть ссылку',
     message: 'Для этого адреса не настроен браузер. Скопируйте ссылку и откройте её вручную.',

@@ -69,32 +69,5 @@ export function registerThreadTimeline(ctx, active) {
 }
 `, { surface: '[data-slot="thread-timeline"]', retainAfterFirstUse: true })
 
-  let trigger, openTip
-  const description = new MutationObserver(syncTip)
-  function syncTip() {
-    const id = trigger?.getAttribute('aria-describedby')
-    const next = id && trigger.matches(tick) ? document.getElementById(id)?.closest(tooltip) : null
-    if (next === openTip) return
-    openTip?.removeAttribute(tipMarker)
-    openTip = next
-    openTip?.setAttribute(tipMarker, '')
-  }
-
-  function follow(event) {
-    if (event.pointerType === 'touch') return
-    const next = event.target.closest?.(tick)
-    if (!next || next === trigger) return
-    description.disconnect()
-    trigger = next
-    description.observe(trigger, { attributes: true, attributeFilter: ['aria-describedby'] })
-    syncTip()
-  }
-
-  // The native tooltip still owns the delay, focus, dismissal and text.
-  ctx.addEventListener(document, 'pointerover', follow, true)
-  ctx.addEventListener(document, 'focusin', follow, true)
-  ctx.onDispose(() => {
-    description.disconnect()
-    openTip?.removeAttribute(tipMarker)
-  })
+  return { tick, tipMarker }
 }

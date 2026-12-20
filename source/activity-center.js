@@ -13,6 +13,11 @@ const labels = {
     title: 'Активность', description: 'Предложения, текущие проверки и их результаты.',
     profile: 'Профиль Hermes', attention: 'Ожидают решения', refresh: 'Обновить', loading: 'Загружаем предложения…',
     loadError: 'Не удалось проверить очередь. Проверьте подключение и повторите.',
+    missing: 'Чтобы видеть предложения и проверки, включите Hermes Codex Visual для этого агента.',
+    activate: 'Включить плагин для агента', activating: 'Включаем…',
+    notInstalled: 'Не удалось включить плагин. Проверьте настройки Hermes Codex Visual у этого агента.',
+    denied: 'В этом профиле Hermes Codex Visual явно отключён. Измените настройки плагинов агента и повторите проверку.',
+    alreadyEnabled: 'Плагин уже включён. Очередь агента пока недоступна. Повторите проверку позже.',
     noItems: 'Нет предложений, ожидающих решения.', invalid: 'Некоторые записи очереди не удалось прочитать.',
     skill: 'Изменение навыка', skillCreate: 'Создание навыка', skillFiles: 'Файлы навыка', memory: 'Изменение памяти', auto: 'Из авторазбора', manual: 'Предложение ассистента',
     inspect: 'Посмотреть правку', back: 'К предложениям', preview: 'Полный текст предложения',
@@ -60,6 +65,11 @@ const labels = {
     title: 'Activity', description: 'Proposals, ongoing reviews and their results.',
     profile: 'Hermes profile', attention: 'Needs your decision', refresh: 'Refresh', loading: 'Loading proposals…',
     loadError: 'Could not check the queue. Check the connection and try again.',
+    missing: 'Activity requires the Hermes Codex Visual plugin in this profile.',
+    activate: 'Enable plugin for this agent', activating: 'Enabling…',
+    notInstalled: 'Could not enable the plugin. Check the Hermes Codex Visual settings for this agent.',
+    denied: 'Hermes Codex Visual is explicitly disabled for this profile. Check the agent plugin settings and retry.',
+    alreadyEnabled: 'The plugin is already enabled. This agent’s queue is unavailable. Try again later.',
     noItems: 'No proposals are waiting for a decision.', invalid: 'Some queue records could not be read.',
     skill: 'Skill change', skillCreate: 'Create a skill', skillFiles: 'Skill files', memory: 'Memory change', auto: 'From background review', manual: 'Assistant proposal',
     inspect: 'View proposed change', back: 'Back to proposals', preview: 'Full proposed change',
@@ -244,6 +254,7 @@ function ActivityDialog({ model, controller }) {
   const loading = state.busy === 'detail'
   const mutating = ['approve', 'reject'].includes(state.busy)
   const listReady = state.listStatus === 'ready' && state.snapshot
+  const unavailable = !state.snapshot && ['missing', 'error'].includes(state.listStatus)
   const locked = selected && state.locked.includes(itemKey(selected))
   const title = selected ? nameLabel(detail || selected, t) : t[state.section]
   const snapshot = state.snapshot
@@ -282,6 +293,7 @@ function ActivityDialog({ model, controller }) {
     h(DialogContent, {
       'data-hcv-activity': '', 'data-overlay-surface': '', blurBackdrop: false,
       'data-hcv-activity-compact': compact ? '' : undefined,
+      'data-hcv-activity-unavailable': unavailable ? '' : undefined,
       onCloseAutoFocus: event => { event.preventDefault(); controller.returnFocus() },
     },
     h(DialogHeader, null,
@@ -289,14 +301,14 @@ function ActivityDialog({ model, controller }) {
       compact && h('p', { 'data-hcv-activity-project': '' }, projectLabel(detail || selected, t)),
       h(DialogDescription, null, !compact ? t.description : creation ? skillDescription : title)),
     !compact && h('div', { 'data-hcv-activity-meta': '' }, `${t.profile}: ${state.profile}`),
-    !selected && h('div', { 'data-hcv-activity-nav': '', role: 'group', 'aria-label': t.title },
+    !selected && !unavailable && h('div', { 'data-hcv-activity-nav': '', role: 'group', 'aria-label': t.title },
       ['proposals', 'now', 'recent'].map(section => h(Button, { key: section, type: 'button', variant: 'text',
         'aria-pressed': state.section === section, onClick: () => controller.section(section) }, t[section]))),
-    !selected && h('div', { 'data-hcv-activity-filter': '', role: 'group', 'aria-label': t.filter },
+    !selected && !unavailable && h('div', { 'data-hcv-activity-filter': '', role: 'group', 'aria-label': t.filter },
       [['all', 'all'], ['skills', 'skills'], ['memory', 'memories']].map(([filter, label]) =>
         h(Button, { key: filter, type: 'button', variant: 'text', 'aria-pressed': state.filter === filter,
           onClick: () => controller.filter(filter) }, t[label]))),
-    !compact && h('div', { 'data-hcv-activity-toolbar': '' },
+    !compact && !unavailable && h('div', { 'data-hcv-activity-toolbar': '' },
       selected && h(Button, { type: 'button', variant: 'text', disabled: mutating, onClick: controller.back }, t.back),
       h('h2', { 'data-hcv-activity-heading': '' }, title),
       h(Button, { type: 'button', variant: 'outline', disabled: Boolean(state.busy), onClick: () => controller.refresh(true) }, t.refresh)),
@@ -352,9 +364,13 @@ function ActivityDialog({ model, controller }) {
         detail && !detail.changes.length && detail.preview && detail.preview !== detail.reason && h('details', { 'data-hcv-activity-fallback': '' },
           h('summary', null, t.preview), h('pre', { 'data-hcv-activity-preview': '', tabIndex: 0 }, detail.preview)))
         : state.listStatus === 'loading' ? h('p', { role: 'status' }, t.loading)
-          : state.listStatus === 'error' ? h('div', null,
-            h('p', { role: 'status' }, state.listError || t.loadError),
-            h(Button, { type: 'button', variant: 'outline', disabled: Boolean(state.busy), onClick: () => controller.refresh(true) }, t.retry))
+          : unavailable ? h('div', { 'data-hcv-activity-problem': '' },
+            h('p', { role: 'status' }, state.listError || (state.listStatus === 'missing' ? t[state.pluginNotice || 'missing'] : t.loadError)),
+            h('div', { 'data-hcv-activity-actions': '' },
+              state.listStatus === 'missing' && controller.canEnable() && h(Button, { type: 'button', disabled: Boolean(state.busy),
+                onClick: controller.enablePlugin }, state.busy === 'activate' ? t.activating : t.activate),
+              h(Button, { type: 'button', variant: 'outline', disabled: Boolean(state.busy),
+                onClick: () => controller.refresh(true) }, t.retry)))
             : listReady && state.section !== 'proposals' ? !snapshot.history_available
               ? h('p', { role: 'status' }, t.historyError)
               : h(ActivityEvents, { items: filteredEvents(state.section === 'now' ? snapshot.running : snapshot.recent),
@@ -380,11 +396,11 @@ export function registerActivityCenter(ctx, active) {
   const model = atom({ open: false, profile: host.state.profile.get() || 'default', snapshot: null,
     listStatus: 'loading', listError: '', selected: null, detail: null, detailError: '',
     section: 'proposals', filter: 'all', busy: null, locked: [], message: '', linkedFiles: null, showFull: false })
-  let disposed = false, epoch = 0, identity = '', socket = null, gatewayState = ''
+  let disposed = false, epoch = 0, identity = '', socket = null, gatewayState = '', wasEnabled = false
   const busyScopes = new Set()
   const networkBusy = () => busyScopes.has(identity)
   let pendingRefresh = null, button = null, buttonBadge = null
-  let originFocus = null, scanQueued = false, summaryPoll = null, listPoll = null
+  let originFocus = null, scanQueued = false, summaryPoll = null, listPoll = null, dialogEpoch = 0
   let stopPush = null, pushLease = null
   const locked = new Set()
   const memorySeen = new Map()
@@ -407,7 +423,58 @@ export function registerActivityCenter(ctx, active) {
       write({ open: true, section: 'proposals', filter: 'all', selected: null, detail: null, detailError: '', message: '' })
       void refresh(false)
     },
-    close() { stopSummaryPoll(); write({ open: false, selected: null, detail: null, detailError: '' }) },
+    close() {
+      dialogEpoch++
+      stopSummaryPoll()
+      write({ open: false, selected: null, detail: null, detailError: '' })
+    },
+    canEnable: () => !model.get().pluginNotice && host.state.connectionId.get() === 'local' && model.get().profile !== 'default' &&
+      typeof window.hermesDesktop?.api === 'function' && typeof window.hermesDesktop.getConnectionConfig === 'function',
+    async enablePlugin() {
+      if (!enabled() || scopeChanged() || !controller.canEnable() || networkBusy()) return
+      const { open, listStatus, profile } = model.get()
+      if (!open || listStatus !== 'missing') return
+      const token = epoch, route = identity, opened = dialogEpoch
+      // Closing and reopening in the same profile also cancels a settings
+      // read. Never treat a new dialog as consent to finish the old one.
+      const sameDialog = () => current(token) && opened === dialogEpoch && model.get().open
+      busyScopes.add(route)
+      write({ busy: 'activate', listError: '' })
+      let activated = false
+      try {
+        // A shared dashboard plugin lives at the root, not in the agent's
+        // private install directory. Hermes gates it by the profile's own
+        // consent list. Only change that list on this explicit button click.
+        const desktop = window.hermesDesktop
+        const scope = { connectionId: 'local', profile, timeoutMs: 10000 }
+        const key = 'hermes-codex-visual'
+        const connection = await desktop.getConnectionConfig(profile)
+        if (!sameDialog()) return
+        if (connection?.mode !== 'local') { write({ pluginNotice: 'unsupported' }); return }
+        const config = await desktop.api({ ...scope, path: '/api/config?include_defaults=false' })
+        if (!sameDialog()) return
+        const record = value => Boolean(value && typeof value === 'object' && !Array.isArray(value))
+        if (!record(config) || config.plugins !== undefined && !record(config.plugins)) throw new Error('Invalid config')
+        const { enabled = [], disabled = [] } = config.plugins ?? {}
+        if (![enabled, disabled].every(list => Array.isArray(list) && list.every(name => typeof name === 'string'))) {
+          throw new Error('Invalid plugin lists')
+        }
+        if (disabled.includes(key)) { write({ pluginNotice: 'denied' }); return }
+        if (!enabled.includes(key)) {
+          const response = await desktop.api({ ...scope, path: '/api/config?preserve_language=true',
+            method: 'PUT', body: { profile, config: { plugins: { enabled: [...enabled, key] } } } })
+          if (!response?.ok) throw new Error('Plugin not enabled')
+        }
+        // A 404 can also mean the server has not loaded the configured plugin.
+        // Re-read the queue, but do not offer the same write again.
+        if (sameDialog()) write({ pluginNotice: 'alreadyEnabled' })
+        activated = true
+      } catch {
+        if (sameDialog()) write({ listError: words().notInstalled })
+      } finally {
+        finishRequest(token, route, activated)
+      }
+    },
     returnFocus() {
       const target = originFocus?.isConnected ? originFocus : button
       if (enabled() && target?.isConnected) target.focus({ preventScroll: true })
@@ -430,7 +497,10 @@ export function registerActivityCenter(ctx, active) {
   function stopSummaryPoll() { if (summaryPoll !== null) clearTimeout(summaryPoll); summaryPoll = null }
   function syncListPoll(readStartedAt = null) {
     const interval = 10000
-    if (!canWatchActivity() || pushLease !== null && model.get().listStatus !== 'error') {
+    // A profile may deliberately have the server plugin switched off. Recheck
+    // on open, focus or explicit retry, without polling a missing route.
+    if (!canWatchActivity() || model.get().listStatus === 'missing' ||
+        pushLease !== null && model.get().listStatus !== 'error') {
       if (listPoll !== null) clearTimeout(listPoll.timer)
       listPoll = null
     } else if (listPoll === null || (readStartedAt !== null && listPoll.deadline < readStartedAt + interval)) {
@@ -518,10 +588,11 @@ export function registerActivityCenter(ctx, active) {
     const state = model.get(), t = words()
     const ready = state.listStatus === 'ready' && state.snapshot && state.snapshot.invalid_count === 0
     const count = ready ? state.snapshot.items.length : null
-    buttonBadge.textContent = count === null ? '?' : String(count)
-    buttonBadge.hidden = count === 0 && state.snapshot.invalid_count === 0
-    buttonBadge.dataset.hcvActivityUnknown = String(count === null || state.snapshot?.invalid_count > 0)
-    const unknownMessage = state.snapshot?.invalid_count > 0 ? t.invalid : t.unknown
+    buttonBadge.textContent = count === null ? '' : String(count)
+    buttonBadge.hidden = !count
+    buttonBadge.dataset.hcvActivityUnknown = String(count === null)
+    const unknownMessage = state.snapshot?.invalid_count > 0 ? t.invalid
+      : state.listError || (state.listStatus === 'missing' ? t[state.pluginNotice || 'missing'] : t.unknown)
     button.setAttribute('aria-label', count === null ? `${t.title}: ${unknownMessage}`
       : `${t.title}: ${t.attention.toLowerCase()} ${count}${state.snapshot.invalid_count ? '. ' + t.invalid : ''}`)
     button.title = count === null ? `${t.title}: ${unknownMessage}` : `${t.title} · ${count}`
@@ -560,22 +631,23 @@ export function registerActivityCenter(ctx, active) {
 
   function scopeChanged() {
     const nextIdentity = identityNow(), nextSocket = host.getGateway(), nextGatewayState = host.state.gateway.get()
-    if (nextIdentity === identity && nextSocket === socket && nextGatewayState === gatewayState && enabled()) return false
+    if (nextIdentity === identity && nextSocket === socket && nextGatewayState === gatewayState && wasEnabled === enabled()) return false
+    wasEnabled = enabled()
     identity = nextIdentity
     socket = nextSocket
     gatewayState = nextGatewayState
     epoch++
     stopSummaryPoll()
     stopActivityPush()
-    syncListPoll()
     locked.clear()
     explanations.clear()
     pendingRefresh = null
-    write({ open: false, profile: host.state.profile.get() || 'default', snapshot: null,
+    write({ open: false, profile: host.state.profile.get() || 'default', snapshot: null, pluginNotice: null,
       listStatus: gatewayState === 'open' ? 'loading' : 'error',
       listError: gatewayState === 'open' ? '' : words().disconnected,
       section: 'proposals', filter: 'all', selected: null, detail: null, detailError: '', busy: null, message: '' })
     syncActivityPush()
+    syncListPoll()
     scheduleMount()
     return true
   }
@@ -618,7 +690,8 @@ export function registerActivityCenter(ctx, active) {
     const token = epoch, route = identity
     busyScopes.add(route)
     if (explicit) { stopSummaryPoll(); write({ selected: null, detail: null, detailError: '', message: '' }) }
-    write({ busy: 'list', listStatus: model.get().snapshot ? model.get().listStatus : 'loading', listError: '' })
+    const before = model.get()
+    write({ busy: 'list', listStatus: before.snapshot || before.listStatus === 'missing' ? before.listStatus : 'loading', listError: '' })
     const readStartedAt = performance.now()
     try {
       const response = await ctx.rest('/activity', { timeoutMs: 12000 })
@@ -636,15 +709,17 @@ export function registerActivityCenter(ctx, active) {
       if (explicit) locked.clear()
       const selected = model.get().selected
       const selectedNow = selected && snapshot.items.find(item => itemKey(item) === itemKey(selected))
-      write({ snapshot, listStatus: 'ready', listError: '',
+      write({ snapshot, listStatus: 'ready', listError: '', pluginNotice: null,
         ...(selected && (!selectedNow || selectedNow.version !== selected.version)
           ? { selected: null, detail: null, detailError: '', message: model.get().message || words().stale } : {}) })
       syncActivityPush()
       syncListPoll(readStartedAt)
       announce(snapshot)
-    } catch {
+    } catch (error) {
       if (current(token)) {
-        write({ snapshot: null, listStatus: 'error', listError: words().loadError,
+        const missing = /\b404\b.*(?:Plugin not found|not enabled in this profile)/i.test(String(error))
+        if (missing) stopActivityPush()
+        write({ snapshot: null, listStatus: missing ? 'missing' : 'error', listError: missing ? '' : words().loadError,
           selected: null, detail: null, detailError: '' })
         syncListPoll()
       }
@@ -774,23 +849,21 @@ export function registerActivityCenter(ctx, active) {
 
   let previousBadgeState = model.get()
   const unsubscribe = model.listen(state => {
-    const { open, listStatus, snapshot } = previousBadgeState
+    const { open, listStatus, snapshot, listError, pluginNotice } = previousBadgeState
     previousBadgeState = state
-    if (state.open !== open || state.listStatus !== listStatus ||
+    if (state.open !== open || state.listStatus !== listStatus || state.listError !== listError || state.pluginNotice !== pluginNotice ||
         state.snapshot?.invalid_count !== snapshot?.invalid_count ||
         state.snapshot?.items.length !== snapshot?.items.length) paintButton()
   })
   ctx.addEventListener(window, sidebarHeaderEvent, scheduleMount)
   const theme = new MutationObserver(() => {
-    scopeChanged()
+    const changed = scopeChanged()
     scheduleMount()
-    syncActivityPush()
-    syncListPoll()
-    if (enabled()) void refresh(false)
+    if (changed && enabled()) void refresh(false)
   })
   theme.observe(root, { attributes: true, attributeFilter: ['data-hermes-codex-visual', 'data-hermes-theme', 'lang'] })
   const scopeSubscriptions = [host.state.connectionId, host.state.profile, host.state.gateway].filter(Boolean)
-    .map(value => value.listen(() => { scopeChanged(); if (enabled()) void refresh(false) }))
+    .map(value => value.listen(() => { if (scopeChanged() && enabled()) void refresh(false) }))
   const stopWindowState = window.hermesDesktop?.onWindowStateChanged?.(state => {
     if (typeof state?.isMinimized !== 'boolean' && typeof state?.isVisible !== 'boolean') return
     nativeHidden = state.isMinimized === true || state.isVisible === false
@@ -834,16 +907,19 @@ function activityButtonStyles(active) {
     ${active} [data-hcv-activity-button]:focus-visible { outline: 2px solid var(--hcv-focus); outline-offset: -2px; }
     ${active} [data-hcv-activity-glyph] { inline-size: 18px; block-size: 18px; background: currentColor; mask: ${codexMask('bolt')} center / contain no-repeat; }
     ${active} [data-hcv-activity-count] { position: absolute; inset-block-start: -2px; inset-inline-end: -3px; min-inline-size: 15px; block-size: 15px; padding-inline: 3px; border-radius: 8px; background: var(--hcv-action); color: var(--hcv-ink); font: 600 10px/15px var(--hcv-ui-font); text-align: center; }
-    ${active} [data-hcv-activity-count][data-hcv-activity-unknown="true"] { background: var(--hcv-hover); color: var(--hcv-text); }
     ${active} [data-hcv-activity-count][hidden] { display: none; }
   `
 }
 
 function activityStyles(active) {
-  const dialog = `${active} [data-hcv-activity]`
+  const dialog = `${active} [data-slot="dialog-content"][data-hcv-activity]`
   return `
-    ${dialog} { inline-size: min(760px, calc(100vw - 32px)); max-inline-size: none; max-block-size: calc(100dvh - 48px); display: flex; flex-direction: column; gap: 12px; overflow: hidden; border-radius: 16px; background: var(--hcv-menu); color: var(--hcv-text); font-family: var(--hcv-ui-font); }
-    ${dialog}[data-hcv-activity-compact] { inline-size: min(560px, calc(100vw - 32px)); }
+    ${dialog} { inline-size: min(760px, calc(100vw - 32px)); max-inline-size: none; max-block-size: calc(100dvh - 48px); display: flex; flex-direction: column; gap: 12px; padding: 0; overflow: hidden; border-radius: 16px; box-shadow: none; background: var(--hcv-menu); color: var(--hcv-text); font-family: var(--hcv-ui-font); }
+    ${active} body:has(> [data-hcv-activity]) [data-slot="aui_intro"] { visibility: hidden; }
+    ${dialog} > div:first-child { padding: clamp(16px, 3vw, 24px); }
+    ${dialog}:is([data-hcv-activity-compact], [data-hcv-activity-unavailable]) { inline-size: min(560px, calc(100vw - 32px)); }
+    ${dialog} [data-hcv-activity-problem] { display: grid; gap: 16px; }
+    ${dialog} [data-hcv-activity-problem] p { margin: 0; }
     ${dialog} [data-hcv-activity-compact-footer] { display: grid; gap: 4px; padding-block-start: 8px; border-block-start: 1px solid var(--hcv-stroke); }
     ${dialog} [data-hcv-activity-compact-footer] ul { padding-inline-start: 18px; }
     ${dialog} [data-hcv-activity-compact-footer] [data-slot="button"] { font-size: 12px; color: var(--hcv-muted); }

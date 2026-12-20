@@ -15,9 +15,9 @@ import {
   useTheme,
   useValue,
 } from '@hermes/plugin-sdk'
-import { createElement as h, Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createElement as h, Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { codexIconStyle, codexReference as codex } from './codex-reference.js'
-import { toolbarOffsetEvent } from './chrome.js'
+import { toolbarOffsetEvent, viewProjectActions } from './chrome.js'
 import { CompactSummaryItems, CompactSources, registerSummarySources, SourcesPane, useChatSources } from './summary-sources.js'
 import { SubagentsPane, SummarySubagents } from './subagents.js'
 import { registerSummaryPanes } from './summary-panes.js'
@@ -110,7 +110,9 @@ function useRoomForCard(surface, pane) {
       if (surface.isConnected && !contrast.matches && window.innerWidth >= minimumWindowWidth && window.innerHeight >= 450) {
         const bounds = surface.getBoundingClientRect()
         const offset = parseFloat(document.documentElement.style.getPropertyValue('--hcv-sidebar-right-offset')) || 0
-        fits = bounds.width >= 750 && Math.abs(window.innerWidth - bounds.right - offset) < 36
+        // A collapsed dock is just 28px wide. Never let the fixed card
+        // intercept its restore tab. Only tolerate the card's own inset.
+        fits = bounds.width >= 750 && Math.abs(window.innerWidth - bounds.right - offset) <= 8
       }
       setRoom(previous => previous?.surface === surface && previous.pane === pane && previous.fits === fits
         ? previous : { surface, pane, fits })
@@ -452,7 +454,7 @@ function useLiveWorkspaceRepository(data, shown, updates, runtime) {
   }, [shown, cwd, connectionId, profile, key, updates, runtime])
 }
 
-function WorkspaceCard({ id, copy, shown, animated, roster, panes, actions, localEnvironment, data,
+function WorkspaceCard({ id, copy, shown, animated, onHide, roster, panes, actions, localEnvironment, data,
   projectActions, disclosure, selection, updates, isTile, focus }) {
   const { scope, snapshot, refresh } = data
   useLiveWorkspaceRepository(data, shown, updates, focus.runtimeId)
@@ -477,6 +479,7 @@ function WorkspaceCard({ id, copy, shown, animated, roster, panes, actions, loca
   const title = snapshot?.project || repositoryName(cwd) || copy.project
   const card = useRef(null)
   const trigger = useRef(null)
+  const hiding = useRef(false)
   const [menu, setMenu] = useState(null)
 
   function toggleMenu(open) {
@@ -517,6 +520,15 @@ function WorkspaceCard({ id, copy, shown, animated, roster, panes, actions, loca
         h(DropdownMenuContent, {
           side: 'left', align: 'start', sideOffset: menu?.side ?? 8, alignOffset: menu?.align ?? 0,
           'data-hcv-summary-menu': '',
+          onCloseAutoFocus: event => {
+            if (!hiding.current) return
+            hiding.current = false
+            event.preventDefault()
+            // The menu trigger is now inside the inert card. Focus its way back in.
+            const view = document.querySelector('[data-hcv-menu-button="view"]')
+            const control = view?.getClientRects().length ? view : document.querySelector('[data-hcv-context-toggle]')
+            control?.focus({ preventScroll: true })
+          },
         },
           localEnvironment && h(DropdownMenuItem, { disabled: !local || (isTile && !tileCurrent()), onSelect: () => {
             void localEnvironment.open({ cwd, projectName: title, trigger: trigger.current,
@@ -524,16 +536,15 @@ function WorkspaceCard({ id, copy, shown, animated, roster, panes, actions, loca
           } }, icon('plus'), copy.setup),
           h(DropdownMenuItem, { disabled: isTile || !local, onSelect: () => openWorkspaceTerminal(target) },
             icon('terminal'), copy.terminal),
-          ...projectActions.map(entry => h(DropdownMenuItem, {
-            key: entry.id,
-            onSelect: () => void localEnvironment.run({ cwd, id: entry.id }).catch(error => host.notifyError(error, copy.actionError)),
-          }, icon(entry.icon), entry.label)),
+          ...projectActions.map(projectActionItem),
           snapshot?.repo && h(Fragment, null,
             h(DropdownMenuSeparator),
             h(DropdownMenuItem, {
               disabled: isTile || !local || !runtime || !session || busy,
               onSelect: () => actions.openMove({ ...target, trigger: trigger.current }, refresh),
-            }, snapshot.isWorktree ? copy.toMain : copy.toTree))))
+            }, snapshot.isWorktree ? copy.toMain : copy.toTree)),
+          h(DropdownMenuSeparator),
+          h(DropdownMenuItem, { onSelect: () => { hiding.current = true; onHide() } }, icon('panel'), copy.hide)))
 
   return h('aside',
     { ref: card, id, 'data-hcv-context-card': '', 'aria-label': copy.card, 'aria-hidden': !shown, inert: !shown,
@@ -550,18 +561,50 @@ function WorkspaceCard({ id, copy, shown, animated, roster, panes, actions, loca
       onExpand: () => panes.open('sources') }))
 }
 
-function ProjectActions({ entries, cwd, localEnvironment, copy }) {
-  const named = entries.filter(entry => entry.id !== 'setup' && entry.id !== 'cleanup')
+function projectActionItem(entry) {
+  return h(DropdownMenuItem, { key: entry.id, onSelect: entry.run }, icon(entry.icon), entry.label)
+}
+
+function ProjectActions({ named, copy }) {
   if (!named.length) return null
   return h(DropdownMenu, null,
     h(DropdownMenuTrigger, { asChild: true },
       h('button', { type: 'button', 'data-hcv-project-actions': '', 'aria-label': copy.projectActions },
         icon(named[0].icon), icon('down'))),
     h(DropdownMenuContent, { align: 'end', 'data-hcv-project-actions-menu': '' },
-      ...named.map(entry => h(DropdownMenuItem, {
-        key: entry.id,
-        onSelect: () => void localEnvironment.run({ cwd, id: entry.id }).catch(error => host.notifyError(error, copy.actionError)),
-      }, icon(entry.icon), entry.label))))
+      ...named.map(projectActionItem)))
+}
+
+function useProjectActions(cwd, localEnvironment, copy) {
+  const revision = useValue(localEnvironment.revision)
+  // A -> B -> A and a config refresh in A both invalidate the old handlers,
+  // even when the path is the same and the next lookup fails.
+  const request = useMemo(() => ({ cwd, localEnvironment, revision, copy }), [cwd, localEnvironment, revision, copy])
+  const [saved, setSaved] = useState(null)
+  useEffect(() => {
+    const { cwd, localEnvironment, copy } = request
+    if (!cwd) return
+    let live = true
+    let named
+    void localEnvironment.actions(cwd).then(entries => {
+      if (!live || !entries.length) return
+      const items = entries.map(entry => ({
+        ...entry,
+        run: () => {
+          if (!live) return
+          void localEnvironment.run({ cwd, id: entry.id }).catch(error => host.notifyError(error, copy.actionError))
+        },
+      }))
+      named = items.filter(entry => entry.id !== 'setup' && entry.id !== 'cleanup')
+      setSaved({ request, entries: items, named })
+      if (named.length) viewProjectActions.set(named)
+    }, () => {})
+    return () => {
+      live = false
+      if (named?.length && viewProjectActions.get() === named) viewProjectActions.set([])
+    }
+  }, [request])
+  return saved?.request === request ? saved : null
 }
 
 function CardSlot({ roster, panes, actions, localEnvironment, selection, updates, hiddenSummary, setLayout }) {
@@ -591,9 +634,7 @@ function CardSlot({ roster, panes, actions, localEnvironment, selection, updates
   const data = useWorkspaceData(focus?.cwd || '', Boolean(focus) && layoutKnown, isTile, focus?.owner,
     !(eligible && open && roomy))
   const cwd = focus && !isTile && data.scope?.connectionId === 'local' ? data.snapshot?.cwd : ''
-  const actionRevision = useValue(localEnvironment.revision)
-  const [savedActions, setSavedActions] = useState(null)
-  const projectActions = savedActions && savedActions.cwd === cwd ? savedActions.entries : []
+  const projectActions = useProjectActions(cwd, localEnvironment, copy)
   const [closed, setClosed] = useState(null)
   const lastToggle = useRef(null)
   const motion = lastToggle.current
@@ -615,17 +656,13 @@ function CardSlot({ roster, panes, actions, localEnvironment, selection, updates
     }
   }, [pane, surface, eligible, roomy, open, animated, setLayout])
 
-  useEffect(() => {
-    if (!cwd) return
-    let live = true
-    void localEnvironment.actions(cwd).then(entries => {
-      if (live) setSavedActions({ cwd, entries })
-    }, () => {})
-    return () => { live = false }
-  }, [cwd, localEnvironment, actionRevision])
-
-  const projectToolbar = h(ProjectActions, { entries: projectActions, cwd, localEnvironment, copy })
+  const projectToolbar = h(ProjectActions, { named: projectActions?.named || [], copy })
   if (!eligible || !roomy) return projectToolbar
+
+  function setOpen(next) {
+    lastToggle.current = { key: summaryKey, surface, pane, open: next }
+    hiddenSummary.set(next ? null : summaryKey)
+  }
 
   function disclosure(section) {
     return {
@@ -651,15 +688,13 @@ function CardSlot({ roster, panes, actions, localEnvironment, selection, updates
         'aria-expanded': open,
         'aria-controls': cardId,
         'aria-label': open ? copy.hide : copy.show,
-        onClick: () => {
-          lastToggle.current = { key: summaryKey, surface, pane, open: !open }
-          hiddenSummary.set(open ? summaryKey : null)
-        },
+        onClick: () => setOpen(!open),
       },
       icon('panel'),
     )),
-    h(WorkspaceCard, { id: cardId, copy, shown: open, animated,
-      roster, panes, actions, localEnvironment, data, projectActions, disclosure, selection, updates, isTile, focus }),
+    h(WorkspaceCard, { id: cardId, copy, shown: open, animated, onHide: () => setOpen(false),
+      roster, panes, actions, localEnvironment, data, projectActions: projectActions?.entries || [],
+      disclosure, selection, updates, isTile, focus }),
   )
 }
 

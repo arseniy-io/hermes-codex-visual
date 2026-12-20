@@ -36,6 +36,20 @@ def functions(payload, names, env):
     exec(compile(ast.Module(body=prefix + selected, type_ignores=[]), 'native-production-candidate', 'exec'), env)
 
 
+class TimelineUpgradeTests(unittest.TestCase):
+    def test_only_exact_and_unique_predecessors_can_be_selected(self):
+        name = "agent/stream_delivery.py"
+        previous = {"from": "a" * 64, "patch": "first"}
+        earlier = {"from": "b" * 64, "patch": "second"}
+        hashes = {"upgrade": previous, "upgrades": [earlier]}
+        self.assertEqual(stage.pinned_upgrade(hashes, previous["from"], name), previous)
+        self.assertEqual(stage.pinned_upgrade(hashes, earlier["from"], name), earlier)
+        self.assertIsNone(stage.pinned_upgrade(hashes, "c" * 64, name))
+        for invalid in ([previous], [None], [{"from": "a", "patch": "bad"}], earlier):
+            with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
+                stage.pinned_upgrade({**hashes, "upgrades": invalid}, previous["from"], name)
+
+
 class WireTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

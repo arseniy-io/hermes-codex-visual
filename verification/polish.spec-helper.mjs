@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { toggleSummary } from './view-menu.spec-helper.mjs'
 
 export async function verifyPolish({ page, expect, sidebar, screenshot, navigation }) {
   const strip = sidebar.locator('[data-zone-tabstrip="grp-sessions"] [role="tablist"]')
@@ -44,7 +45,7 @@ export async function verifyPolish({ page, expect, sidebar, screenshot, navigati
   await cdp.send('Animation.enable')
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await cdp.send('Animation.setPlaybackRate', { playbackRate: .1 })
-  await toggle.click()
+  await toggleSummary(page)
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await expect(summary).toHaveAttribute('inert', '')
   const exit = await summary.evaluate(node => node.getAnimations().map(animation => ({
@@ -54,13 +55,13 @@ export async function verifyPolish({ page, expect, sidebar, screenshot, navigati
   await expect.poll(inset).toBeLessThan(before - 2)
   assert(await inset() > 0, 'The reserved space moves during the closing transition')
   assert((await summary.boundingBox()).x > cardX, 'The summary slides right as the layout moves')
-  await toggle.click()
+  await toggleSummary(page)
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
   await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 })
   await expect.poll(inset).toBe(before)
   await expect(summary).toBeVisible()
   await screenshot('polish-summary-open.png')
-  await toggle.click()
+  await toggleSummary(page)
   await expect(summary).toBeHidden()
   await expect.poll(inset).toBe(0)
   await screenshot('polish-summary-closed.png')
@@ -86,7 +87,7 @@ export async function verifyPolish({ page, expect, sidebar, screenshot, navigati
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await projects.click()
   await expect(projectRegion).toHaveCount(0)
-  await toggle.click()
+  await toggleSummary(page)
   await expect(summary).toBeVisible()
   assert.equal(await summary.evaluate(node => node.getAnimations().length), 0)
   await screenshot('polish-projects-collapsed.png')

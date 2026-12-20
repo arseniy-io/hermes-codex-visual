@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { openViewMenu, toggleSummary } from './view-menu.spec-helper.mjs'
 
 export async function verifySummaryLayout({ page, expect, summary, outside, screenshot }) {
   const chat = page.locator('[data-chat-surface][data-composer-target="main"]:visible')
@@ -77,7 +78,12 @@ export async function verifySummaryLayout({ page, expect, summary, outside, scre
   await page.keyboard.press('Escape')
   await expect(summary).toBeVisible()
   await expect.poll(inset).toBe(reserve)
-  await toggle.click()
+  await expect(toggle).toBeHidden()
+  const more = summary.getByRole('button', { name: 'Действия со сводкой' })
+  await more.hover()
+  await more.click()
+  await page.locator('[data-hcv-summary-menu]').getByRole('menuitem', { name: 'Скрыть сводку' }).click()
+  await expect(page.locator('[data-hcv-menu-button="view"]')).toBeFocused()
   await expect(summary).toBeHidden()
   await expect.poll(inset).toBe(0)
   const collapsed = await measure()
@@ -92,8 +98,11 @@ export async function verifySummaryLayout({ page, expect, summary, outside, scre
   await cdp.send('Animation.enable')
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   for (const opening of [true, false]) {
+    const view = await openViewMenu(page)
+    const switcher = view.getByRole('menuitemcheckbox', { name: 'Сводка', exact: true })
+    await expect(switcher).toHaveAttribute('aria-checked', String(!opening))
     await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 })
-    await toggle.click()
+    await switcher.press('Enter')
     await expect(toggle).toHaveAttribute('aria-expanded', String(opening))
     const sampled = await chat.evaluate(node => {
       const moving = [node, document.querySelector('[data-hcv-context-card]')].map(element =>
@@ -123,7 +132,7 @@ export async function verifySummaryLayout({ page, expect, summary, outside, scre
     JSON.stringify({ before: collapsed.scrollTop, after: afterAnimation.scrollTop }))
   await editor.fill('')
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await toggle.click()
+  await toggleSummary(page)
   await expect.poll(inset).toBe(reserve)
   assert.equal(await summary.evaluate(node => node.getAnimations().length), 0)
 

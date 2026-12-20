@@ -4,7 +4,8 @@ import { registerComposerApproval } from './composer-approval.js'
 import { registerComposerChanges } from './composer-changes.js'
 
 export function registerComposerLayout(ctx, active) {
-  const dock = `${active} [data-slot="composer-dock"]:not([data-popped-out], [data-hud-shell] *)`
+  const dockSelector = '[data-slot="composer-dock"]:not([data-popped-out], [data-hud-shell] *)'
+  const dock = `${active} ${dockSelector}`
   const surface = `${dock} [data-slot="composer-surface"]`
   const fallback = `${active} [data-chat-surface]:not([data-hud-shell] *) .composer-fallback-surface`
   const statusSection = '[data-slot="status-stack-section"]'
@@ -14,9 +15,14 @@ export function registerComposerLayout(ctx, active) {
   const consentIcon = '[data-slot="status-row"] > .status-row-icon > .codicon-graph'
   const consentSection = `${statusSection}:has(> ${consentIcon})`
   const consent = `${dock} ${consentSection} > [data-slot="status-row"]`
-  const consentDrawer = `${dock} > .status-drawer:is(:has([data-slot="status-stack-content"] > ${statusSection}:only-child > ${consentIcon}), :has([data-slot="status-stack-content"] > ${statusSection}:first-child > ${consentIcon}):has([data-slot="status-stack-content"] > ${statusSection}:last-child:nth-child(2) > ${subagentRoster}))`
+  const primaryDock = `${active}:not([data-hcv-agent-profile]) ${dockSelector}`
+  const agentDock = `${active}[data-hcv-agent-profile] ${dockSelector}`
+  const stackSection = `[data-slot="status-stack-content"] > ${statusSection}`
+  const consentOnly = `:is(:has(${stackSection}:only-child > ${consentIcon}), :has(${stackSection}:first-child > ${consentIcon}):has(${stackSection}:nth-child(2):last-child > ${subagentRoster}))`
+  const hiddenDrawer = `${agentDock}${consentOnly}:not(:has(.coding-status-bar))`
+  const consentDrawer = `${primaryDock} > .status-drawer${consentOnly}`
   const attachedComposer = `${consentDrawer}:not([data-collapsed]) + [data-slot="composer-root"]`
-  const draftConsentDock = `${dock}:has(> [data-hcv-draft-bar] + .status-drawer:not([data-collapsed])):is(:has(> .status-drawer [data-slot="status-stack-content"] > ${statusSection}:only-child > ${consentIcon}), :has(> .status-drawer [data-slot="status-stack-content"] > ${statusSection}:first-child > ${consentIcon}):has(> .status-drawer [data-slot="status-stack-content"] > ${statusSection}:last-child:nth-child(2) > ${subagentRoster}))`
+  const draftConsentDock = `${primaryDock}:has(> [data-hcv-draft-bar] + .status-drawer:not([data-collapsed]))${consentOnly}`
   const backing = '> .pointer-events-none.absolute.inset-0.-z-10[aria-hidden]'
   const input = '[class~="[grid-area:input]"]'
   const leading = '[class~="[grid-area:menu]"]'
@@ -35,6 +41,13 @@ export function registerComposerLayout(ctx, active) {
   const sheet = document.createElement('style')
   sheet.setAttribute('data-hcv-composer-layout', '')
   sheet.textContent = `
+    /* A named agent must not move the editor for a per-profile usage offer.
+       The Settings control and the primary profile's native choice stay intact.
+       Keep the drawer for any other visible section or coding status. */
+    ${agentDock} ${consentSection},
+    ${agentDock} [data-slot="composer-status-stack"]${consentOnly},
+    ${hiddenDrawer} > .status-drawer,
+    ${hiddenDrawer} [data-slot="status-drawer-toggle"],
     /* The owner uses the summary for subagents; keep the native data alive. */
     ${dock} [data-slot="status-stack-content"] > ${statusSection}:has(> ${subagentRoster}),
     ${dock} [data-slot="composer-status-stack"]:has(${onlySubagents}),

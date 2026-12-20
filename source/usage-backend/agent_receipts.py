@@ -3,7 +3,9 @@
 The caller passes a page from the same read-only SessionDB as the displayed
 transcript. Matching uses durable receipt row/delegation ids, never a goal.
 """
+import hashlib
 import json
+from pathlib import Path
 import re
 import sqlite3
 
@@ -119,17 +121,113 @@ def _receipt(db, session_id, ancestors, row, stored_child_session):
     return {"row_id": row_id, "delegation_id": delegation_id, "agents": agents}
 
 
+def _resume_checkpoint(home, parent):
+    """Only the current stop owned by this profile and this stored conversation."""
+    from hermes_constants import hermes_home_key
+    from tui_gateway.hcv_stop_tree import Checkpoints
+    owner = {"profile_home": hermes_home_key(home), "root_id": parent}
+    store = Checkpoints(Path(home) / "cache" / "hcv-stop-checkpoints")
+    path = store.path(owner)
+    if not path.is_file() or path.resolve() != path or path.stat().st_size > 4 * 1024 * 1024:
+        return None
+    value = store.read(owner)
+    if (value and value.get("state") == "resumed" and not value.get("resume_error")
+            and re.fullmatch("[0-9a-f]{32}", _text(value.get("checkpoint_id")))):
+        return value
+
+
+def _resumed_receipt(db, parent, row, original, checkpoint):
+    """A managed synchronous stop has no async notification for the first call.
+
+    The saved child ids in dispatch order identify the subsequent async unit.
+    Its own ledger, never a 'resumed' flag or the task text, proves the outcome.
+    """
+    row_id = row.get("id", row.get("row_id"))
+    old_id = _text(original.get("delegation_id"))
+    if type(row_id) is not int or row_id <= 0 or not old_id or not checkpoint:
+        return None
+    nodes = [n for n in checkpoint["nodes"] if n.get("delegation_id") == old_id
+             and n.get("parent_stored_id") == parent and n.get("resumable") is True]
+    if not nodes or len(nodes) > 64:
+        return None
+    by_child = {n["stored_id"]: n for n in nodes}
+    members = [r for r in checkpoint["children_resumed"] if r.get("stored_id") in by_child]
+    if (len(members) != len(nodes) or len({r["stored_id"] for r in members}) != len(nodes)
+            or len({n["subagent_id"] for n in nodes}) != len(nodes)):
+        return None
+    token = hashlib.sha256("|".join(r["stored_id"] for r in members).encode()).hexdigest()[:16]
+    unit = "hcv-resume-" + checkpoint["checkpoint_id"] + "-" + token
+    if any(r["delegation_id"] != unit or r["parent_stored_id"] != parent or
+           r["subagent_id"] != by_child[r["stored_id"]]["subagent_id"] for r in members):
+        return None
+    ledger = db._read_all(
+        "SELECT result_json FROM async_delegations WHERE parent_session_id=? AND delegation_id=? "
+        "AND state IN ('completed','failed','error','interrupted','cancelled')", (parent, unit))
+    if len(ledger) != 1:
+        return None
+    report = _object(ledger[0]["result_json"])
+    results = report.get("results")
+    if report.get("delegation_id") != unit or not isinstance(results, list) or len(results) != len(members):
+        return None
+    statuses = {r["task_index"]: _STATUSES.get(r.get("status")) for r in results
+                if type(r.get("task_index")) is int}
+    if set(statuses) != set(range(len(members))) or not all(statuses.values()):
+        return None
+    # Native sa-<task_index>-<nonce> identifies the original slot, which can
+    # differ from the index in a resumed subset. Never pair by list position.
+    slots = {r["task_index"]: r for r in original["results"] if type(r.get("task_index")) is int}
+    if len(slots) != len(original["results"]):
+        return None
+    agents = []
+    for index, member in enumerate(members):
+        child, worker = member["stored_id"], member["subagent_id"]
+        match = re.fullmatch(r"sa-(\d+)-[0-9a-f]{8}", worker)
+        if not match:
+            return None
+        slot = int(match[1])
+        before = slots.get(slot, {})
+        saved = db.get_session(child)
+        config = _object(saved.get("model_config")) if saved else {}
+        if (not saved or saved.get("parent_session_id") != parent or saved.get("source") != "subagent"
+                or config.get("_delegate_from") != parent or config.get("_subagent_id", worker) != worker
+                or _STATUSES.get(before.get("status")) != "interrupted"
+                or before.get("subagent_id", worker) != worker or before.get("child_session_id", child) != child):
+            return None
+        agent = {"subagent_id": worker, "child_session_id": child, "task_index": slot,
+                 "status": "interrupted", "resumed_delegation_id": unit, "resumed_status": statuses[index]}
+        for key in ("task_name", "agent_path"):
+            value = _text(by_child[child].get(key))
+            if value and _text(before.get(key)) not in ("", value):
+                return None
+            if value:
+                agent[key] = value
+        agents.append(agent)
+    if len({a["task_index"] for a in agents}) != len(agents):
+        return None
+    return {"row_id": row_id, "delegation_id": old_id, "agents": agents}
+
+
 def project_receipts(db, session_id, raw_rows, *, home=None):
     """Metadata-only response.receipts for one owning transcript page."""
     from tools.delegate_tool_sessions import stored_child_session
     ancestors = tuple(db._resume_lineage_ids(session_id))
     if not ancestors or session_id not in ancestors:
         return []
-    result = []
+    result, stops = [], {}
     for row in raw_rows:
         try:
-            receipt = _receipt(db, session_id, ancestors, row, stored_child_session)
-        except (sqlite3.Error, TypeError, ValueError, KeyError, AttributeError):
+            if home and row.get("role") == "tool" and row.get("tool_name") == "delegate_task":
+                original = _object(row.get("content"))
+                parent = row.get("session_id") or session_id
+                if parent not in ancestors or not any(
+                        _STATUSES.get(r.get("status")) == "interrupted" for r in original.get("results", [])):
+                    continue
+                if parent not in stops:
+                    stops[parent] = _resume_checkpoint(home, parent)
+                receipt = _resumed_receipt(db, parent, row, original, stops[parent])
+            else:
+                receipt = _receipt(db, session_id, ancestors, row, stored_child_session)
+        except (sqlite3.Error, TypeError, ValueError, KeyError, AttributeError, OSError, RuntimeError, ImportError):
             receipt = None
         if receipt:
             result.append(receipt)

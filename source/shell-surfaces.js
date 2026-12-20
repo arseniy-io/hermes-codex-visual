@@ -1,7 +1,68 @@
+import { createElement as h, useLayoutEffect, useRef } from 'react'
+import { STATUSBAR_AREAS, useI18n, useTheme } from '@hermes/plugin-sdk'
 import { mountCSS, mountStyle } from './style-scope.js'
-import { codexIconRules, codexReference as codex } from './codex-reference.js'
+import { codexIconRules, codexIconStyle, codexReference as codex } from './codex-reference.js'
+
+// Hermes appends contributions after its own buttons. Mount the disclosure
+// before their group so the Tab order matches the visual order. Keep the
+// original controls mounted for the draft's device menu and native shortcuts.
+function StatusDisclosure({ storage }) {
+  const selected = useTheme().themeName === 'codex-workspace'
+  const { locale } = useI18n()
+  const marker = useRef(null)
+  useLayoutEffect(() => {
+    const items = marker.current?.parentElement
+    if (!items?.matches('[data-slot="statusbar"] > div:first-of-type') || items.inert) return
+    const normal = matchMedia('(forced-colors: none)')
+    const ru = locale?.toLowerCase().startsWith('ru')
+    const previousId = items.id
+    const toggle = document.createElement('button')
+    toggle.type = 'button'
+    toggle.dataset.hcvStatusToggle = ''
+    const icon = document.createElement('span')
+    icon.setAttribute('aria-hidden', 'true')
+    Object.assign(icon.style, codexIconStyle('right'))
+    toggle.append(icon)
+    if (!previousId) items.id = 'hcv-status-items'
+    toggle.setAttribute('aria-controls', items.id)
+    items.dataset.hcvStatusItems = ''
+    let open = storage.get('status-items-open', false) === true
+    function sync() {
+      toggle.hidden = !normal.matches
+      items.inert = normal.matches && !open
+      toggle.setAttribute('aria-expanded', String(open))
+      toggle.title = ru
+        ? open ? 'Свернуть кнопки строки состояния' : 'Развернуть кнопки строки состояния'
+        : open ? 'Collapse status bar controls' : 'Expand status bar controls'
+      toggle.setAttribute('aria-label', toggle.title)
+    }
+    toggle.addEventListener('click', () => {
+      open = !open
+      items.setAttribute('data-hcv-status-motion', '')
+      sync()
+      storage.set('status-items-open', open)
+    })
+    normal.addEventListener('change', sync)
+    sync()
+    items.before(toggle)
+    return () => {
+      normal.removeEventListener('change', sync)
+      toggle.remove()
+      items.inert = false
+      if (!previousId) items.removeAttribute('id')
+      items.removeAttribute('data-hcv-status-items')
+      items.removeAttribute('data-hcv-status-motion')
+    }
+  }, [selected, locale, storage])
+  return selected ? h('span', { ref: marker, hidden: true }) : null
+}
 
 export function registerShellSurfaces(ctx, active) {
+  // Use one stable StatusbarItem across the host's periodic status refreshes.
+  ctx.register({
+    id: 'status-disclosure', area: STATUSBAR_AREAS.left,
+    data: { id: 'hcv-status-disclosure', render: () => h(StatusDisclosure, { storage: ctx.storage }) },
+  })
   // Files and Review share this native aside. The class pair also identifies
   // them when their group moves to a different dock or a narrow overlay.
   const panel = `${active} aside[class~="before:pointer-events-none"][class~="pt-(--titlebar-height)"]`
@@ -26,6 +87,8 @@ export function registerShellSurfaces(ctx, active) {
   const previewActions = `:is(${previewToolbar} > button, ${previewToolbar} > div > button)`
 
   const footer = `${active} [data-slot="statusbar"]`
+  const statusToggle = `${footer} > [data-hcv-status-toggle]`
+  const statusItems = `${footer} > [data-hcv-status-items]`
   const statusActions = `:is(${footer} > div > :is(button, a[href]), ${footer} [data-slot="connection-switcher"] button[aria-haspopup="menu"])`
   const profiles = `${active} [data-slot="profile-rail"]`
   const gateway = `${active} [data-slot="dropdown-menu-content"]:has(> .text-sm > div > div > button > svg.tabler-icon-power)`
@@ -47,6 +110,20 @@ export function registerShellSurfaces(ctx, active) {
     padding: 2px 6px;
     font-family: var(--hcv-ui-font);
   }
+  ${statusToggle} {
+    display: grid;
+    place-items: center;
+    flex: none;
+    inline-size: 26px;
+    margin-inline-end: -6px;
+    padding: 0;
+    border-radius: 7px;
+    color: var(--hcv-muted);
+  }
+  ${statusToggle} > span { inline-size: 14px; block-size: 14px; }
+  ${statusToggle}[aria-expanded="true"] > span { rotate: 180deg; }
+  ${statusItems} { margin-inline-end: auto; }
+  ${statusItems}[inert] { display: none; }
   ${statusActions} {
     border-radius: 7px;
     font-size: 11px;
@@ -58,19 +135,29 @@ export function registerShellSurfaces(ctx, active) {
   }
   ${profiles} { font-family: var(--hcv-ui-font); }
   ${profiles} button { border-radius: 7px; }
-  :is(${statusActions}, ${profiles} button):focus-visible {
+  :is(${statusToggle}, ${statusActions}, ${profiles} button):focus-visible {
     outline: 2px solid var(--hcv-focus);
     outline-offset: -2px;
   }
 }
 @media (forced-colors: none) and (hover: hover) {
-  ${statusActions}:hover:not(:disabled, [aria-disabled="true"]) {
+  ${statusToggle}:hover, ${statusActions}:hover:not(:disabled, [aria-disabled="true"]) {
     background-color: var(--hcv-hover-menu);
   }
 }
 @media (forced-colors: none) and (prefers-reduced-motion: no-preference) {
-  ${statusActions} {
+  ${statusToggle}, ${statusActions} {
     transition: background-color var(--hcv-enter-time) var(--hcv-ease), color var(--hcv-enter-time) var(--hcv-ease);
+  }
+  ${statusToggle} > span { transition: rotate 150ms var(--hcv-enter); }
+  ${statusItems} { clip-path: inset(0); }
+  ${statusItems}[data-hcv-status-motion] {
+    transition: clip-path 180ms var(--hcv-enter), translate 180ms var(--hcv-enter),
+      opacity 150ms var(--hcv-enter), display 180ms allow-discrete;
+  }
+  ${statusItems}[data-hcv-status-motion][inert] { clip-path: inset(0 100% 0 8px); translate: -8px 0; opacity: 0; }
+  @starting-style {
+    ${statusItems}[data-hcv-status-motion] { clip-path: inset(0 100% 0 8px); translate: -8px 0; opacity: 0; }
   }
 }
 `

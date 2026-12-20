@@ -194,6 +194,30 @@ class Endpoint(unittest.TestCase):
    return [{'row_id':9,'delegation_id':'deleg_x','content':'SECRET_RECEIPT','agents':[{'subagent_id':'worker','child_session_id':'child','task_name':'Saved name','goal':'SECRET_GOAL','task_index':0}]}]
   result=api.read_turn_timeline('s',receipt_projector=projector)
   self.assertEqual(result['receipts'][0]['agents'][0]['task_name'],'Saved name');self.assertNotIn('SECRET',json.dumps(result))
+ def test_resumed_worker_has_two_distinct_statuses_and_no_model_output(self):
+  self.raw=[{'id':42,'role':'tool','tool_name':'delegate_task','content':'SECRET_OLD'}]
+  resume='hcv-resume-'+'e3'*16+'-'+'abc1'*4
+  agent={'subagent_id':'sa-0-a1234567','child_session_id':'child','status':'interrupted','task_index':0,
+         'task_name':'saved_name','agent_path':'/root/saved_name','resumed_delegation_id':resume}
+  def projector(db,sid,rows,*,home):
+   return [{'row_id':42,'delegation_id':'deleg_saved','agents':[dict(agent,summary='SECRET_NEW',goal='SECRET_GOAL')]}]
+  for terminal in ('completed','failed','interrupted'):
+   with self.subTest(terminal=terminal):
+    agent['resumed_status']=terminal
+    result=api.read_turn_timeline('s',receipt_projector=projector)
+    self.assertEqual(result['receipts'],[{'row_id':42,'delegation_id':'deleg_saved','agents':[agent]}])
+    self.assertNotIn('SECRET',json.dumps(result))
+ def test_malformed_resume_fields_never_reach_the_roster_even_as_a_partial_pair(self):
+  resume='hcv-resume-'+'a'*32+'-'+'b'*16
+  agent={'subagent_id':'worker','child_session_id':'child','status':'interrupted','task_index':0}
+  for rid,status in ((resume,'running'),(resume,'SECRET_STATUS'),(resume,None),(None,'completed'),
+                     ('deleg_saved','completed'),(resume[:-1],'completed'),(resume+'c','completed'),
+                     (resume.replace('a'*32,'a'*31),'completed'),(resume[:-1]+'g','completed')):
+   with self.subTest(rid=rid,status=status):
+    item=dict(agent,resumed_delegation_id=rid,resumed_status=status)
+    receipts=api._receipts([{'row_id':42,'delegation_id':'deleg_saved','agents':[item]}])
+    for receipt in receipts:
+     self.assertEqual(receipt['agents'],[agent])
  def test_partial_batch_does_not_replace_a_native_result_with_the_surviving_agent(self):
   self.raw=[{'id':9,'role':'user','display_kind':'async_delegation_complete'}]
   completed={'subagent_id':'worker','child_session_id':'child','status':'completed','task_index':0}

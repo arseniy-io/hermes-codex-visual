@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import { openViewMenu } from './view-menu.spec-helper.mjs'
 
 export async function verifyLocalEnvironment({ page, expect, screenshot, projectChat, projectFolder }) {
   const card = page.locator('[data-hcv-context-card]')
@@ -104,8 +105,11 @@ export async function verifyLocalEnvironment({ page, expect, screenshot, project
     ['Проверка окружения', 'HCV action fixture'], ['Запустить скрипт очистки', 'HCV cleanup fixture'],
   ]) {
     if (label === 'Проверка окружения') {
-      await page.getByRole('button', { name: 'Действия проекта', exact: true }).click()
-      await page.locator('[data-hcv-project-actions-menu]').getByRole('menuitem', { name: label, exact: true }).click()
+      await expect(page.locator('[data-hcv-project-actions]')).toBeHidden()
+      const popup = await openViewMenu(page)
+      const command = popup.getByRole('menuitem', { name: label, exact: true })
+      await expect(command).toHaveAttribute('title', label)
+      await command.click()
     } else {
       await openMenu()
       await menu.getByRole('menuitem', { name: label, exact: true }).click()
@@ -115,11 +119,12 @@ export async function verifyLocalEnvironment({ page, expect, screenshot, project
     await terminal.getByRole('button', { name: 'Закрыть', exact: true }).last().click()
   }
 
+  // Below the window-menu breakpoint the original project actions remain available.
+  await page.setViewportSize({ width: 650, height: 720 })
   await page.getByRole('button', { name: 'Действия проекта', exact: true }).click()
   await page.locator('[data-hcv-project-actions-menu]').getByRole('menuitem', { name: 'Длинный вывод', exact: true }).click()
   await expect(terminal.locator('[data-hcv-env-run-state]')).toHaveAttribute('data-hcv-env-run-state', 'failed', { timeout: 20000 })
   await expect(terminal.locator('pre')).toContainText('Line 100')
-  await page.setViewportSize({ width: 650, height: 720 })
   const bounds = await terminal.evaluate(node => {
     const pre = node.querySelector('pre')
     const box = node.getBoundingClientRect()

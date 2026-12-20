@@ -282,6 +282,9 @@ export async function verifyDraftSetup({ page, expect, screenshot }) {
   await menu.getByRole('button', { name: 'Работать без проекта' }).click()
   await expect(project).toHaveText('Без проекта')
 
+  const statusToggle = page.locator('[data-slot="statusbar"] [data-hcv-status-toggle]')
+  const before = process.env.HERMES_VISUAL_AUDIT_BASELINE === '1'
+  if (!before) await expect(statusToggle).toHaveAttribute('aria-expanded', 'false')
   await device.click()
   const anchored = page.locator('[data-hcv-draft-native-menu="device"]')
   const nativeSwitcher = page.locator('[data-slot="statusbar"] [data-slot="connection-switcher"] [aria-haspopup="menu"]')
@@ -322,6 +325,13 @@ export async function verifyDraftSetup({ page, expect, screenshot }) {
   console.log(JSON.stringify({ nativeGatewayMenu: geometry }))
   expect(geometry.dy).toBe(-4)
   expect(geometry.dx).toBe(0)
+  if (!before) {
+    await page.keyboard.press('Escape')
+    await expect(anchored).toHaveCount(0)
+    await expect(device).toBeFocused()
+    await expect(nativeSwitcher).toBeHidden()
+    await device.click()
+  }
   await anchored.getByRole('menuitemradio', { name: /Hermes VPS HTTPS/ }).click()
   await expect(device).toHaveText('Hermes VPS HTTPS (тест)', { timeout: 45000 })
   await expect(nativeSwitcher).toContainText('Hermes VPS HTTPS (тест)')
@@ -329,6 +339,7 @@ export async function verifyDraftSetup({ page, expect, screenshot }) {
   await expect(menu.getByRole('button', { name: 'Серверный проект', exact: true })).toBeVisible({ timeout: 20000 })
   await expect(menu.getByRole('button', { name: 'Сайт', exact: true })).toHaveCount(0)
   await page.keyboard.press('Escape')
+  if (!before) await statusToggle.click()
   await nativeSwitcher.click()
   const local = page.getByRole('menuitemradio', { name: 'This device', exact: true })
   await local.click()

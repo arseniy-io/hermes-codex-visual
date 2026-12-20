@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 
 import { agentDisplayName, createAgentNameRegistry } from '../source/agent-display-name.js'
-import { matchAgentReceipt } from '../source/agent-receipt-matching.js'
+import { canonicalAgentReceipt, matchAgentReceipt } from '../source/agent-receipt-matching.js'
 
 const require = createRequire(path.join(process.env.LOCALAPPDATA, 'hermes/source-archive/hermes-agent-main/package.json'))
 const { JSDOM } = require('jsdom')
@@ -33,7 +33,7 @@ function message(document, messageId, text) {
   return { root, body }
 }
 
-function fixture(configure = () => {}) {
+function fixture(configure = () => {}, history) {
   const dom = new JSDOM(`<html lang="ru" data-test="yes" data-hermes-mode="dark"><head></head><body>
     <div data-chat-surface data-composer-target="main" data-session-anchor="workspace">
       <div data-slot="aui_thread-content"><div data-slot="aui_turn-pair">
@@ -63,7 +63,8 @@ function fixture(configure = () => {}) {
     return { get: () => value, set: next => { value = next } }
   }
   Object.assign(window, {
-    agentDisplayName, createAgentNameRegistry, matchAgentReceipt, host, atom,
+    agentDisplayName, createAgentNameRegistry, canonicalAgentReceipt, matchAgentReceipt, host, atom,
+    nativeRenderedMessageRecord: () => null,
     committedFiber: element => fibers.has(element) ? { return: { memoizedProps: fibers.get(element) } } : null,
     requestAnimationFrame: callback => { scheduled.set(++nextFrame, callback); return nextFrame },
     cancelAnimationFrame: frame => scheduled.delete(frame),
@@ -74,7 +75,7 @@ function fixture(configure = () => {}) {
   })
   window.eval(source + '\nwindow.createTestRoster = registerSubagents')
   const ctx = { onEvent: (type, callback) => callbacks.set(type, callback), onDispose: callback => { dispose = callback } }
-  const roster = window.createTestRoster(ctx, '[data-test="yes"]')
+  const roster = window.createTestRoster(ctx, '[data-test="yes"]', history)
   const flush = async () => {
     for (let pass = 0; pass < 12; pass++) {
       // Allow the real MutationObserver to notice native DOM removal/remount.
@@ -303,4 +304,53 @@ test('a saved interruption keeps its history while the roster shows a resumed ch
     await f.flush()
     assert.equal(f.roster.get().agents[0].status,'completed')
   } finally {f.close()}
+})
+
+test('a managed worker without live events uses only its verified continuation in the primary roster', async () => {
+  const delegation = 'original-sync'
+  const result = { task_index: 0, status: 'interrupted', task_name: 'agent_names' }
+  const agent = { ...result, subagent_id: id, child_session_id: childSession,
+    resumed_delegation_id: 'hcv-resume-confirmed', resumed_status: 'completed' }
+  const receipt = { row_id: 21, delegation_id: delegation, agents: [agent] }
+  const scope = JSON.stringify(['local', 'default', 'parent'])
+  const saved = { scope, owner: { sessionId: 'stored' }, requestedSessionId: 'stored', receipts: [receipt] }
+  let changed
+  const f = fixture(({ document, durable, fibers }) => {
+    const card = document.createElement('div')
+    card.dataset.delegateCard = ''
+    card.innerHTML = '<div><div data-conversation-scaffold><span></span><button>'+goal+'</button></div></div>'
+    durable.body.append(card)
+    fibers.set(card, { toolCallId: 'sync-call', args: { goal }, result: { delegation_id: delegation, results: [result] } })
+  }, { current: () => saved, subscribe(cb) { changed = cb; return () => {} } })
+  const check = async status => {
+    changed()
+    await f.flush()
+    const rows = f.roster.get().agents
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].status, status)
+    assert(f.document.querySelector('[data-hcv-agent-activity="interrupted"]'))
+    assert(!f.document.querySelector('[data-hcv-agent-activity="completed"]'))
+    return rows[0]
+  }
+  try {
+    const row = await check('completed')
+    assert.equal(row.subagentId, id)
+    assert.equal(row.childSession, childSession)
+    assert.equal(result.status, 'interrupted')
+    assert.equal(agent.status, 'interrupted')
+    saved.scope = JSON.stringify(['local', 'other', 'parent'])
+    await check('interrupted')
+    saved.scope = scope
+    result.child_session_id = 'wrong-child'
+    await check('interrupted')
+    delete result.child_session_id
+    result.subagent_id = 'another-worker'
+    await check('interrupted')
+    delete result.subagent_id
+    saved.receipts.push({ ...receipt, row_id: 22 })
+    await check('interrupted')
+    saved.receipts.pop()
+    f.emit('subagent.start', { delegation_id: 'hcv-resume-another-attempt' })
+    await check('running')
+  } finally { f.close() }
 })

@@ -124,6 +124,41 @@ class DynamicTierTests(unittest.TestCase):
         scope = source[start:source.index('def ', start + 4)]
         self.assertLess(scope.index('require_app_server_tier('), scope.index('agent._codex_session.run_turn('))
 
+    def test_quiet_app_server_transforms_only_the_published_answer(self):
+        from dataclasses import dataclass
+
+        # The app server can repeat an explicit final as a later commentary.
+        # Keep both rows in replay order and transform the selected one.
+        scope = {'dataclass': dataclass, 'TurnResult': object, 'ProjectionResult': object, 'Any': object}
+        for path, name in (('agent/transports/codex_app_server_session.py', '_QuietAgentReply'),
+                           ('agent/codex_runtime.py', '_transform_codex_reply')):
+            tree = ast.parse((self.core / path).read_text(encoding='utf8'))
+            node = next(n for n in tree.body if getattr(n, 'name', None) == name)
+            exec(compile(ast.Module(body=[node], type_ignores=[]), path, 'exec'), scope)
+        finalizer = types.ModuleType('agent.turn_finalizer')
+        finalizer.apply_llm_output_transform = lambda agent, raw, turn_id: ('rewritten', True, raw)
+        finalizer.public_pre_transform = lambda agent, raw: raw
+        with patch.dict(sys.modules, {'agent.turn_finalizer': finalizer}):
+            for held in (False, True):
+                with self.subTest(held=held):
+                    agent = types.SimpleNamespace(_hold_stream=held)
+                    turn = types.SimpleNamespace(projected_messages=[], final_text='', interrupted=False)
+                    reply = scope['_QuietAgentReply']()
+                    for phase in ('final_answer', 'commentary'):
+                        row = {'role': 'assistant', 'content': 'same text'}
+                        turn.projected_messages.append(row)
+                        note = {'method': 'item/completed', 'params': {'item': {'type': 'agentMessage', 'phase': phase}}}
+                        projection = types.SimpleNamespace(messages=[row], final_text=row['content'], is_tool_iteration=False)
+                        reply.observe(turn, projection, note, aborted=False)
+                    reply.finish(turn, completed=True)
+                    result = scope['_transform_codex_reply'](agent, turn, 'turn')
+                    self.assertEqual(result['final_response'], 'rewritten')
+                    published, hidden = turn.projected_messages
+                    self.assertEqual(published['content'], 'rewritten')
+                    self.assertNotEqual(published.get('display_kind'), 'hidden')
+                    self.assertEqual(hidden['content'], 'same text')
+                    self.assertEqual(hidden.get('display_kind'), 'hidden')
+
     def test_responses_request_uses_current_account_catalog(self):
         import logging, os
         root = Path(os.environ['LOCALAPPDATA']) / 'hermes/hermes-agent'

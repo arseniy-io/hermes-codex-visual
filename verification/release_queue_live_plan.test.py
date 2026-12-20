@@ -328,6 +328,57 @@ class PlanTest(unittest.TestCase):
         with self.assertRaisesRegex(PlanError, "not a candidate or approved successor"):
             self.plan(active_core=bogus)
 
+    def test_dialog_upgrade_pins_native_additions_helpers_and_existing_modules(self):
+        import difflib
+        import release_queue_live as live
+        from unittest.mock import patch
+
+        engine = (PROJECT / live.COMMENTARY_STAGER).read_bytes()
+        put(self.project / live.COMMENTARY_STAGER, engine)
+        old = {live.COMMENTARY_STAGER: engine}
+        new = dict(old)
+        pins, expected, originals = {}, {}, {}
+        for prefix, targets in live.DIALOG_FAMILIES.items():
+            earlier, current, full = {}, {}, []
+            for name in sorted(targets):
+                first, second = "answer = 1\n", "answer = 2\n"
+                raw = first.encode()
+                put(self.core / name, raw)
+                originals[name] = workflow.digest(raw)
+                expected[name] = second.encode()
+                delta = "".join(difflib.unified_diff([first], [second], "a/" + name, "b/" + name))
+                full.append(delta)
+                current[name] = {"baseline": originals[name], "candidate": workflow.digest(expected[name])}
+                if name not in live.DIALOG_ADDITIONS:
+                    pins[name] = originals[name]
+                    earlier[name] = {"baseline": originals[name], "candidate": originals[name]}
+                    current[name]["upgrade"] = {"from": originals[name], "patch": delta}
+            old[prefix + "/manifest.json"] = json.dumps({"files": earlier}).encode()
+            new[prefix + "/manifest.json"] = json.dumps({"files": current}).encode()
+            new[prefix + "/core.patch"] = "".join(full).encode()
+        for name, source in live.DIALOG_HELPERS.items():
+            old[source], new[source] = b"original = 1\n", b"revised = 2\n"
+            put(self.core / name, old[source])
+            originals[name] = pins[name] = workflow.digest(old[source])
+            expected[name] = new[source]
+        pair = tuple(workflow.inputs_hash({k: workflow.digest(v) for k, v in parts.items()})
+                     for parts in (old, new))
+        with patch.object(live, "DIALOG_BUNDLES", pair):
+            self.assertEqual(live.stage_core_updates(self.project, self.core, old, new, pins), (originals, expected))
+            self.assertLessEqual(expected.keys(), live.LIVE_CORE_REPLACEMENTS)
+            self.assertFalse(pins.keys() & live.DIALOG_ADDITIONS)
+            for name in expected:
+                target = self.core / name
+                before = target.read_bytes()
+                target.write_bytes(b"unexpected = 1\n")
+                with self.subTest(name=name), self.assertRaises(live.LiveError):
+                    live.stage_core_updates(self.project, self.core, old, new, pins)
+                target.write_bytes(before)
+            with self.assertRaises(live.LiveError):
+                live.stage_core_updates(self.project, self.core, old, new, {})
+            with self.assertRaises(live.LiveError):
+                live.stage_core_updates(self.project, self.core, old, {**new, "unrelated": b"x"}, pins)
+
     def test_picker_upgrades_are_limited_to_the_reviewed_pair_and_preimages(self):
         from unittest.mock import patch
         import difflib

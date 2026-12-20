@@ -289,3 +289,51 @@ test('the same stopped child appears active in its own tile after continuation',
     assert.equal(f.roster.tiles.get().get(t.surface).agents[0].status,'completed')
   } finally { f.close() }
 })
+
+test('a synchronous interruption without IDs resolves once in the owning tile, separately from its feed', () => {
+  const f = fixture()
+  try {
+    const target = f.targets.get(f.nodes[0]), node = target.surface
+    const call = f.calls.get(node.querySelector('[data-delegate-card]'))
+    const result = { task_index: 0, task_name: 'agent_0', status: 'interrupted' }
+    call.result = { delegation_id: 'sync-original', results: [result] }
+    const agent = { ...result, subagent_id: 'same-worker', child_session_id: 'child-0',
+      resumed_delegation_id: 'hcv-resume-confirmed', resumed_status: 'completed' }
+    const receipt = { row_id: 31, delegation_id: call.result.delegation_id, agents: [agent] }
+    const history = { scope: JSON.stringify([target.connectionId, target.profile, target.runtimeId]),
+      requestedSessionId: target.sessionId, receipts: [receipt] }
+    f.history(node, history)
+    const check = status => {
+      f.changed()
+      const rows = f.roster.tiles.get().get(node).agents
+      assert.equal(rows.length, 1)
+      assert.equal(rows[0].status, status)
+      assert(node.querySelector('[data-hcv-agent-activity="interrupted"]'))
+      assert.equal(f.roster.tiles.get().get(f.nodes[1]).agents[0].status, 'completed')
+      return rows[0]
+    }
+    const row = check('completed')
+    assert.equal(row.subagentId, agent.subagent_id)
+    assert.equal(row.childSession, agent.child_session_id)
+    agent.resumed_status = 'failed'
+    check('failed')
+    agent.task_index = 1
+    check('interrupted')
+    agent.task_index = 0
+    receipt.delegation_id = 'wrong-delegation'
+    check('interrupted')
+    receipt.delegation_id = call.result.delegation_id
+    history.requestedSessionId = 'wrong-chat'
+    check('interrupted')
+    history.requestedSessionId = target.sessionId
+    result.child_session_id = 'other-child'
+    check('interrupted')
+    delete result.child_session_id
+    agent.resumed_delegation_id = 'unverified'
+    check('interrupted')
+    agent.resumed_delegation_id = 'hcv-resume-confirmed'
+    f.emit(target, 'subagent.start', { subagent_id: agent.subagent_id, child_session_id: agent.child_session_id,
+      delegation_id: 'hcv-resume-latest' })
+    check('running')
+  } finally { f.close() }
+})

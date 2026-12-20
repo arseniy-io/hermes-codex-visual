@@ -104,11 +104,12 @@
     {
       "source": "hcv_stop_tree.py",
       "target": "tui_gateway/hcv_stop_tree.py",
-      "candidate": "2375e6dab1f88887a29649b5e904b9247796fef6935767aa48728174dc531720",
+      "candidate": "e8c1d35a4791bd984084b8752e3755ec84cd2f46419c5917f8924061ba6a9e17",
       "baseline": "58d09e6772e7349aa52eb623f0a507fe309c71eff54ecaed1e8d9dcefd63ef3e",
       "previous_candidates": [
         "401a848cec348e77e6e41ae91c1e8cad30585ce49da13e0f5f9bf2cb2d6e3ef8",
-        "1481a1d27e0516321f33f65f3d7d1fb92596bd8be6e0b4d5cb9a4bf87e941472"
+        "1481a1d27e0516321f33f65f3d7d1fb92596bd8be6e0b4d5cb9a4bf87e941472",
+        "2375e6dab1f88887a29649b5e904b9247796fef6935767aa48728174dc531720"
       ]
     },
     {
@@ -133,16 +134,20 @@
     {
       "source": "delegate_tree_resume.py",
       "target": "tools/delegate_tree_resume.py",
-      "candidate": "f9855bda9e26d2274a6b7faf32a23541d28d6cf2fda31f23f3c54a641b97a8ad"
+      "candidate": "c8a9701175894f5a01c19890dc136e56f9e9d58e2652140cf14b724336b07343",
+      "previous_candidates": [
+        "f9855bda9e26d2274a6b7faf32a23541d28d6cf2fda31f23f3c54a641b97a8ad"
+      ]
     },
     {
       "source": "hcv_tree_owner.py",
       "target": "gateway/hcv_tree_owner.py",
-      "candidate": "12b6883226ae01c2bd39d60bc47729f2e8b06668a0b330379f09ffafcb880393",
+      "candidate": "c79d366355ba53a02e870686bb9b6188730474ff8f3e8a0924a8d381b919a9a5",
       "baseline": "c3cb19e9b47ae880769b2ff7dc00d13d0889b15de753cb1b7525d2d58a6811f0",
       "previous_candidates": [
         "3ab8f01ae226b603dcc0c53bcede83c5232fe396aa56aa9e9e47bec313193600",
-        "9cc0a0a0009870b7ffbed9ee4353b20595bcdcb17d5aff3b71eeaec40b0046db"
+        "9cc0a0a0009870b7ffbed9ee4353b20595bcdcb17d5aff3b71eeaec40b0046db",
+        "12b6883226ae01c2bd39d60bc47729f2e8b06668a0b330379f09ffafcb880393"
       ]
     }
   ]

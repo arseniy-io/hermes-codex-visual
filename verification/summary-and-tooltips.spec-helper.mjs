@@ -1,4 +1,5 @@
 import { verifyControlHover } from './control-hover.spec-helper.mjs'
+import { toggleSummary } from './view-menu.spec-helper.mjs'
 
 async function verifyWorkspaceOverlays({ page, expect, screenshot, toggle }) {
   const summary = page.locator('[data-hcv-context-card]')
@@ -79,12 +80,12 @@ async function verifyWorkspaceOverlays({ page, expect, screenshot, toggle }) {
     routes[route] = { sidebarTop: during.sidebarTop, composerDrift: drift, frames: frames.length }
   }
 
-  await toggle.click()
+  await toggleSummary(page)
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await open('settings')
   await close()
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  await toggle.press('Space')
+  await toggleSummary(page, 'Space')
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
 
   const tabs = page.locator('[data-zone-tabstrip="grp-main"]')
@@ -106,7 +107,7 @@ async function verifyWorkspaceOverlays({ page, expect, screenshot, toggle }) {
 export async function verifySummaryTooltipsAndCopy({ page, expect, screenshot, projectChat, openThemeSettings, closeSettings }) {
   const tooltip = page.locator('[data-slot="tooltip-content"]:visible')
   const fallback = page.locator('[data-hcv-title-tip]:popover-open')
-  const toggle = page.locator('[data-hcv-context-toggle]:visible')
+  const toggle = page.locator('[data-hcv-context-toggle]')
   const search = page.locator('[data-hcv-search-toggle]:visible').first()
   const bell = page.locator('[data-hcv-notifications]:visible').first()
   const composer = page.locator('[data-slot="composer-surface"]:visible')
@@ -140,9 +141,8 @@ export async function verifySummaryTooltipsAndCopy({ page, expect, screenshot, p
   await expect(fallback).toHaveCount(0)
   await expect(bell).toHaveAttribute('title', 'Уведомления')
 
-  await toggle.hover()
-  const summaryTip = tooltip.filter({ hasText: 'Скрыть сводку' })
-  await checkStyle(summaryTip)
+  await page.locator('[data-tour="right-pane-toggle"]:visible').hover()
+  await checkStyle(tooltip.filter({ hasText: /(?:Показать|Скрыть) правую панель/ }))
   await shrink()
   await model.hover()
   const modelTip = tooltip.filter({ hasText: 'Модель' })
@@ -186,7 +186,7 @@ export async function verifySummaryTooltipsAndCopy({ page, expect, screenshot, p
   await closeSettings()
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await shrink()
-  await toggle.click()
+  await toggleSummary(page)
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await input.fill('Проверка формата \u2014 после отправки.')
   await expect(input).toHaveText('Проверка формата \u2014 после отправки.')

@@ -298,6 +298,20 @@ export async function verifyTurnControl({ page, expect, projectChat, projectFold
       }, stopped.root_stored_id)))
     }
     await expect(englishNotices()).toHaveCount(0)
+    // Managed workers store a synchronous interruption but complete through
+    // a separate async unit. The historical Stop must not be the current status.
+    const counts = page.locator('[data-hcv-agent-counts]:visible')
+    try {
+      await expect(counts).toHaveText('Готово: 1', { timeout: 15000 })
+    } catch (error) {
+      console.log('Resume status receipts', JSON.stringify(await page.evaluate(async sid => {
+        const owner = window.__HERMES_PLUGIN_SDK__.host.state.focusedSessionOwner.get()
+        const reply = await window.hermesDesktop.api({ ...owner, passive: true,
+          path: '/api/plugins/hermes-codex-visual/turn-timeline?' + new URLSearchParams({ session_id: sid, limit: '400' }) })
+        return (reply.data ?? reply).receipts
+      }, stopped.root_stored_id)))
+      throw error
+    }
     await screenshot('turn-continued-child-result.png', { animations: 'allow' })
 
     // The delegate, tool results and continuation consume the first

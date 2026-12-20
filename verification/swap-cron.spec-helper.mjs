@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
+import { openViewMenu } from './view-menu.spec-helper.mjs'
 
 async function verifyToolbar({ page, expect, screenshot }) {
   const toolbar = page.locator('[data-titlebar-cluster="right"]')
-  const flip = toolbar.getByRole('button', { name: 'Поменять панели местами' })
+  const flip = async () => {
+    const popup = await openViewMenu(page)
+    await popup.getByRole('menuitem', { name: 'Поменять панели местами', exact: true }).click()
+  }
   const rail = page.locator('[data-tree-group="grp-sessions"][data-window-top]')
   const workspace = page.locator('[data-tree-group="grp-main"][data-window-top]')
   const summary = page.locator('[data-hcv-context-card]')
@@ -24,23 +28,23 @@ async function verifyToolbar({ page, expect, screenshot }) {
       return button.contains(target)
     }),
   )
-  const bothButtonsReachable = [true, true]
+  const sidebarButtonsReachable = [true, true, true]
   await expect.poll(barLayout).toMatchObject({ flipped: false, fits: true, cardFits: true })
-  await flip.click()
+  await flip()
   await expect.poll(barLayout).toMatchObject({ flipped: true, fits: true, cardFits: true })
-  await expect.poll(sidebarControls).toEqual(bothButtonsReachable)
+  await expect.poll(sidebarControls).toEqual(sidebarButtonsReachable)
   await screenshot('toolbar-flipped.png')
-  await flip.click()
+  await flip()
   await expect.poll(barLayout).toMatchObject({ flipped: false, fits: true, cardFits: true })
-  await flip.click()
+  await flip()
   await expect.poll(barLayout).toMatchObject({ flipped: true, fits: true, cardFits: true })
   const tabs = rail.locator('[data-zone-tabstrip="grp-sessions"]')
   await tabs.locator('[data-tree-tab="hermes-bots:pane"]').click()
   await expect.poll(barLayout).toMatchObject({ flipped: true, fits: true })
   await tabs.locator('[data-tree-tab="sessions"]').click()
   await expect(tabs.locator('[data-tree-tab="sessions"]')).toHaveAttribute('aria-selected', 'true')
-  await expect.poll(sidebarControls).toEqual(bothButtonsReachable)
-  await flip.click()
+  await expect.poll(sidebarControls).toEqual(sidebarButtonsReachable)
+  await flip()
   await expect.poll(barLayout).toMatchObject({ flipped: false, fits: true, cardFits: true })
 }
 
@@ -49,6 +53,7 @@ export async function verifySwapAndCron({ page, expect, sidebar, screenshot }) {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   const preview = sidebar.locator('[data-hcv-cron-sidebar]')
   const previewToggle = preview.getByRole('button', { name: 'Cron-задачи', exact: true })
+  await expect(previewToggle.locator('[data-hcv-cron-icon="right"]')).toHaveCSS('translate', '0px 1px')
   await previewToggle.click()
   const title = 'Проверка Cron в боковой панели'
   const previewJob = preview.getByRole('button', { name: title, exact: true })
@@ -70,6 +75,7 @@ export async function verifySwapAndCron({ page, expect, sidebar, screenshot }) {
   const list = cron.locator(':scope > [data-slot="sidebar-group-content"]')
   const motion = '[data-hcv-disclosure-motion]'
   await expect(heading).toHaveAttribute('aria-expanded', 'false')
+  await expect(heading.locator('.codicon-chevron-right')).toHaveCSS('translate', '0px 1px')
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Animation.enable')
   await cdp.send('Animation.setPlaybackRate', { playbackRate: .1 })
@@ -138,5 +144,5 @@ export async function verifySwapAndCron({ page, expect, sidebar, screenshot }) {
   await expect(menu).toHaveCount(0)
   await heading.click()
   await expect(list).toHaveCount(0)
-  console.log(JSON.stringify({ toolbarBothSides: true, sidebarControls: 2, cronBothModes: true, cronDisclosure: true }))
+  console.log(JSON.stringify({ toolbarBothSides: true, sidebarControls: 3, cronBothModes: true, cronDisclosure: true }))
 }

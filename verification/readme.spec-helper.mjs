@@ -1,5 +1,6 @@
 import path from 'node:path'
 import assets from '../source/visual-assets.json' with { type: 'json' }
+import { toggleSummary } from './view-menu.spec-helper.mjs'
 
 // Capture the real public module in an isolated profile with synthetic content.
 // No replacement styles or edited pixels: each image is a native UI state.
@@ -21,7 +22,7 @@ export async function captureReadme({ page, expect, projectChat, openThemeSettin
     await expect(consent).toHaveCount(0)
   }
   const summary = page.locator('[data-hcv-context-card]:visible')
-  if (!(await summary.count())) await page.locator('[data-hcv-context-toggle]').click()
+  if (await page.locator('[data-hcv-context-toggle]').getAttribute('aria-expanded') === 'false') await toggleSummary(page)
   await expect(summary).toBeVisible()
   // README screenshots must use the same artwork as the installed workspace.
   // Compare rendered masks, not only the names of icons in the source.

@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.15.148
+
+- Switch between **Sessions** and **Bots** from **View**. The chat has a smaller status bar and a continuous background. Task and file panel controls stay accessible when you resize the window or swap sides.
+- Keep your draft when you select a stopped local agent. The sidebar shows one loading state while the new profile opens. Activity follows the selected profile.
+- With the matching Hermes core components, hiding interim comments preserves conversation context. Subagents can resume after a model switch.
+- Automated checks now mute their own windows and notifications. Your sound settings stay unchanged.
+
+В меню «Вид» появились «Сеансы» и «Боты». Строка состояния стала компактнее, а фон чата теперь единый. Кнопки панелей задач и файлов остаются доступны при изменении размера окна и смене сторон.
+
+При выборе остановленного локального агента черновик сохраняется. Во время смены профиля список чатов показывает загрузку без промежуточного пустого экрана. «Активность» учитывает выбранный профиль.
+
+С обновлёнными компонентами ядра Hermes скрытие промежуточных комментариев сохраняет контекст диалога. Субагенты могут продолжить работу после смены модели. Тестовые окна и уведомления работают без звука, настройки пользователя сохраняются.
+
+[Install on Windows](README.md#install) · [Установка и обновление](README.ru.md#установка) · [SHA-256](downloads/SHA256SUMS.txt)
+
 ## v0.15.147
 
 - Pick a model and adjust its reasoning level or speed separately in the full composer. The GPT menu follows the connected account's catalog. Saved 900k chats keep the controls of their base model.

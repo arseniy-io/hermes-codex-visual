@@ -309,10 +309,12 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  atom as atom2,
   host as host7,
   TITLEBAR_AREAS as TITLEBAR_AREAS2,
   useI18n,
-  useTheme
+  useTheme,
+  useValue as useValue2
 } from "@hermes/plugin-sdk";
 
 // source/visual-assets.json
@@ -825,8 +827,8 @@ function committedFiber(element7) {
   if (fiber?.memoizedProps !== props) fiber = fiber?.alternate;
   return fiber?.memoizedProps === props ? fiber : null;
 }
-function nativeDraftWorkspaceAction(sidebar6) {
-  for (let node4 = committedFiber(sidebar6); node4; node4 = node4.return) {
+function nativeDraftWorkspaceAction(sidebar7) {
+  for (let node4 = committedFiber(sidebar7); node4; node4 = node4.return) {
     const props = node4.memoizedProps;
     if (typeof props?.onNewSessionInWorkspace === "function" && typeof props.onNewSessionSplit === "function") {
       return props.onNewSessionInWorkspace;
@@ -873,15 +875,15 @@ function readNativeList(tree) {
     for (let node4 = fiber.return; node4; node4 = node4.return) {
       const props = node4.memoizedProps;
       if (typeof node4.type !== "function" || props?.pinned !== false || typeof props.onEnterProject !== "function" || !Array.isArray(props.sessions) || !sectionActions.every((name) => typeof props[name] === "function")) continue;
-      let sidebar6 = node4.return;
-      while (sidebar6 && typeof sidebar6.memoizedProps?.onRetrySessions !== "function") sidebar6 = sidebar6.return;
+      let sidebar7 = node4.return;
+      while (sidebar7 && typeof sidebar7.memoizedProps?.onRetrySessions !== "function") sidebar7 = sidebar7.return;
       return {
         group: group2,
         fiber: node4,
         section: node4.type,
         props,
-        refresh: sidebar6?.memoizedProps.onRetrySessions,
-        manageCronJob: sidebar6?.memoizedProps.onManageCronJob
+        refresh: sidebar7?.memoizedProps.onRetrySessions,
+        manageCronJob: sidebar7?.memoizedProps.onManageCronJob
       };
     }
   }
@@ -1018,8 +1020,8 @@ function sessionRows(list) {
   for (const chat3 of chats) if (counts2.get(chat3.key) > 1) chat3.key = JSON.stringify([chat3.profile, chat3.id]);
   return chats;
 }
-function nativeProjectOrder(item) {
-  for (let fiber = committedFiber(item); fiber; fiber = fiber.return) {
+function nativeProjectOrder(item2) {
+  for (let fiber = committedFiber(item2); fiber; fiber = fiber.return) {
     const props = fiber.memoizedProps;
     if (typeof props?.onReorderProjects === "function") return props.onReorderProjects;
   }
@@ -1035,9 +1037,9 @@ function savedOrder(storage, key2) {
 }
 function applyRanks(items2, order) {
   const ranks = new Map(order.map((id2, index2) => [id2, index2]));
-  const ranked = items2.filter((item) => ranks.has(item.key)).sort((a, b) => ranks.get(a.key) - ranks.get(b.key));
+  const ranked = items2.filter((item2) => ranks.has(item2.key)).sort((a, b) => ranks.get(a.key) - ranks.get(b.key));
   let index = 0;
-  return items2.map((item) => ranks.has(item.key) ? ranked[index++] : item);
+  return items2.map((item2) => ranks.has(item2.key) ? ranked[index++] : item2);
 }
 function contains(rect, x, y) {
   return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
@@ -1062,12 +1064,12 @@ function attachSidebarOrder(content3, storage) {
     styled.delete(list);
   }
   function register(list, items2, key2, kind, nativeOrder) {
-    if (!list || items2.length === 0 || new Set(items2.map((item) => item.key)).size !== items2.length) return;
+    if (!list || items2.length === 0 || new Set(items2.map((item2) => item2.key)).size !== items2.length) return;
     const order = nativeOrder ? [] : savedOrder(storage, key2);
     const ranked = applyRanks(items2, order);
-    if (ranked.some((item, index) => item !== items2[index])) {
-      const itemRows = new Set(items2.flatMap((item) => item.rows));
-      const remaining = ranked.flatMap((item) => item.rows);
+    if (ranked.some((item2, index) => item2 !== items2[index])) {
+      const itemRows = new Set(items2.flatMap((item2) => item2.rows));
+      const remaining = ranked.flatMap((item2) => item2.rows);
       let index = 0;
       list.setAttribute(ordered, kind);
       const children = chatRows(list);
@@ -1086,11 +1088,11 @@ function attachSidebarOrder(content3, storage) {
         if (list) register(list, sessionRows(list), "sidebar-chat-order:" + JSON.stringify([...scope4, project2]), "chat");
       }
       const projectGroups = /* @__PURE__ */ new Map();
-      for (const { item, row: row6, name, id: id2 } of bindings.projects) {
+      for (const { item: item2, row: row6, name, id: id2 } of bindings.projects) {
         if (id2 === "__no_project__") continue;
-        const list = item.parentElement;
+        const list = item2.parentElement;
         if (!projectGroups.has(list)) projectGroups.set(list, []);
-        projectGroups.get(list).push({ key: id2, anchor: row6, button: name, rows: [item] });
+        projectGroups.get(list).push({ key: id2, anchor: row6, button: name, rows: [item2] });
       }
       for (const [list, items2] of projectGroups) {
         const positions = new Map([...list.children].map((row6, index) => [row6, index]));
@@ -1105,11 +1107,11 @@ function attachSidebarOrder(content3, storage) {
   function targetAt(x, y) {
     const entry = lists.get(drag.list);
     if (!entry || entry.key !== drag.key || JSON.stringify(scopeKey()) !== drag.scope || !drag.list.isConnected || drag.list.closest("[hidden], [inert], [data-pane-hidden]") || !contains(content3.getBoundingClientRect(), x, y) || !contains(drag.list.getBoundingClientRect(), x, y)) return null;
-    const from = entry.items.findIndex((item) => item.key === drag.item);
+    const from = entry.items.findIndex((item2) => item2.key === drag.item);
     if (from < 0) return null;
-    const geometry = entry.items.map((item) => ({
-      rect: item.anchor.getBoundingClientRect(),
-      bottom: item.rows.at(-1).getBoundingClientRect().bottom
+    const geometry = entry.items.map((item2) => ({
+      rect: item2.anchor.getBoundingClientRect(),
+      bottom: item2.rows.at(-1).getBoundingClientRect().bottom
     }));
     if (y < geometry[0].rect.top || y > geometry.at(-1).bottom) return null;
     const before = geometry.findIndex(({ rect: rect2, bottom: bottom2 }) => y <= (rect2.top + bottom2) / 2);
@@ -1205,7 +1207,7 @@ function attachSidebarOrder(content3, storage) {
     else window.addEventListener("pointerup", disarm, true);
   }
   function commit({ entry, from, index }) {
-    const keys = entry.items.map((item) => item.key);
+    const keys = entry.items.map((item2) => item2.key);
     const visible2 = new Set(keys);
     keys.splice(index, 0, keys.splice(from, 1)[0]);
     const previous = [.../* @__PURE__ */ new Set([...savedOrder(storage, entry.key), ...visible2])];
@@ -1249,17 +1251,17 @@ function attachSidebarOrder(content3, storage) {
     while (list && list !== content3 && !lists.has(list)) list = list.parentElement;
     const entry = lists.get(list);
     if (!entry || entry.items.length < 2) return;
-    const item = entry.items.find((item2) => project2 ? item2.anchor === project2 : item2.button === button6);
-    if (!item) return;
+    const item2 = entry.items.find((item3) => project2 ? item3.anchor === project2 : item3.button === button6);
+    if (!item2) return;
     if (project2) event.stopPropagation();
-    const rect = item.anchor.getBoundingClientRect();
-    const title = item.button.querySelector(".hover-marquee-inner")?.textContent || item.button.textContent;
+    const rect = item2.anchor.getBoundingClientRect();
+    const title = item2.button.querySelector(".hover-marquee-inner")?.textContent || item2.button.textContent;
     drag = {
       list,
-      item: item.key,
+      item: item2.key,
       key: entry.key,
       kind: entry.kind,
-      source: item.anchor,
+      source: item2.anchor,
       scope: JSON.stringify(scopeKey()),
       pointer: event.pointerId,
       x: event.clientX,
@@ -1868,9 +1870,9 @@ function projectMoreStyles(active3) {
 }
 
 // source/sidebar-session-state.js
-var atomValue = (atom8) => {
+var atomValue = (atom9) => {
   try {
-    return typeof atom8?.get === "function" ? atom8.get() : void 0;
+    return typeof atom9?.get === "function" ? atom9.get() : void 0;
   } catch {
     return void 0;
   }
@@ -1981,7 +1983,7 @@ function watchFocusedSession({ state, root, readFiber, schedule }) {
     state.focusedSessionOwner,
     state.connectionId,
     state.profile
-  ].filter((atom8) => typeof atom8?.listen === "function").map((atom8) => atom8.listen(schedule));
+  ].filter((atom9) => typeof atom9?.listen === "function").map((atom9) => atom9.listen(schedule));
   const watched = /* @__PURE__ */ new Map();
   const wanted = /* @__PURE__ */ new Set();
   return {
@@ -1991,13 +1993,13 @@ function watchFocusedSession({ state, root, readFiber, schedule }) {
       if (next) {
         const view = next.view;
         wanted.clear();
-        for (const atom8 of [view.$storedId, view.$runtimeId, view.$cwd, view.$messagesEmpty]) wanted.add(atom8);
+        for (const atom9 of [view.$storedId, view.$runtimeId, view.$cwd, view.$messagesEmpty]) wanted.add(atom9);
       }
-      for (const [atom8, stop] of watched) if (!wanted.has(atom8)) {
+      for (const [atom9, stop] of watched) if (!wanted.has(atom9)) {
         stop();
-        watched.delete(atom8);
+        watched.delete(atom9);
       }
-      for (const atom8 of wanted) if (!watched.has(atom8)) watched.set(atom8, atom8.listen(schedule));
+      for (const atom9 of wanted) if (!watched.has(atom9)) watched.set(atom9, atom9.listen(schedule));
       return next;
     },
     dispose() {
@@ -2135,7 +2137,7 @@ function disclosure(button6, native2, region, regionId, timing = sectionMotion) 
   };
   const initialExpanded = button6.getAttribute("aria-expanded");
   const initialControls = button6.getAttribute("aria-controls");
-  let pending = false;
+  let pending2 = false;
   let forwarding = false;
   let motion2;
   let marked4;
@@ -2199,7 +2201,7 @@ function disclosure(button6, native2, region, regionId, timing = sectionMotion) 
     const node4 = region();
     const reduced = media();
     if (!node4 || reduced) {
-      pending = !node4 && !reduced;
+      pending2 = !node4 && !reduced;
       if (!direct) toggleRegion();
       return;
     }
@@ -2223,8 +2225,8 @@ function disclosure(button6, native2, region, regionId, timing = sectionMotion) 
     sync() {
       const node4 = region();
       if (motion2 && motion2.node !== node4) cancel();
-      if (node4 && pending) {
-        pending = false;
+      if (node4 && pending2) {
+        pending2 = false;
         play(node4, true, null, 0);
       }
       if (marked4 !== node4) {
@@ -2348,7 +2350,7 @@ function projectPreview(content3, t) {
       cache = { key: key2, until: Date.now() + 3e4, result };
     }
     const projects2 = await cache.result;
-    return scopeMatches() ? projects2.find((item) => item.id === id2) : void 0;
+    return scopeMatches() ? projects2.find((item2) => item2.id === id2) : void 0;
   }
   async function show2(entry) {
     if (!alive || !entry.row.isConnected || hovered !== entry) return;
@@ -2542,23 +2544,23 @@ function attachProjects(content3, t, storage, projectRows) {
       syncSection(tree);
       const seen = /* @__PURE__ */ new Set();
       const projectLists = [];
-      for (const item of tree?.querySelectorAll(folderRows) || []) {
-        if (item.dataset.sessionsProject === noProjectId) continue;
-        const row6 = item.querySelector(':scope > [class~="group/workspace"]');
+      for (const item2 of tree?.querySelectorAll(folderRows) || []) {
+        if (item2.dataset.sessionsProject === noProjectId) continue;
+        const row6 = item2.querySelector(':scope > [class~="group/workspace"]');
         const link2 = row6?.querySelector(':scope > div > button:is([data-slot="row-button"], [data-slot="tooltip-trigger"]):not([data-row-actions])');
         const text7 = link2?.textContent.trim();
         if (!text7) continue;
         const toggle2 = row6.querySelector(":scope > div > button[data-row-actions]:has(> .codicon-chevron-right)");
-        const id2 = item.dataset.sessionsProject;
+        const id2 = item2.dataset.sessionsProject;
         const emptyKey = !toggle2 && id2 ? JSON.stringify(["emptyProjectOpen", host3.state.connectionId.get(), host3.state.profile.get(), id2]) : null;
-        seen.add(item);
-        let entry = rows2.get(item);
+        seen.add(item2);
+        let entry = rows2.get(item2);
         let restoreFocus = false;
         let previousOpen;
         if (entry && (entry.link !== link2 || entry.toggle !== toggle2 || entry.emptyKey !== emptyKey)) {
           restoreFocus = document.activeElement === entry.name;
           if (entry.toggle && !toggle2) previousOpen = entry.name.ariaExpanded === "true";
-          clearRow(item, entry);
+          clearRow(item2, entry);
           entry = void 0;
         }
         if (!entry) {
@@ -2574,21 +2576,21 @@ function attachProjects(content3, t, storage, projectRows) {
           row6.setAttribute("data-hcv-project-row", "");
           link2.setAttribute("data-hcv-native-project-action", "");
           toggle2?.setAttribute("data-hcv-native-project-action", "");
-          const region = empty ? () => empty.hidden ? null : empty : () => item.querySelector(":scope > div.grid:not([data-hcv-project-row])");
+          const region = empty ? () => empty.hidden ? null : empty : () => item2.querySelector(":scope > div.grid:not([data-hcv-project-row])");
           let action = toggle2;
           if (empty) {
             empty.hidden = !(previousOpen ?? storage.get(emptyKey, false) === true);
             empty.append(el("span"));
-            item.append(empty);
+            item2.append(empty);
             action = () => {
               empty.hidden = !empty.hidden;
               storage.set(emptyKey, !empty.hidden);
             };
           }
           const motion2 = action ? disclosure(name, action, region, `hcv-project-${encodeURIComponent(id2)}`) : null;
-          entry = { item, row: row6, name, link: link2, toggle: toggle2, id: id2, region, motion: motion2, status: status2, empty, emptyKey };
+          entry = { item: item2, row: row6, name, link: link2, toggle: toggle2, id: id2, region, motion: motion2, status: status2, empty, emptyKey };
           entry.detach = preview3.attach(entry);
-          rows2.set(item, entry);
+          rows2.set(item2, entry);
           if (restoreFocus && expandable) name.focus({ preventScroll: true });
         } else if (entry.name.textContent !== text7) entry.name.textContent = text7;
         const emptyLabel = entry.empty?.firstElementChild;
@@ -2832,13 +2834,13 @@ function sessionOwnerKey(owner, id2) {
   return JSON.stringify([owner.connectionId, owner.profile, id2]);
 }
 function createUncertainRpcRegistry() {
-  const pending = /* @__PURE__ */ new Map();
+  const pending2 = /* @__PURE__ */ new Map();
   return {
     mark(owner, id2, title) {
-      pending.set(sessionOwnerKey(owner, id2), title);
+      pending2.set(sessionOwnerKey(owner, id2), title);
     },
     get(owner, id2) {
-      return pending.get(sessionOwnerKey(owner, id2)) ?? null;
+      return pending2.get(sessionOwnerKey(owner, id2)) ?? null;
     }
   };
 }
@@ -2891,7 +2893,7 @@ function requestId() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 function createSessionRenamer(api, newRequestId = requestId) {
-  const pending = /* @__PURE__ */ new Map();
+  const pending2 = /* @__PURE__ */ new Map();
   const readFence = async (scope4, id2, path) => {
     const snapshot = await api({ ...scope4, path: `${path}/mutation-snapshot?${new URLSearchParams({ profile: scope4.profile })}` });
     if (snapshot?.exists === false) throw new MissingStoredSession("Session is not yet stored");
@@ -2902,7 +2904,7 @@ function createSessionRenamer(api, newRequestId = requestId) {
   };
   const unsettled = (owner, id2) => {
     const ownerKey = JSON.stringify([{ connectionId: owner.connectionId, profile: owner.profile }, id2]);
-    for (const key2 of pending.keys()) {
+    for (const key2 of pending2.keys()) {
       const parsed = JSON.parse(key2);
       if (JSON.stringify(parsed.slice(0, 2)) === ownerKey) return parsed[2];
     }
@@ -2913,7 +2915,7 @@ function createSessionRenamer(api, newRequestId = requestId) {
     const ownerKey = JSON.stringify([scope4, id2]);
     const key2 = JSON.stringify([scope4, id2, title]);
     const path = `/api/sessions/${encodeURIComponent(id2)}`;
-    let prepared = pending.get(key2);
+    let prepared = pending2.get(key2);
     if (!prepared && unsettled(owner, id2) !== null) throw new Error("Previous rename needs reconciliation");
     if (!prepared) {
       prepared = (async () => {
@@ -2927,13 +2929,13 @@ function createSessionRenamer(api, newRequestId = requestId) {
         }
         return { request_id: newRequestId(), ...current };
       })();
-      pending.set(key2, prepared);
+      pending2.set(key2, prepared);
     }
     let identity;
     try {
       identity = await prepared;
     } catch (error) {
-      pending.delete(key2);
+      pending2.delete(key2);
       throw error;
     }
     try {
@@ -2944,12 +2946,12 @@ function createSessionRenamer(api, newRequestId = requestId) {
         body: { title, ...identity, profile: scope4.profile }
       });
       if (!result?.ok) throw new Error("Title not saved");
-      for (const other of pending.keys()) {
-        if (JSON.stringify(JSON.parse(other).slice(0, 2)) === ownerKey) pending.delete(other);
+      for (const other of pending2.keys()) {
+        if (JSON.stringify(JSON.parse(other).slice(0, 2)) === ownerKey) pending2.delete(other);
       }
       return result;
     } catch (error) {
-      if (definiteRejection.test(String(error))) pending.delete(key2);
+      if (definiteRejection.test(String(error))) pending2.delete(key2);
       throw error;
     }
   };
@@ -2957,7 +2959,7 @@ function createSessionRenamer(api, newRequestId = requestId) {
   rename.recover = async (owner, id2, attemptedTitle) => {
     const scope4 = { connectionId: owner.connectionId, profile: owner.profile };
     const key2 = JSON.stringify([scope4, id2, attemptedTitle]);
-    const prepared = pending.get(key2);
+    const prepared = pending2.get(key2);
     if (prepared) {
       const identity = await prepared;
       if (!identity.request_id) throw new Error("Previous rename cannot be verified safely");
@@ -3046,15 +3048,15 @@ function attachChatPreview(content3) {
   card2.append(header3, folder);
   document.body.append(card2);
   const mouse = matchMedia("(any-hover: hover) and (any-pointer: fine)");
-  let pending;
+  let pending2;
   let timer;
   let open;
   let button6;
   let description;
   function close2() {
     clearTimeout(timer);
-    if (!open && !pending && card2.hidden) return;
-    pending = null;
+    if (!open && !pending2 && card2.hidden) return;
+    pending2 = null;
     open?.removeAttribute("data-hcv-chat-preview-open");
     document.body.removeAttribute("data-hcv-chat-preview-open");
     open = null;
@@ -3081,7 +3083,7 @@ function attachChatPreview(content3) {
     positionSidebarPreview(card2, rect);
   }
   async function show2(target) {
-    if (pending !== target || !target.isConnected || target.closest("[inert], [hidden]")) return;
+    if (pending2 !== target || !target.isConnected || target.closest("[inert], [hidden]")) return;
     if (target.querySelector('[data-row-actions] [aria-expanded="true"]')) return;
     const titleNode = target.querySelector(".hover-marquee-inner") ?? target;
     title.textContent = titleNode.textContent.trim();
@@ -3128,15 +3130,15 @@ function attachChatPreview(content3) {
     }
     const keyboard = event.type === "focusin";
     if (keyboard ? !event.target.matches(":focus-visible") : !mouse.matches || event.pointerType !== "mouse" || event.buttons) return;
-    if (target === pending) return;
+    if (target === pending2) return;
     close2();
-    pending = target;
+    pending2 = target;
     timer = setTimeout(() => {
       void show2(target);
     }, keyboard ? 0 : 350);
   }
   function leave(event) {
-    if (pending?.contains(event.target) && !pending.contains(event.relatedTarget)) close2();
+    if (pending2?.contains(event.target) && !pending2.contains(event.relatedTarget)) close2();
   }
   const onEscape = (event) => {
     if (event.key === "Escape") close2();
@@ -3153,7 +3155,7 @@ function attachChatPreview(content3) {
   const stopConnection = host4.state.connectionId.listen(close2);
   return {
     sync() {
-      if (pending && !pending.isConnected) close2();
+      if (pending2 && !pending2.isConnected) close2();
     },
     dispose() {
       close2();
@@ -3413,6 +3415,7 @@ function sidebarCronStyles(active3) {
   ${section2} button:is(:hover, :focus-visible) { color: var(--hcv-text); background: var(--hcv-hover); }
   ${section2} button:focus-visible { outline: 2px solid var(--hcv-focus); outline-offset: -2px; }
   ${section2} [data-hcv-cron-icon] { display: block; inline-size: 14px; block-size: 14px; flex: none; }
+  ${section2} > header [data-hcv-cron-icon="right"] { translate: 0 1px; }
   ${section2} [aria-expanded="true"] > [data-hcv-cron-icon] { rotate: 90deg; }
   ${section2} [data-hcv-cron-manage] { inline-size: 26px; padding: 0; justify-content: center; }
   ${section2} [data-hcv-cron-body] { display: grid; grid-template-rows: 0fr; opacity: 0; }
@@ -3465,7 +3468,7 @@ function sidebarCronNativeStyles(active3) {
   ${codexIconRules(`${heading} > .codicon-chevron-right, ${caret}`, "right")}
   ${codexIconRules(`${trailing} .codicon-zap`, "bolt")}
   ${codexIconRules(`${trailing} .codicon-watch`, "schedule")}
-  ${heading} > .codicon-chevron-right { opacity: 1; }
+  ${heading} > .codicon-chevron-right { opacity: 1; translate: 0 1px; }
   ${heading} > .codicon-chevron-right, ${caret} { rotate: 0deg; transform: none; transition: none; }
   ${heading}[aria-expanded="true"] > .codicon-chevron-right,
   ${row6} > button[aria-expanded="true"] > .codicon-chevron-right { opacity: 1; rotate: 90deg; }
@@ -3530,22 +3533,22 @@ function composerAwaitingInput(form, readFiber) {
   }
   return false;
 }
-function floatingOwnerMatches(host41, surface5) {
-  return host41?.dataset.composerOwner && host41.dataset.composerOwner === surface5.dataset.composerSurfaceId && host41.dataset.floatingComposerTarget === surface5.dataset.composerTarget;
+function floatingOwnerMatches(host42, surface5) {
+  return host42?.dataset.composerOwner && host42.dataset.composerOwner === surface5.dataset.composerSurfaceId && host42.dataset.floatingComposerTarget === surface5.dataset.composerTarget;
 }
 function surfaceForComposer(form) {
   if (!form?.matches(composerRoot)) return null;
   const attached = form.closest(composerChatSurface);
   if (attached) return attached;
-  const host41 = form.closest(floatingHost);
-  if (!host41) return null;
-  const matches = [...form.ownerDocument.querySelectorAll(composerChatSurface)].filter((surface5) => floatingOwnerMatches(host41, surface5));
+  const host42 = form.closest(floatingHost);
+  if (!host42) return null;
+  const matches = [...form.ownerDocument.querySelectorAll(composerChatSurface)].filter((surface5) => floatingOwnerMatches(host42, surface5));
   return matches.length === 1 ? matches[0] : null;
 }
 function composerForSurface(surface5) {
   const attached = surface5.querySelector(composerRoot);
   if (attached) return attached;
-  const matches = [...surface5.ownerDocument.querySelectorAll(floatingHost)].filter((host41) => floatingOwnerMatches(host41, surface5));
+  const matches = [...surface5.ownerDocument.querySelectorAll(floatingHost)].filter((host42) => floatingOwnerMatches(host42, surface5));
   return matches.length === 1 ? matches[0].querySelector(composerRoot) : null;
 }
 
@@ -3573,6 +3576,12 @@ var labels = {
     refresh: "\u041E\u0431\u043D\u043E\u0432\u0438\u0442\u044C",
     loading: "\u0417\u0430\u0433\u0440\u0443\u0436\u0430\u0435\u043C \u043F\u0440\u0435\u0434\u043B\u043E\u0436\u0435\u043D\u0438\u044F\u2026",
     loadError: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0432\u0435\u0440\u0438\u0442\u044C \u043E\u0447\u0435\u0440\u0435\u0434\u044C. \u041F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435.",
+    missing: "\u0427\u0442\u043E\u0431\u044B \u0432\u0438\u0434\u0435\u0442\u044C \u043F\u0440\u0435\u0434\u043B\u043E\u0436\u0435\u043D\u0438\u044F \u0438 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0438, \u0432\u043A\u043B\u044E\u0447\u0438\u0442\u0435 Hermes Codex Visual \u0434\u043B\u044F \u044D\u0442\u043E\u0433\u043E \u0430\u0433\u0435\u043D\u0442\u0430.",
+    activate: "\u0412\u043A\u043B\u044E\u0447\u0438\u0442\u044C \u043F\u043B\u0430\u0433\u0438\u043D \u0434\u043B\u044F \u0430\u0433\u0435\u043D\u0442\u0430",
+    activating: "\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u043C\u2026",
+    notInstalled: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0432\u043A\u043B\u044E\u0447\u0438\u0442\u044C \u043F\u043B\u0430\u0433\u0438\u043D. \u041F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 Hermes Codex Visual \u0443 \u044D\u0442\u043E\u0433\u043E \u0430\u0433\u0435\u043D\u0442\u0430.",
+    denied: "\u0412 \u044D\u0442\u043E\u043C \u043F\u0440\u043E\u0444\u0438\u043B\u0435 Hermes Codex Visual \u044F\u0432\u043D\u043E \u043E\u0442\u043A\u043B\u044E\u0447\u0451\u043D. \u0418\u0437\u043C\u0435\u043D\u0438\u0442\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u043F\u043B\u0430\u0433\u0438\u043D\u043E\u0432 \u0430\u0433\u0435\u043D\u0442\u0430 \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0443.",
+    alreadyEnabled: "\u041F\u043B\u0430\u0433\u0438\u043D \u0443\u0436\u0435 \u0432\u043A\u043B\u044E\u0447\u0451\u043D. \u041E\u0447\u0435\u0440\u0435\u0434\u044C \u0430\u0433\u0435\u043D\u0442\u0430 \u043F\u043E\u043A\u0430 \u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u043D\u0430. \u041F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0443 \u043F\u043E\u0437\u0436\u0435.",
     noItems: "\u041D\u0435\u0442 \u043F\u0440\u0435\u0434\u043B\u043E\u0436\u0435\u043D\u0438\u0439, \u043E\u0436\u0438\u0434\u0430\u044E\u0449\u0438\u0445 \u0440\u0435\u0448\u0435\u043D\u0438\u044F.",
     invalid: "\u041D\u0435\u043A\u043E\u0442\u043E\u0440\u044B\u0435 \u0437\u0430\u043F\u0438\u0441\u0438 \u043E\u0447\u0435\u0440\u0435\u0434\u0438 \u043D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0447\u0438\u0442\u0430\u0442\u044C.",
     skill: "\u0418\u0437\u043C\u0435\u043D\u0435\u043D\u0438\u0435 \u043D\u0430\u0432\u044B\u043A\u0430",
@@ -3670,6 +3679,12 @@ var labels = {
     refresh: "Refresh",
     loading: "Loading proposals\u2026",
     loadError: "Could not check the queue. Check the connection and try again.",
+    missing: "Activity requires the Hermes Codex Visual plugin in this profile.",
+    activate: "Enable plugin for this agent",
+    activating: "Enabling\u2026",
+    notInstalled: "Could not enable the plugin. Check the Hermes Codex Visual settings for this agent.",
+    denied: "Hermes Codex Visual is explicitly disabled for this profile. Check the agent plugin settings and retry.",
+    alreadyEnabled: "The plugin is already enabled. This agent\u2019s queue is unavailable. Try again later.",
     noItems: "No proposals are waiting for a decision.",
     invalid: "Some queue records could not be read.",
     skill: "Skill change",
@@ -3761,12 +3776,12 @@ var labels = {
   }
 };
 var words = () => document.documentElement.lang.toLowerCase().startsWith("ru") ? labels.ru : labels.en;
-var itemKey = (item) => `${item.kind}:${item.id}`;
-var proposalPath = (item) => `/activity/${item.kind}/${item.id}`;
+var itemKey = (item2) => `${item2.kind}:${item2.id}`;
+var proposalPath = (item2) => `/activity/${item2.kind}/${item2.id}`;
 var idValid = (value2) => typeof value2 === "string" && /^[0-9a-f]{8}$/.test(value2);
 var text = (value2) => typeof value2 === "string" ? value2 : "";
-function compactSkill(item) {
-  return item?.kind === "skills" && ["create", "files"].includes(item.skill_action);
+function compactSkill(item2) {
+  return item2?.kind === "skills" && ["create", "files"].includes(item2.skill_action);
 }
 function creationIssueLabel(issue, t) {
   if (issue?.code === "skill_description_too_long" && Number.isInteger(issue.length) && Number.isInteger(issue.limit))
@@ -3785,7 +3800,7 @@ function decisionErrorDetail(error) {
 }
 function relatedCreation(snapshot, detail) {
   if (!detail?.missing_skill) return [];
-  return (snapshot?.items || []).filter((item) => item.kind === "skills" && item.skill_action === "create" && item.names.length === 1 && item.names[0] === detail.missing_skill && item.id !== detail.id);
+  return (snapshot?.items || []).filter((item2) => item2.kind === "skills" && item2.skill_action === "create" && item2.names.length === 1 && item2.names[0] === detail.missing_skill && item2.id !== detail.id);
 }
 function activityItem(value2) {
   if (!value2 || !idValid(value2.id) || !["skills", "memory"].includes(value2.kind) || typeof value2.version !== "string" || !value2.version) return null;
@@ -3800,8 +3815,8 @@ function activityItem(value2) {
 function activitySnapshot(value2) {
   if (!value2 || value2.schema !== 1 || typeof value2.scope !== "string" || !value2.scope || !Array.isArray(value2.items) || !Number.isInteger(value2.invalid_count) || value2.invalid_count < 0) return null;
   const items2 = value2.items.map(activityItem);
-  if (items2.some((item) => !item) || new Set(items2.map(itemKey)).size !== items2.length) return null;
-  const validEvent = (item) => item && typeof item.id === "string" && ["review", "decision"].includes(item.category) && Array.isArray(item.kinds) && item.kinds.every((kind) => ["skills", "memory"].includes(kind)) && typeof item.name === "string" && (item.description === void 0 || typeof item.description === "string") && [
+  if (items2.some((item2) => !item2) || new Set(items2.map(itemKey)).size !== items2.length) return null;
+  const validEvent = (item2) => item2 && typeof item2.id === "string" && ["review", "decision"].includes(item2.category) && Array.isArray(item2.kinds) && item2.kinds.every((kind) => ["skills", "memory"].includes(kind)) && typeof item2.name === "string" && (item2.description === void 0 || typeof item2.description === "string") && [
     "running",
     "completed",
     "interrupted",
@@ -3811,7 +3826,7 @@ function activitySnapshot(value2) {
     "approved",
     "rejected",
     "not_applied"
-  ].includes(item.status);
+  ].includes(item2.status);
   const historyAvailable = value2.history_available === true && Array.isArray(value2.running) && Array.isArray(value2.recent) && value2.running.every(validEvent) && value2.recent.every(validEvent);
   return {
     ...value2,
@@ -3821,13 +3836,13 @@ function activitySnapshot(value2) {
     recent: historyAvailable ? value2.recent : []
   };
 }
-function activityDetail(value2, item, scope4) {
-  if (!value2 || value2.scope !== scope4 || value2.id !== item.id || value2.kind !== item.kind || value2.version !== item.version || typeof value2.signature !== "string" || !value2.signature || typeof value2.preview !== "string" || typeof value2.applicable !== "boolean" || !Array.isArray(value2.changes) || !value2.changes.every((change) => change && typeof change.name === "string" && typeof change.file === "string" && typeof change.action === "string" && Array.isArray(change.fragments) && (change.full_replacement === void 0 || typeof change.full_replacement === "boolean") && (change.fragments_unavailable === void 0 || typeof change.fragments_unavailable === "boolean") && change.fragments.every((fragment) => typeof fragment.before === "string" && typeof fragment.after === "string") && (change.before === null || typeof change.before === "string") && (change.after === null || typeof change.after === "string")) || !value2.explanation || !["pending", "ready", "error", "unavailable"].includes(value2.explanation.status) || typeof value2.explanation.text !== "string" || value2.missing_skill !== void 0 && typeof value2.missing_skill !== "string" || value2.proposed_files !== void 0 && (!Array.isArray(value2.proposed_files) || !value2.proposed_files.every((file) => file && typeof file.file === "string" && typeof file.heading === "string" && typeof file.content === "string"))) return null;
+function activityDetail(value2, item2, scope4) {
+  if (!value2 || value2.scope !== scope4 || value2.id !== item2.id || value2.kind !== item2.kind || value2.version !== item2.version || typeof value2.signature !== "string" || !value2.signature || typeof value2.preview !== "string" || typeof value2.applicable !== "boolean" || !Array.isArray(value2.changes) || !value2.changes.every((change) => change && typeof change.name === "string" && typeof change.file === "string" && typeof change.action === "string" && Array.isArray(change.fragments) && (change.full_replacement === void 0 || typeof change.full_replacement === "boolean") && (change.fragments_unavailable === void 0 || typeof change.fragments_unavailable === "boolean") && change.fragments.every((fragment) => typeof fragment.before === "string" && typeof fragment.after === "string") && (change.before === null || typeof change.before === "string") && (change.after === null || typeof change.after === "string")) || !value2.explanation || !["pending", "ready", "error", "unavailable"].includes(value2.explanation.status) || typeof value2.explanation.text !== "string" || value2.missing_skill !== void 0 && typeof value2.missing_skill !== "string" || value2.proposed_files !== void 0 && (!Array.isArray(value2.proposed_files) || !value2.proposed_files.every((file) => file && typeof file.file === "string" && typeof file.heading === "string" && typeof file.content === "string"))) return null;
   return {
     ...value2,
-    names: Array.isArray(value2.names) ? value2.names.filter((name) => typeof name === "string" && name) : item.names,
+    names: Array.isArray(value2.names) ? value2.names.filter((name) => typeof name === "string" && name) : item2.names,
     proposed_files: value2.proposed_files || [],
-    project: text(value2.project) || item.project || null
+    project: text(value2.project) || item2.project || null
   };
 }
 function dateLabel(value2) {
@@ -3839,17 +3854,17 @@ function dateLabel(value2) {
     { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }
   ).format(date) : words().unknownDate;
 }
-function nameLabel(item, t) {
-  return item.names.length ? item.names.join(", ") : t[item.kind === "skills" ? "skill" : "memory"];
+function nameLabel(item2, t) {
+  return item2.names.length ? item2.names.join(", ") : t[item2.kind === "skills" ? "skill" : "memory"];
 }
-function kindLabel(item, t) {
-  return item.kind !== "skills" ? t.memory : item.skill_action === "create" ? t.skillCreate : item.skill_action === "files" ? t.skillFiles : t.skill;
+function kindLabel(item2, t) {
+  return item2.kind !== "skills" ? t.memory : item2.skill_action === "create" ? t.skillCreate : item2.skill_action === "files" ? t.skillFiles : t.skill;
 }
-function projectLabel(item, t) {
-  return item.project ? t.projectName(item.project) : t.unknownProject;
+function projectLabel(item2, t) {
+  return item2.project ? t.projectName(item2.project) : t.unknownProject;
 }
-function originLabel(item, t) {
-  return item.origin === "background_review" ? t.auto : ["foreground", "refine_review"].includes(item.origin) ? t.manual : t.unknownOrigin;
+function originLabel(item2, t) {
+  return item2.origin === "background_review" ? t.auto : ["foreground", "refine_review"].includes(item2.origin) ? t.manual : t.unknownOrigin;
 }
 function hashKey(value2) {
   let hash = 2166136261;
@@ -3903,15 +3918,15 @@ function ActivityEvents({ items: items2, t, empty }) {
     rejected: t.decisionRejected,
     not_applied: t.notApplied
   };
-  return h4("ul", { "data-hcv-activity-list": "" }, items2.map((item) => h4(
+  return h4("ul", { "data-hcv-activity-list": "" }, items2.map((item2) => h4(
     "li",
     {
-      key: item.id,
-      "data-hcv-activity-item": item.id
+      key: item2.id,
+      "data-hcv-activity-item": item2.id
     },
-    h4("h3", null, item.category === "review" ? t.review : `${item.kinds.includes("skills") ? t.skill : t.memory}${item.name ? " \xB7 " + item.name : ""}`),
-    item.description && h4("p", { "data-hcv-activity-summary": "" }, readable(item.description)),
-    h4("p", { "data-hcv-activity-meta": "" }, `${status2[item.status]} \xB7 ${dateLabel(item.finished_at || item.started_at)}`)
+    h4("h3", null, item2.category === "review" ? t.review : `${item2.kinds.includes("skills") ? t.skill : t.memory}${item2.name ? " \xB7 " + item2.name : ""}`),
+    item2.description && h4("p", { "data-hcv-activity-summary": "" }, readable(item2.description)),
+    h4("p", { "data-hcv-activity-meta": "" }, `${status2[item2.status]} \xB7 ${dateLabel(item2.finished_at || item2.started_at)}`)
   )));
 }
 function ActivityDialog({ model, controller }) {
@@ -3923,15 +3938,16 @@ function ActivityDialog({ model, controller }) {
   const loading2 = state.busy === "detail";
   const mutating = ["approve", "reject"].includes(state.busy);
   const listReady = state.listStatus === "ready" && state.snapshot;
+  const unavailable = !state.snapshot && ["missing", "error"].includes(state.listStatus);
   const locked = selected2 && state.locked.includes(itemKey(selected2));
   const title = selected2 ? nameLabel(detail || selected2, t) : t[state.section];
   const snapshot = state.snapshot;
   const compact = compactSkill(selected2);
   const creation = selected2?.skill_action === "create";
   const creationMatches = compact ? [] : relatedCreation(snapshot, detail);
-  const linkedFiles = state.linkedFiles && snapshot?.items.find((item) => itemKey(item) === itemKey(state.linkedFiles) && item.version === state.linkedFiles.version);
-  const filteredItems = snapshot?.items.filter((item) => state.filter === "all" || item.kind === state.filter) || [];
-  const filteredEvents = (list) => list.filter((item) => state.filter === "all" || item.kinds.includes(state.filter));
+  const linkedFiles = state.linkedFiles && snapshot?.items.find((item2) => itemKey(item2) === itemKey(state.linkedFiles) && item2.version === state.linkedFiles.version);
+  const filteredItems = snapshot?.items.filter((item2) => state.filter === "all" || item2.kind === state.filter) || [];
+  const filteredEvents = (list) => list.filter((item2) => state.filter === "all" || item2.kinds.includes(state.filter));
   const explanation2 = detail?.explanation ?? (loading2 && selected2 && controller.savedExplanation(selected2));
   const unavailableFragments = detail?.changes.some((change) => change.fragments_unavailable);
   const unavailableMessage = !detail?.changes.length ? detail?.preview && detail.preview !== detail.reason ? t.summaryUnavailableFull : t.summaryUnavailableOnly : unavailableFragments ? t.summaryUnavailableFull : t.summaryUnavailable;
@@ -3974,6 +3990,7 @@ function ActivityDialog({ model, controller }) {
         "data-overlay-surface": "",
         blurBackdrop: false,
         "data-hcv-activity-compact": compact ? "" : void 0,
+        "data-hcv-activity-unavailable": unavailable ? "" : void 0,
         onCloseAutoFocus: (event) => {
           event.preventDefault();
           controller.returnFocus();
@@ -3987,7 +4004,7 @@ function ActivityDialog({ model, controller }) {
         h4(DialogDescription, null, !compact ? t.description : creation ? skillDescription : title)
       ),
       !compact && h4("div", { "data-hcv-activity-meta": "" }, `${t.profile}: ${state.profile}`),
-      !selected2 && h4(
+      !selected2 && !unavailable && h4(
         "div",
         { "data-hcv-activity-nav": "", role: "group", "aria-label": t.title },
         ["proposals", "now", "recent"].map((section2) => h4(Button, {
@@ -3998,7 +4015,7 @@ function ActivityDialog({ model, controller }) {
           onClick: () => controller.section(section2)
         }, t[section2]))
       ),
-      !selected2 && h4(
+      !selected2 && !unavailable && h4(
         "div",
         { "data-hcv-activity-filter": "", role: "group", "aria-label": t.filter },
         [["all", "all"], ["skills", "skills"], ["memory", "memories"]].map(([filter, label4]) => h4(Button, {
@@ -4009,7 +4026,7 @@ function ActivityDialog({ model, controller }) {
           onClick: () => controller.filter(filter)
         }, t[label4]))
       ),
-      !compact && h4(
+      !compact && !unavailable && h4(
         "div",
         { "data-hcv-activity-toolbar": "" },
         selected2 && h4(Button, { type: "button", variant: "text", disabled: mutating, onClick: controller.back }, t.back),
@@ -4110,11 +4127,25 @@ function ActivityDialog({ model, controller }) {
             h4("summary", null, t.preview),
             h4("pre", { "data-hcv-activity-preview": "", tabIndex: 0 }, detail.preview)
           )
-        ) : state.listStatus === "loading" ? h4("p", { role: "status" }, t.loading) : state.listStatus === "error" ? h4(
+        ) : state.listStatus === "loading" ? h4("p", { role: "status" }, t.loading) : unavailable ? h4(
           "div",
-          null,
-          h4("p", { role: "status" }, state.listError || t.loadError),
-          h4(Button, { type: "button", variant: "outline", disabled: Boolean(state.busy), onClick: () => controller.refresh(true) }, t.retry)
+          { "data-hcv-activity-problem": "" },
+          h4("p", { role: "status" }, state.listError || (state.listStatus === "missing" ? t[state.pluginNotice || "missing"] : t.loadError)),
+          h4(
+            "div",
+            { "data-hcv-activity-actions": "" },
+            state.listStatus === "missing" && controller.canEnable() && h4(Button, {
+              type: "button",
+              disabled: Boolean(state.busy),
+              onClick: controller.enablePlugin
+            }, state.busy === "activate" ? t.activating : t.activate),
+            h4(Button, {
+              type: "button",
+              variant: "outline",
+              disabled: Boolean(state.busy),
+              onClick: () => controller.refresh(true)
+            }, t.retry)
+          )
         ) : listReady && state.section !== "proposals" ? !snapshot.history_available ? h4("p", { role: "status" }, t.historyError) : h4(ActivityEvents, {
           items: filteredEvents(state.section === "now" ? snapshot.running : snapshot.recent),
           t,
@@ -4123,23 +4154,23 @@ function ActivityDialog({ model, controller }) {
           "div",
           null,
           state.snapshot.invalid_count > 0 && h4("p", { "data-hcv-activity-warning": "", role: "status" }, t.invalid),
-          !filteredItems.length ? state.snapshot.invalid_count === 0 ? h4("p", { role: "status" }, t.noItems) : null : h4("ul", { "data-hcv-activity-list": "" }, filteredItems.map((item) => h4(
+          !filteredItems.length ? state.snapshot.invalid_count === 0 ? h4("p", { role: "status" }, t.noItems) : null : h4("ul", { "data-hcv-activity-list": "" }, filteredItems.map((item2) => h4(
             "li",
-            { key: itemKey(item), "data-hcv-activity-item": itemKey(item) },
+            { key: itemKey(item2), "data-hcv-activity-item": itemKey(item2) },
             h4(
               "div",
               { "data-hcv-activity-item-title": "" },
-              item.skill_action === "create" ? [h4("h3", { key: "title" }, t.newSkillProposal), h4("span", { key: "name", "data-hcv-activity-meta": "" }, nameLabel(item, t))] : [h4("span", { key: "kind", "data-hcv-activity-kind": "" }, kindLabel(item, t)), h4("h3", { key: "name" }, nameLabel(item, t))]
+              item2.skill_action === "create" ? [h4("h3", { key: "title" }, t.newSkillProposal), h4("span", { key: "name", "data-hcv-activity-meta": "" }, nameLabel(item2, t))] : [h4("span", { key: "kind", "data-hcv-activity-kind": "" }, kindLabel(item2, t)), h4("h3", { key: "name" }, nameLabel(item2, t))]
             ),
-            h4("p", { "data-hcv-activity-project": "" }, projectLabel(item, t)),
-            item.skill_action !== "create" && h4("p", { "data-hcv-activity-meta": "" }, `${originLabel(item, t)} \xB7 ${dateLabel(item.created_at)}`),
-            item.summary && h4("p", { "data-hcv-activity-summary": "" }, item.skill_action === "create" ? item.summary : `${t.excerpt}: ${readable(item.summary)}`),
+            h4("p", { "data-hcv-activity-project": "" }, projectLabel(item2, t)),
+            item2.skill_action !== "create" && h4("p", { "data-hcv-activity-meta": "" }, `${originLabel(item2, t)} \xB7 ${dateLabel(item2.created_at)}`),
+            item2.summary && h4("p", { "data-hcv-activity-summary": "" }, item2.skill_action === "create" ? item2.summary : `${t.excerpt}: ${readable(item2.summary)}`),
             h4(Button, {
               type: "button",
               variant: "outline",
               disabled: Boolean(state.busy),
-              onClick: () => controller.inspect(item)
-            }, item.skill_action === "create" ? t.inspectCreate : t.inspect)
+              onClick: () => controller.inspect(item2)
+            }, item2.skill_action === "create" ? t.inspectCreate : t.inspect)
           )))
         )
       )
@@ -4165,11 +4196,11 @@ function registerActivityCenter(ctx, active3) {
     linkedFiles: null,
     showFull: false
   });
-  let disposed = false, epoch = 0, identity = "", socket = null, gatewayState = "";
+  let disposed = false, epoch = 0, identity = "", socket = null, gatewayState = "", wasEnabled = false;
   const busyScopes = /* @__PURE__ */ new Set();
   const networkBusy = () => busyScopes.has(identity);
   let pendingRefresh = null, button6 = null, buttonBadge = null;
-  let originFocus = null, scanQueued = false, summaryPoll = null, listPoll = null;
+  let originFocus = null, scanQueued = false, summaryPoll = null, listPoll = null, dialogEpoch = 0;
   let stopPush = null, pushLease = null;
   const locked = /* @__PURE__ */ new Set();
   const memorySeen = /* @__PURE__ */ new Map();
@@ -4191,8 +4222,58 @@ function registerActivityCenter(ctx, active3) {
       void refresh(false);
     },
     close() {
+      dialogEpoch++;
       stopSummaryPoll();
       write({ open: false, selected: null, detail: null, detailError: "" });
+    },
+    canEnable: () => !model.get().pluginNotice && host6.state.connectionId.get() === "local" && model.get().profile !== "default" && typeof window.hermesDesktop?.api === "function" && typeof window.hermesDesktop.getConnectionConfig === "function",
+    async enablePlugin() {
+      if (!enabled2() || scopeChanged() || !controller.canEnable() || networkBusy()) return;
+      const { open, listStatus, profile: profile2 } = model.get();
+      if (!open || listStatus !== "missing") return;
+      const token = epoch, route = identity, opened = dialogEpoch;
+      const sameDialog = () => current(token) && opened === dialogEpoch && model.get().open;
+      busyScopes.add(route);
+      write({ busy: "activate", listError: "" });
+      let activated = false;
+      try {
+        const desktop = window.hermesDesktop;
+        const scope4 = { connectionId: "local", profile: profile2, timeoutMs: 1e4 };
+        const key2 = "hermes-codex-visual";
+        const connection2 = await desktop.getConnectionConfig(profile2);
+        if (!sameDialog()) return;
+        if (connection2?.mode !== "local") {
+          write({ pluginNotice: "unsupported" });
+          return;
+        }
+        const config = await desktop.api({ ...scope4, path: "/api/config?include_defaults=false" });
+        if (!sameDialog()) return;
+        const record2 = (value2) => Boolean(value2 && typeof value2 === "object" && !Array.isArray(value2));
+        if (!record2(config) || config.plugins !== void 0 && !record2(config.plugins)) throw new Error("Invalid config");
+        const { enabled: enabled3 = [], disabled = [] } = config.plugins ?? {};
+        if (![enabled3, disabled].every((list) => Array.isArray(list) && list.every((name) => typeof name === "string"))) {
+          throw new Error("Invalid plugin lists");
+        }
+        if (disabled.includes(key2)) {
+          write({ pluginNotice: "denied" });
+          return;
+        }
+        if (!enabled3.includes(key2)) {
+          const response5 = await desktop.api({
+            ...scope4,
+            path: "/api/config?preserve_language=true",
+            method: "PUT",
+            body: { profile: profile2, config: { plugins: { enabled: [...enabled3, key2] } } }
+          });
+          if (!response5?.ok) throw new Error("Plugin not enabled");
+        }
+        if (sameDialog()) write({ pluginNotice: "alreadyEnabled" });
+        activated = true;
+      } catch {
+        if (sameDialog()) write({ listError: words().notInstalled });
+      } finally {
+        finishRequest(token, route, activated);
+      }
     },
     returnFocus() {
       const target = originFocus?.isConnected ? originFocus : button6;
@@ -4207,11 +4288,11 @@ function registerActivityCenter(ctx, active3) {
     section: (section2) => write({ section: section2, message: "" }),
     filter: (filter) => write({ filter, message: "" }),
     refresh: (explicit) => refresh(explicit),
-    savedExplanation(item) {
-      const saved = explanations.get(itemKey(item));
-      return saved?.version === item.version ? saved.explanation : null;
+    savedExplanation(item2) {
+      const saved = explanations.get(itemKey(item2));
+      return saved?.version === item2.version ? saved.explanation : null;
     },
-    inspect: (item, standalone = false) => inspect(item, false, standalone),
+    inspect: (item2, standalone = false) => inspect(item2, false, standalone),
     showFull: (showFull) => write({ showFull }),
     decide: (action) => decide(action),
     retryExplanation: () => retryExplanation()
@@ -4222,7 +4303,7 @@ function registerActivityCenter(ctx, active3) {
   }
   function syncListPoll(readStartedAt = null) {
     const interval = 1e4;
-    if (!canWatchActivity() || pushLease !== null && model.get().listStatus !== "error") {
+    if (!canWatchActivity() || model.get().listStatus === "missing" || pushLease !== null && model.get().listStatus !== "error") {
       if (listPoll !== null) clearTimeout(listPoll.timer);
       listPoll = null;
     } else if (listPoll === null || readStartedAt !== null && listPoll.deadline < readStartedAt + interval) {
@@ -4290,16 +4371,16 @@ function registerActivityCenter(ctx, active3) {
     pendingRefresh = null;
     if (enabled2() && (queued !== null || refreshAfter && stillCurrent)) void refresh(queued === true);
   }
-  function scheduleSummaryPoll(item) {
+  function scheduleSummaryPoll(item2) {
     stopSummaryPoll();
     if (!canWatchActivity()) return;
     summaryPoll = setTimeout(() => {
       summaryPoll = null;
       if (!canWatchActivity()) return;
       const state = model.get();
-      if (!state.open || itemKey(state.selected || {}) !== itemKey(item) || state.selected?.version !== item.version || state.detail?.explanation.status !== "pending") return;
-      if (networkBusy()) scheduleSummaryPoll(item);
-      else void inspect(item, true);
+      if (!state.open || itemKey(state.selected || {}) !== itemKey(item2) || state.selected?.version !== item2.version || state.detail?.explanation.status !== "pending") return;
+      if (networkBusy()) scheduleSummaryPoll(item2);
+      else void inspect(item2, true);
     }, 2e3);
   }
   function paintButton() {
@@ -4307,10 +4388,10 @@ function registerActivityCenter(ctx, active3) {
     const state = model.get(), t = words();
     const ready = state.listStatus === "ready" && state.snapshot && state.snapshot.invalid_count === 0;
     const count = ready ? state.snapshot.items.length : null;
-    buttonBadge.textContent = count === null ? "?" : String(count);
-    buttonBadge.hidden = count === 0 && state.snapshot.invalid_count === 0;
-    buttonBadge.dataset.hcvActivityUnknown = String(count === null || state.snapshot?.invalid_count > 0);
-    const unknownMessage = state.snapshot?.invalid_count > 0 ? t.invalid : t.unknown;
+    buttonBadge.textContent = count === null ? "" : String(count);
+    buttonBadge.hidden = !count;
+    buttonBadge.dataset.hcvActivityUnknown = String(count === null);
+    const unknownMessage = state.snapshot?.invalid_count > 0 ? t.invalid : state.listError || (state.listStatus === "missing" ? t[state.pluginNotice || "missing"] : t.unknown);
     button6.setAttribute("aria-label", count === null ? `${t.title}: ${unknownMessage}` : `${t.title}: ${t.attention.toLowerCase()} ${count}${state.snapshot.invalid_count ? ". " + t.invalid : ""}`);
     button6.title = count === null ? `${t.title}: ${unknownMessage}` : `${t.title} \xB7 ${count}`;
     button6.setAttribute("aria-expanded", String(state.open));
@@ -4348,14 +4429,14 @@ function registerActivityCenter(ctx, active3) {
   }
   function scopeChanged() {
     const nextIdentity = identityNow(), nextSocket = host6.getGateway(), nextGatewayState = host6.state.gateway.get();
-    if (nextIdentity === identity && nextSocket === socket && nextGatewayState === gatewayState && enabled2()) return false;
+    if (nextIdentity === identity && nextSocket === socket && nextGatewayState === gatewayState && wasEnabled === enabled2()) return false;
+    wasEnabled = enabled2();
     identity = nextIdentity;
     socket = nextSocket;
     gatewayState = nextGatewayState;
     epoch++;
     stopSummaryPoll();
     stopActivityPush();
-    syncListPoll();
     locked.clear();
     explanations.clear();
     pendingRefresh = null;
@@ -4363,6 +4444,7 @@ function registerActivityCenter(ctx, active3) {
       open: false,
       profile: host6.state.profile.get() || "default",
       snapshot: null,
+      pluginNotice: null,
       listStatus: gatewayState === "open" ? "loading" : "error",
       listError: gatewayState === "open" ? "" : words().disconnected,
       section: "proposals",
@@ -4374,6 +4456,7 @@ function registerActivityCenter(ctx, active3) {
       message: ""
     });
     syncActivityPush();
+    syncListPoll();
     scheduleMount();
     return true;
   }
@@ -4384,14 +4467,14 @@ function registerActivityCenter(ctx, active3) {
     if (!seen) {
       try {
         const stored = JSON.parse(localStorage.getItem(key2) || "null");
-        if (Array.isArray(stored)) seen = stored.filter((item) => typeof item === "string");
+        if (Array.isArray(stored)) seen = stored.filter((item2) => typeof item2 === "string");
       } catch {
       }
       seen ||= [];
     }
     const previous = new Set(seen);
-    const fresh = snapshot.items.filter((item) => !previous.has(`${itemKey(item)}:${item.version}`));
-    const next = [.../* @__PURE__ */ new Set([...seen, ...snapshot.items.map((item) => `${itemKey(item)}:${item.version}`)])].slice(-512);
+    const fresh = snapshot.items.filter((item2) => !previous.has(`${itemKey(item2)}:${item2.version}`));
+    const next = [.../* @__PURE__ */ new Set([...seen, ...snapshot.items.map((item2) => `${itemKey(item2)}:${item2.version}`)])].slice(-512);
     memorySeen.set(seenScope, next);
     try {
       localStorage.setItem(key2, JSON.stringify(next));
@@ -4427,7 +4510,8 @@ function registerActivityCenter(ctx, active3) {
       stopSummaryPoll();
       write({ selected: null, detail: null, detailError: "", message: "" });
     }
-    write({ busy: "list", listStatus: model.get().snapshot ? model.get().listStatus : "loading", listError: "" });
+    const before = model.get();
+    write({ busy: "list", listStatus: before.snapshot || before.listStatus === "missing" ? before.listStatus : "loading", listError: "" });
     const readStartedAt = performance.now();
     try {
       const response5 = await ctx.rest("/activity", { timeoutMs: 12e3 });
@@ -4440,26 +4524,29 @@ function registerActivityCenter(ctx, active3) {
         explanations.clear();
         write({ selected: null, detail: null, detailError: "", message: "" });
       }
-      const versions = new Map(snapshot.items.map((item) => [itemKey(item), item.version]));
+      const versions = new Map(snapshot.items.map((item2) => [itemKey(item2), item2.version]));
       for (const [key2, saved] of explanations) if (versions.get(key2) !== saved.version) explanations.delete(key2);
       if (explicit) locked.clear();
       const selected2 = model.get().selected;
-      const selectedNow = selected2 && snapshot.items.find((item) => itemKey(item) === itemKey(selected2));
+      const selectedNow = selected2 && snapshot.items.find((item2) => itemKey(item2) === itemKey(selected2));
       write({
         snapshot,
         listStatus: "ready",
         listError: "",
+        pluginNotice: null,
         ...selected2 && (!selectedNow || selectedNow.version !== selected2.version) ? { selected: null, detail: null, detailError: "", message: model.get().message || words().stale } : {}
       });
       syncActivityPush();
       syncListPoll(readStartedAt);
       announce(snapshot);
-    } catch {
+    } catch (error) {
       if (current(token)) {
+        const missing = /\b404\b.*(?:Plugin not found|not enabled in this profile)/i.test(String(error));
+        if (missing) stopActivityPush();
         write({
           snapshot: null,
-          listStatus: "error",
-          listError: words().loadError,
+          listStatus: missing ? "missing" : "error",
+          listError: missing ? "" : words().loadError,
           selected: null,
           detail: null,
           detailError: ""
@@ -4470,12 +4557,12 @@ function registerActivityCenter(ctx, active3) {
       finishRequest(token, route);
     }
   }
-  async function inspect(item, silent = false, standalone = false) {
+  async function inspect(item2, silent = false, standalone = false) {
     if (!enabled2()) return;
     scopeChanged();
     if (networkBusy()) return;
     const snapshot = model.get().snapshot;
-    const fresh = snapshot?.items.find((candidate2) => itemKey(candidate2) === itemKey(item) && candidate2.version === item.version);
+    const fresh = snapshot?.items.find((candidate2) => itemKey(candidate2) === itemKey(item2) && candidate2.version === item2.version);
     if (!fresh) return;
     const token = epoch, route = identity;
     busyScopes.add(route);
@@ -4525,27 +4612,27 @@ function registerActivityCenter(ctx, active3) {
     if (!enabled2()) return;
     scopeChanged();
     if (networkBusy()) return;
-    const state = model.get(), item = state.selected, detail = state.detail;
-    if (!item || !detail || !state.snapshot) return;
+    const state = model.get(), item2 = state.selected, detail = state.detail;
+    if (!item2 || !detail || !state.snapshot) return;
     const token = epoch, route = identity;
     busyScopes.add(route);
     write({ busy: "summary" });
     try {
-      const response5 = await ctx.rest(`${proposalPath(item)}/explanation`, {
+      const response5 = await ctx.rest(`${proposalPath(item2)}/explanation`, {
         method: "POST",
         timeoutMs: 12e3,
         body: { scope: state.snapshot.scope, version: detail.version, signature: detail.signature }
       });
       if (!current(token)) return;
-      if (itemKey(model.get().selected || {}) !== itemKey(item) || model.get().selected?.version !== item.version || model.get().snapshot?.scope !== state.snapshot.scope) return;
+      if (itemKey(model.get().selected || {}) !== itemKey(item2) || model.get().selected?.version !== item2.version || model.get().snapshot?.scope !== state.snapshot.scope) return;
       if (response5?.scope !== state.snapshot.scope || !response5.explanation || !["pending", "ready", "error", "unavailable"].includes(response5.explanation.status) || typeof response5.explanation.text !== "string") throw new Error("Invalid explanation");
       if (response5.explanation.status === "ready") {
-        explanations.set(itemKey(item), { version: item.version, explanation: response5.explanation });
+        explanations.set(itemKey(item2), { version: item2.version, explanation: response5.explanation });
       }
       write({ detail: { ...detail, explanation: response5.explanation } });
-      if (response5.explanation.status === "pending") scheduleSummaryPoll(item);
+      if (response5.explanation.status === "pending") scheduleSummaryPoll(item2);
     } catch {
-      if (current(token) && itemKey(model.get().selected || {}) === itemKey(item) && model.get().selected?.version === item.version)
+      if (current(token) && itemKey(model.get().selected || {}) === itemKey(item2) && model.get().selected?.version === item2.version)
         write({ detail: { ...detail, explanation: { status: "error", text: "" } } });
     } finally {
       finishRequest(token, route);
@@ -4555,14 +4642,14 @@ function registerActivityCenter(ctx, active3) {
     if (!enabled2() || !["approve", "reject"].includes(action)) return;
     scopeChanged();
     if (networkBusy()) return;
-    const state = model.get(), item = state.selected, detail = state.detail;
-    if (!state.snapshot || !item || !detail || locked.has(itemKey(item)) || !compactSkill(item) && detail.explanation.status === "pending" || action === "approve" && !detail.applicable) return;
+    const state = model.get(), item2 = state.selected, detail = state.detail;
+    if (!state.snapshot || !item2 || !detail || locked.has(itemKey(item2)) || !compactSkill(item2) && detail.explanation.status === "pending" || action === "approve" && !detail.applicable) return;
     const token = epoch, route = identity;
-    const key2 = itemKey(item);
+    const key2 = itemKey(item2);
     busyScopes.add(route);
     write({ busy: action, message: "" });
     try {
-      const response5 = await ctx.rest(`${proposalPath(item)}/${action}`, {
+      const response5 = await ctx.rest(`${proposalPath(item2)}/${action}`, {
         method: "POST",
         timeoutMs: 3e4,
         body: { scope: state.snapshot.scope, version: detail.version, signature: detail.signature }
@@ -4573,8 +4660,8 @@ function registerActivityCenter(ctx, active3) {
       explanations.delete(key2);
       const t = words();
       let message = action === "approve" ? t.approved : t.rejected;
-      if (action === "approve" && item.skill_action === "create") message = t.skillCreated(nameLabel(item, t));
-      if (action === "approve" && item.skill_action === "files") message = t.skillFilesApplied;
+      if (action === "approve" && item2.skill_action === "create") message = t.skillCreated(nameLabel(item2, t));
+      if (action === "approve" && item2.skill_action === "files") message = t.skillFilesApplied;
       write({ selected: null, detail: null, detailError: "", snapshot: {
         ...state.snapshot,
         items: state.snapshot.items.filter((candidate2) => itemKey(candidate2) !== key2)
@@ -4596,22 +4683,19 @@ function registerActivityCenter(ctx, active3) {
   }
   let previousBadgeState = model.get();
   const unsubscribe = model.listen((state) => {
-    const { open, listStatus, snapshot } = previousBadgeState;
+    const { open, listStatus, snapshot, listError, pluginNotice } = previousBadgeState;
     previousBadgeState = state;
-    if (state.open !== open || state.listStatus !== listStatus || state.snapshot?.invalid_count !== snapshot?.invalid_count || state.snapshot?.items.length !== snapshot?.items.length) paintButton();
+    if (state.open !== open || state.listStatus !== listStatus || state.listError !== listError || state.pluginNotice !== pluginNotice || state.snapshot?.invalid_count !== snapshot?.invalid_count || state.snapshot?.items.length !== snapshot?.items.length) paintButton();
   });
   ctx.addEventListener(window, sidebarHeaderEvent, scheduleMount);
   const theme2 = new MutationObserver(() => {
-    scopeChanged();
+    const changed = scopeChanged();
     scheduleMount();
-    syncActivityPush();
-    syncListPoll();
-    if (enabled2()) void refresh(false);
+    if (changed && enabled2()) void refresh(false);
   });
   theme2.observe(root, { attributes: true, attributeFilter: ["data-hermes-codex-visual", "data-hermes-theme", "lang"] });
   const scopeSubscriptions = [host6.state.connectionId, host6.state.profile, host6.state.gateway].filter(Boolean).map((value2) => value2.listen(() => {
-    scopeChanged();
-    if (enabled2()) void refresh(false);
+    if (scopeChanged() && enabled2()) void refresh(false);
   }));
   const stopWindowState = window.hermesDesktop?.onWindowStateChanged?.((state) => {
     if (typeof state?.isMinimized !== "boolean" && typeof state?.isVisible !== "boolean") return;
@@ -4659,15 +4743,18 @@ function activityButtonStyles(active3) {
     ${active3} [data-hcv-activity-button]:focus-visible { outline: 2px solid var(--hcv-focus); outline-offset: -2px; }
     ${active3} [data-hcv-activity-glyph] { inline-size: 18px; block-size: 18px; background: currentColor; mask: ${codexMask("bolt")} center / contain no-repeat; }
     ${active3} [data-hcv-activity-count] { position: absolute; inset-block-start: -2px; inset-inline-end: -3px; min-inline-size: 15px; block-size: 15px; padding-inline: 3px; border-radius: 8px; background: var(--hcv-action); color: var(--hcv-ink); font: 600 10px/15px var(--hcv-ui-font); text-align: center; }
-    ${active3} [data-hcv-activity-count][data-hcv-activity-unknown="true"] { background: var(--hcv-hover); color: var(--hcv-text); }
     ${active3} [data-hcv-activity-count][hidden] { display: none; }
   `;
 }
 function activityStyles(active3) {
-  const dialog3 = `${active3} [data-hcv-activity]`;
+  const dialog3 = `${active3} [data-slot="dialog-content"][data-hcv-activity]`;
   return `
-    ${dialog3} { inline-size: min(760px, calc(100vw - 32px)); max-inline-size: none; max-block-size: calc(100dvh - 48px); display: flex; flex-direction: column; gap: 12px; overflow: hidden; border-radius: 16px; background: var(--hcv-menu); color: var(--hcv-text); font-family: var(--hcv-ui-font); }
-    ${dialog3}[data-hcv-activity-compact] { inline-size: min(560px, calc(100vw - 32px)); }
+    ${dialog3} { inline-size: min(760px, calc(100vw - 32px)); max-inline-size: none; max-block-size: calc(100dvh - 48px); display: flex; flex-direction: column; gap: 12px; padding: 0; overflow: hidden; border-radius: 16px; box-shadow: none; background: var(--hcv-menu); color: var(--hcv-text); font-family: var(--hcv-ui-font); }
+    ${active3} body:has(> [data-hcv-activity]) [data-slot="aui_intro"] { visibility: hidden; }
+    ${dialog3} > div:first-child { padding: clamp(16px, 3vw, 24px); }
+    ${dialog3}:is([data-hcv-activity-compact], [data-hcv-activity-unavailable]) { inline-size: min(560px, calc(100vw - 32px)); }
+    ${dialog3} [data-hcv-activity-problem] { display: grid; gap: 16px; }
+    ${dialog3} [data-hcv-activity-problem] p { margin: 0; }
     ${dialog3} [data-hcv-activity-compact-footer] { display: grid; gap: 4px; padding-block-start: 8px; border-block-start: 1px solid var(--hcv-stroke); }
     ${dialog3} [data-hcv-activity-compact-footer] ul { padding-inline-start: 18px; }
     ${dialog3} [data-hcv-activity-compact-footer] [data-slot="button"] { font-size: 12px; color: var(--hcv-muted); }
@@ -4721,6 +4808,16 @@ var flatSelector = '[data-sessions-mode="flat"]:has(button > .codicon-list-filte
 var newChatSelector = `${sideSelector} button:has(> [data-tour="sidebar-nav-new-session"])`;
 var selectedTerminal = '[data-tree-tab="terminal"][aria-selected="true"]';
 var toolbarOffsetEvent = "hcv:toolbar-offset";
+var viewProjectActions = atom2([]);
+var viewTools = [
+  ["layout"],
+  ["comment-discussion", "view.toggleHud", "mod+shift+h"],
+  ["arrow-swap", "view.flipPanes", "mod+\\"]
+].map(([glyph3, action, shortcut]) => ({
+  layout: glyph3 === "layout",
+  selector: `[data-titlebar-cluster] > button[data-size="icon-titlebar"]:has(.codicon-${glyph3})[aria-label]`,
+  shortcut: action && windowMenuShortcut(action, shortcut)
+}));
 var russianPlurals = new Intl.PluralRules("ru");
 var sidebarCopy = {
   en: {
@@ -4816,6 +4913,11 @@ function WindowMenus({ menus: menus3, label: label4 }) {
   const triggers = useRef(/* @__PURE__ */ new Map());
   const menuOpen = current !== null;
   useLayoutEffect2(() => {
+    const root = document.documentElement;
+    root.setAttribute("data-hcv-view-menu", "");
+    return () => root.removeAttribute("data-hcv-view-menu");
+  }, []);
+  useLayoutEffect2(() => {
     if (!menuOpen) return;
     const root = document.documentElement;
     root.setAttribute("data-hcv-window-menu-open", "");
@@ -4857,7 +4959,7 @@ function WindowMenus({ menus: menus3, label: label4 }) {
           if (node4) triggers.current.set(id2, node4);
           else triggers.current.delete(id2);
         },
-        "data-hcv-menu-button": "",
+        "data-hcv-menu-button": id2,
         onPointerEnter: (event) => {
           if (event.pointerType === "mouse" && !event.buttons && openMenu2.current && openMenu2.current !== id2) show2(id2);
         },
@@ -4878,26 +4980,86 @@ function WindowMenus({ menus: menus3, label: label4 }) {
         onInteractOutside: (event) => {
           if (event.target.closest?.("[data-hcv-menu-button]")) event.preventDefault();
         }
-      }, items2.map(([title, run, disabled, shortcut], position2) => title === null ? h5(DropdownMenuSeparator, { key: position2 }) : h5(
-        DropdownMenuItem,
-        {
-          key: title,
-          textValue: title,
-          disabled: typeof disabled === "function" ? disabled() : disabled,
-          onSelect: () => setTimeout(run, 0)
-        },
-        h5("span", { "data-hcv-window-menu-label": "" }, title),
-        shortcut && h5("span", { "data-hcv-window-menu-shortcut": "", "aria-hidden": true }, shortcut())
-      )))
+      }, id2 === "view" ? h5(ViewMenuItems, { items: items2 }) : menuRows(items2))
     );
   }));
+}
+function menuRows(items2) {
+  return items2.map(([title, run, disabled, shortcut, options], position2) => title === null ? h5(DropdownMenuSeparator, { key: position2 }) : h5(
+    DropdownMenuItem,
+    {
+      key: title,
+      textValue: title,
+      ...options,
+      disabled: typeof disabled === "function" ? disabled() : disabled,
+      onSelect: () => setTimeout(run, 0)
+    },
+    options?.["aria-checked"] && icon("check"),
+    h5("span", { "data-hcv-window-menu-label": "" }, title),
+    shortcut && h5("span", { "data-hcv-window-menu-shortcut": "", "aria-hidden": true }, shortcut())
+  ));
+}
+var rightToolbar = '[data-titlebar-cluster="right"]';
+var paneButton = '[data-tour="right-pane-toggle"]';
+var summaryButton = "[data-hcv-context-toggle]";
+function ViewMenuItems({ items: items2 }) {
+  const actions = useValue2(viewProjectActions);
+  const [, refresh] = useState(0);
+  useLayoutEffect2(() => {
+    const toolbar3 = document.querySelector(rightToolbar);
+    if (!toolbar3) return;
+    const observer = new MutationObserver(() => refresh((value2) => value2 + 1));
+    observer.observe(toolbar3, { childList: true });
+    for (const control4 of toolbar3.querySelectorAll(`${paneButton}, ${summaryButton}, [data-hcv-right-mirror]`)) {
+      observer.observe(control4, { attributeFilter: ["aria-expanded", "aria-label", "data-hcv-right-open"] });
+    }
+    return () => observer.disconnect();
+  });
+  return menuRows(items2(actions));
 }
 function windowMenuShortcut(action, fallback) {
   return () => keybindLabel(action, fallback, "+");
 }
+function viewCommands(text7, titlebar2, actions) {
+  const rows2 = [];
+  for (const { selector, shortcut, layout } of viewTools) {
+    const button6 = document.querySelector(selector);
+    if (!button6) continue;
+    let reset;
+    const options = layout ? {
+      title: titlebar2?.layoutEditorTitle?.(/Mac/.test(navigator.platform) ? "\u2318" : "Ctrl"),
+      onClickCapture: ({ ctrlKey, metaKey }) => {
+        if (ctrlKey || metaKey) reset = new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey, metaKey });
+      }
+    } : void 0;
+    const select = () => {
+      const current = button6.isConnected && button6.matches(selector) ? button6 : document.querySelector(selector);
+      if (!current || current.disabled) return;
+      if (reset) current.dispatchEvent(reset);
+      else current.click();
+    };
+    rows2.push([button6.getAttribute("aria-label"), select, button6.disabled, shortcut, options]);
+  }
+  const findRight = () => visibleControl(paneButton, document.querySelector(rightToolbar) || document);
+  const right = findRight();
+  const mirror = right?.closest("[data-hcv-right-mirror]");
+  const rightOpen = mirror ? mirror.hasAttribute("data-hcv-right-open") : Boolean(titlebar2?.hideRightSidebar && right?.getAttribute("aria-label")?.startsWith(titlebar2.hideRightSidebar));
+  const summary3 = document.querySelector(summaryButton);
+  if (rows2.length) rows2.push([null]);
+  const check2 = (value2) => ({ role: "menuitemcheckbox", "aria-checked": value2 });
+  rows2.push(
+    [text7.right, () => findRight()?.click(), !right, windowMenuShortcut("view.toggleRightSidebar", "mod+j"), check2(rightOpen)],
+    [text7.summary, () => document.querySelector(summaryButton)?.click(), !summary3, null, check2(summary3?.getAttribute("aria-expanded") === "true")]
+  );
+  if (actions.length) {
+    rows2.push([null]);
+    for (const action of actions) rows2.push([action.label, action.run, false, null, { key: "project:" + action.id, title: action.label }]);
+  }
+  return rows2;
+}
 function WindowChrome({ themeName: themeName2, recentRows, projectRows, sessionTabs }) {
   const selected2 = useTheme().themeName === themeName2;
-  const { locale: locale3 } = useI18n();
+  const { locale: locale3, t } = useI18n();
   const [historyState, setHistoryState] = useState({ back: false, forward: false });
   const [singleTab, setSingleTab] = useState(null);
   useEffect(() => sessionTabs?.single.subscribe(setSingleTab), [sessionTabs]);
@@ -4928,6 +5090,7 @@ function WindowChrome({ themeName: themeName2, recentRows, projectRows, sessionT
     bots: "\u0411\u043E\u0442\u044B",
     grouping: "\u0413\u0440\u0443\u043F\u043F\u0438\u0440\u043E\u0432\u043A\u0430 \u043F\u0440\u043E\u0435\u043A\u0442\u043E\u0432 \u0438 \u0447\u0430\u0442\u043E\u0432",
     right: "\u041F\u0440\u0430\u0432\u0430\u044F \u043F\u0430\u043D\u0435\u043B\u044C",
+    summary: "\u0421\u0432\u043E\u0434\u043A\u0430",
     singleTab: singleTab ? "\u0421\u043A\u0440\u044B\u0442\u044C \u043E\u0434\u043D\u0443 \u0432\u043A\u043B\u0430\u0434\u043A\u0443" : "\u041F\u043E\u043A\u0430\u0437\u0430\u0442\u044C \u043E\u0434\u043D\u0443 \u0432\u043A\u043B\u0430\u0434\u043A\u0443",
     help: "\u0421\u043F\u0440\u0430\u0432\u043A\u0430",
     about: "\u041E \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0435",
@@ -4948,6 +5111,7 @@ function WindowChrome({ themeName: themeName2, recentRows, projectRows, sessionT
     bots: "Bots",
     grouping: "Group projects and chats",
     right: "Right sidebar",
+    summary: "Summary",
     singleTab: singleTab ? "Hide single tab" : "Show single tab",
     help: "Help",
     about: "About",
@@ -4967,13 +5131,14 @@ function WindowChrome({ themeName: themeName2, recentRows, projectRows, sessionT
       [null],
       [text7.selectAll, () => edit("selectAll")]
     ]],
-    ["view", text7.view, [
+    ["view", text7.view, (projectActions) => [
       [text7.sessions, () => host7.revealPane("sessions")],
       [text7.bots, () => host7.revealPane("hermes-bots:pane")],
       [null],
       [text7.grouping, openGrouping, () => !visibleControl(filterSelector)],
       ...singleTab === null ? [] : [[text7.singleTab, sessionTabs.toggleSingle]],
-      [text7.right, () => visibleControl('[data-tour="right-pane-toggle"]')?.click(), false, windowMenuShortcut("view.toggleRightSidebar", "mod+j")]
+      [null],
+      ...viewCommands(text7, t?.titlebar, projectActions)
     ]],
     ["help", text7.help, [[text7.about, () => host7.navigate("/settings?tab=about")]]]
   ];
@@ -5584,9 +5749,13 @@ function registerSidebar(ctx, active3, recentRows, projectRows, sessionTabs) {
     const property = "--hcv-sidebar-right-offset";
     const style = document.documentElement.style;
     const offset = value2 > 0 ? `${value2}px` : "";
-    if (style.getPropertyValue(property) === offset) return;
+    const previous = style.getPropertyValue(property);
+    if (previous === offset) return;
     if (offset) style.setProperty(property, offset);
     else style.removeProperty(property);
+    if (Boolean(previous) !== Boolean(offset)) {
+      window.dispatchEvent(new CustomEvent("hermes:titlebar-chrome-changed"));
+    }
     window.dispatchEvent(new Event(toolbarOffsetEvent));
   };
   const sync = () => {
@@ -5596,25 +5765,25 @@ function registerSidebar(ctx, active3, recentRows, projectRows, sessionTabs) {
       activityFrame = 0;
     }
     const enabled2 = contrast.matches && document.documentElement.matches(active3);
-    const sidebar6 = enabled2 ? [...document.querySelectorAll(`${sideSelector} > [data-slot="sidebar-content"]`)].find(
+    const sidebar7 = enabled2 ? [...document.querySelectorAll(`${sideSelector} > [data-slot="sidebar-content"]`)].find(
       (node4) => !node4.closest("[data-pane-hidden], [hidden]") && node4.getClientRects().length
     ) : null;
-    if (projectContent !== sidebar6) {
+    if (projectContent !== sidebar7) {
       projectLabels.disconnect();
       projects2?.dispose();
       chatPreview?.dispose();
       cron?.dispose();
-      projectContent = sidebar6;
-      if (sidebar6) projectLabels.observe(sidebar6, { characterData: true, subtree: true });
-      projects2 = sidebar6 ? attachProjects(sidebar6, ctx.i18n.t, ctx.storage, projectRows) : void 0;
-      chatPreview = sidebar6 ? attachChatPreview(sidebar6) : void 0;
-      cron = sidebar6 ? attachSidebarCron(sidebar6, ctx.storage) : void 0;
+      projectContent = sidebar7;
+      if (sidebar7) projectLabels.observe(sidebar7, { characterData: true, subtree: true });
+      projects2 = sidebar7 ? attachProjects(sidebar7, ctx.i18n.t, ctx.storage, projectRows) : void 0;
+      chatPreview = sidebar7 ? attachChatPreview(sidebar7) : void 0;
+      cron = sidebar7 ? attachSidebarCron(sidebar7, ctx.storage) : void 0;
     }
-    syncFills(sidebar6);
+    syncFills(sidebar7);
     projects2?.sync();
     chatPreview?.sync();
     cron?.sync();
-    const content3 = wide.matches ? sidebar6 : null;
+    const content3 = wide.matches ? sidebar7 : null;
     const group2 = enabled2 && wide.matches ? content3?.closest("[data-tree-group]") ?? document.querySelector('[data-tree-tab="sessions"]')?.closest("[data-tree-group]") ?? document.querySelector('[data-tree-group="grp-sessions"][data-window-top]:not([data-pane-host])') : null;
     const workspace = group2 && document.querySelector('[data-tree-group="grp-main"][data-window-top]');
     const track = group2?.matches('[data-tree-group="grp-sessions"]:not([data-pane-host])') ? group2.parentElement : null;
@@ -5658,7 +5827,7 @@ function registerSidebar(ctx, active3, recentRows, projectRows, sessionTabs) {
     if (compatible && !header3) header3 = attachSidebarHeader(group2, ctx.i18n.t);
     header3?.sync(content3);
     if (header3 && content3 && !mounted) mounted = attachSidebar(content3, group2, recentRows, ctx.i18n.t, header3);
-    const flat2 = sidebar6?.querySelector(flatSelector);
+    const flat2 = sidebar7?.querySelector(flatSelector);
     mounted?.sync(flat2);
     flatList.sync(flat2);
   };
@@ -5757,6 +5926,13 @@ function registerWorkspaceChrome(ctx, themeName2, sessionTabs) {
   }
   const shell = `${active3}[data-hcv-window-chrome]`;
   const workspace = '[data-tree-group="grp-main"][data-window-top]:not([data-pane-host])';
+  const routines = '[data-tree-tab="hermes-bots:routines"]';
+  const routineStrip = `[data-zone-tabstrip] > [role="tablist"] > ${routines}[aria-selected="true"]`;
+  const toolGroup = '[data-tree-group][data-window-top]:not([data-hcv-sidebar-shell], [data-tree-group="grp-main"])';
+  const schedule = `${toolGroup}:has(> [data-panel-header] > ${routineStrip})`;
+  const filePanel = 'aside[class~="before:pointer-events-none"][class~="pt-(--titlebar-height)"]';
+  const files = `${toolGroup}:has(> [data-zone-body] > div > div:not([data-pane-hidden]) > div > ${filePanel})`;
+  const dock2 = `:is(${schedule}, ${files})`;
   const side = `${shell} [data-hcv-sidebar-shell]`;
   const sidebarTrack = `${active3} [data-tree-split].flex-row > div[data-hcv-sidebar-track][style*="min-width: 237px"]`;
   const sidebarStrip = `${active3} :is([data-hcv-sidebar-shell] > [data-panel-header] [data-zone-tabstrip], [data-zone-tabstrip="grp-sessions"])`;
@@ -5777,7 +5953,7 @@ function registerWorkspaceChrome(ctx, themeName2, sessionTabs) {
   const windowBar = `${shell} [data-hcv-window-menu]`;
   const windowButton = `${windowBar} [data-hcv-menu-button]`;
   const windowPopup = `${shell} [data-slot="dropdown-menu-content"][data-hcv-window-menu-content]`;
-  const windowItem = `${windowPopup} > [role="menuitem"]`;
+  const windowItem = `${windowPopup} > :is([role="menuitem"], [role="menuitemcheckbox"])`;
   const recentRows = createRecentRows();
   const projectRows = createProjectRows();
   const stylesheet = element3("style", { "data-hcv-chrome-styles": "" });
@@ -5812,16 +5988,54 @@ function registerWorkspaceChrome(ctx, themeName2, sessionTabs) {
   @media (prefers-reduced-motion: no-preference) {
     ${sidebarRow} ${rowMore} { transition: opacity 120ms var(--hcv-ease), color 120ms var(--hcv-ease), background-color 120ms var(--hcv-ease); }
   }
+  /* The narrow native layout also needs a shrinking tab and an empty state
+     that can wrap within the splitter's minimum width. */
+  ${active3} ${schedule} {
+    & ${routineStrip}:only-child {
+      flex: 1 1 0;
+      min-inline-size: 0;
+      min-block-size: 0;
+      max-block-size: 100%;
+    }
+    & [data-zone-body] .px-3.pt-3:empty { padding: 0; }
+    & [data-zone-body] .pt-3.pb-2:has(> [data-bot-face]) {
+      padding-block: 6px 10px;
+      padding-inline: min(12px, 5%);
+      column-gap: min(8px, 4%);
+    }
+    /* The active tab already names the schedule. Keep the bot and its action. */
+    & [data-bot-face] + div > .tracking-wider.uppercase { display: none; }
+    & [data-zone-body] .grid.text-center {
+      container-type: inline-size;
+      grid-template-columns: minmax(0, 1fr);
+      min-block-size: 0;
+      padding: 8px clamp(6px, 50% - 60px, 16px);
+      overflow-wrap: anywhere;
+      text-wrap: balance;
+      overflow-y: auto;
+    }
+    & [data-zone-body] .grid.text-center > div { max-inline-size: 100%; }
+    & [data-zone-body] .grid.text-center p.text-sm { font-size: clamp(12px, 10cqi, 14px); }
+    & [data-zone-body] .grid.text-center p.text-xs { color: var(--hcv-muted); }
+    @container (width < 140px) {
+      & [data-zone-body] .grid.text-center > div { gap: 6px; }
+      & [data-zone-body] .grid.text-center p.text-xs { line-height: 16px; }
+    }
+    & [data-zone-body] .grid.text-center button {
+      min-block-size: 30px;
+      padding-inline: 12px;
+      border-radius: 999px;
+    }
+  }
 }
 @media (forced-colors: none) and (min-width: 800px) and (min-height: 480px) {
   ${shell} [data-contrib-shell] { background-color: var(--hcv-sidebar); }
   ${shell} [data-tree-split="spl-root"] { padding-block-start: var(--hcv-window-menu-height); }
-  ${shell} ${workspace} {
+  ${shell} ${workspace}, ${shell} ${dock2} {
     background-color: var(--hcv-chat);
-    border-start-start-radius: 12px;
-    border-end-start-radius: 12px;
+    border-radius: 12px;
   }
-  ${shell} ${workspace}::after {
+  ${shell} ${workspace}::after, ${shell} ${dock2}::after {
     content: "";
     position: absolute;
     inset: 0;
@@ -5835,14 +6049,91 @@ function registerWorkspaceChrome(ctx, themeName2, sessionTabs) {
   ${shell} [data-tree-split].flex-row > div > [role="separator"]:not(:hover):has(+ ${workspace}) > span:first-child {
     opacity: 0;
   }
+  /* Keep the native resize tracks and their hit areas. Only the surfaces
+     inside the tracks are inset. The whole dock clips its own corners. */
+  ${shell} ${dock2} { margin-inline-start: 6px; }
+  @container style(--hcv-sidebar-right-offset) {
+    ${shell} ${dock2} { margin-inline: 0 6px; }
+  }
+  ${shell} ${dock2} > [data-panel-header] {
+    block-size: 48px !important;
+    background: transparent;
+  }
+  ${shell} ${files} ${filePanel} {
+    background-color: var(--hcv-chat);
+    border-radius: 0;
+    border-inline: 0;
+  }
+  ${shell} [data-tree-group][data-window-top]:has(> div > [role="tablist"] > ${routines}[data-vertical]) {
+    background-color: var(--hcv-sidebar);
+    padding-block-start: 48px !important;
+  }
+  /* Hermes reserves the width of the right controls on each group. Its
+     built-in wrap threshold leaves too little room for a localized title.
+     Use the full row below the controls only where they actually overlap. */
+  ${shell} ${schedule} {
+    & > [data-panel-header] {
+      block-size: 86px !important;
+    }
+    & > [data-panel-header] > [data-window-drag-handle] {
+      flex: 1;
+      block-size: 40px !important;
+    }
+    @container style(--panel-titlebar-right: 0px) {
+      & > [data-panel-header] { block-size: 48px !important; }
+      & > [data-panel-header] > [data-window-drag-handle] { block-size: 8px !important; }
+    }
+    & > [data-panel-header] > [data-zone-tabstrip] {
+      position: absolute;
+      inset: auto 6px 9px 8px;
+      block-size: 30px;
+      background: transparent;
+      -webkit-app-region: no-drag;
+    }
+    & [data-zone-tabstrip] > button {
+      inline-size: 24px;
+      block-size: 24px;
+      margin-inline: 4px 0;
+      border-radius: 7px;
+    }
+    & ${routineStrip} {
+      --pane-tab-close-width: 26px;
+      margin-inline: 0;
+      padding-inline: 10px var(--pane-tab-close-width);
+      block-size: 30px;
+      min-block-size: 30px;
+      max-block-size: 30px;
+      max-inline-size: 220px;
+      color: var(--hcv-text);
+      background-color: var(--hcv-selected);
+      box-shadow: inset 0 0 0 .5px var(--hcv-hairline);
+    }
+    & ${routines} > .pane-tab-content > span:last-child {
+      margin: 0;
+      padding: 0;
+    }
+    & ${routines} .pane-tab-content .truncate { font: 430 13px/18px var(--hcv-ui-font); }
+    & ${routines} > span:last-child { opacity: 1; pointer-events: auto; }
+    & ${routines} > span > button {
+      align-self: center;
+      block-size: 22px;
+      inline-size: 22px;
+      margin-inline-end: 4px;
+      border-radius: 6px;
+    }
+    & ${routines} > span > button:hover { background-color: var(--hcv-hover); }
+  }
   ${shell} [data-titlebar-cluster="left"] {
     inset-inline-start: 6px;
     inset-block-start: 4px;
     gap: 6px;
   }
   ${shell} [data-titlebar-cluster="right"] {
-    inset-block-start: calc(var(--hcv-window-menu-height) + 12px);
+    inset-block-start: calc(var(--hcv-window-menu-height) + 10px);
     right: calc(13px + var(--hcv-sidebar-right-offset, 0px));
+  }
+  ${shell}[data-hcv-view-menu] :is(${viewTools.map((tool2) => tool2.selector).join(", ")}, [data-hcv-context-toggle], [data-hcv-project-actions]) {
+    display: none !important;
   }
   ${shell} [data-hcv-history] { order: -1; display: flex; align-items: center; gap: 6px; }
   ${chromeButton} {
@@ -5910,15 +6201,21 @@ function registerWorkspaceChrome(ctx, themeName2, sessionTabs) {
     ${windowButton} { border-radius: 10px; corner-shape: superellipse(1.5); }
   }
 
+  /* The empty drag strip still exists when Hermes hides all chat tabs. */
+  ${shell} ${workspace} > [data-panel-header] { background: var(--hcv-chat); }
   ${shell} ${workspace} > [data-panel-header]:has([data-zone-tabstrip]),
   ${shell} ${workspace}[data-hcv-workspace-chat] > [data-panel-header] {
     block-size: 48px !important;
     align-items: center;
-    background: var(--hcv-chat);
-    padding-inline: 20px 168px;
+    padding-inline: 20px 84px;
   }
-  ${shell} [data-tree-group="grp-main"] > [data-panel-header]:has([data-zone-tabstrip]) > [style*="--panel-titlebar-left"] {
+  /* The custom header already reserves space for the controls with padding.
+     Stale native spacers can otherwise hide the active tab after a resize. */
+  ${shell} ${workspace} > [data-panel-header]:has([data-zone-tabstrip]) > :is([style*="--panel-titlebar-left"], [style*="--panel-titlebar-right"]) {
     inline-size: 0 !important;
+  }
+  ${shell} ${workspace} > [data-panel-header]:has([data-zone-tabstrip]) > [data-window-drag-handle] {
+    flex: 0 1 48px;
   }
   /* Hermes writes the cluster widths on the group for the two header
      spacers. Keep changes out of the transcript and its parked panes. */
@@ -6119,8 +6416,14 @@ function registerWorkspaceChrome(ctx, themeName2, sessionTabs) {
     margin-inline: 0;
     padding-inline: 7px;
   }
+  /* Keep the same width, with equal insets around the label. Offset the
+     Segoe UI baseline optically without shifting the hit area. */
+  ${sidebarTab}:is([data-tree-tab="sessions"], [data-tree-tab="hermes-bots:pane"]) {
+    padding-inline: 9px;
+    padding-block-end: 2px;
+  }
   ${sidebarTab} > .pane-tab-content,
-  ${sidebarTab} > .pane-tab-content > :has(> .truncate) { margin-inline: 0; padding-inline: 0; }
+  ${sidebarTab} > .pane-tab-content > span:last-child { margin-inline: 0; padding-inline: 0; }
   ${sidebarTab} .pane-tab-content .truncate { font-size: 12px; line-height: 16px; }
   ${sidebarTab}[data-closeable] { --pane-tab-close-width: 16px; padding-inline-end: 17px; }
   ${sidebarTab}[data-closeable]:hover > .pane-tab-content { mask-image: none; }
@@ -6167,7 +6470,21 @@ function registerWorkspaceChrome(ctx, themeName2, sessionTabs) {
     animation: none;
     user-select: none;
   }
-  ${windowPopup}[data-hcv-window-menu-content="view"] { min-inline-size: min(300px, var(--hcv-window-max)); }
+  ${windowPopup}[data-hcv-window-menu-content="view"] {
+    min-inline-size: min(300px, var(--hcv-window-max));
+    max-block-size: min(calc(100vh - 12px), var(--radix-dropdown-menu-content-available-height, 100vh));
+    overflow-y: auto;
+  }
+  ${windowPopup}[data-hcv-window-menu-content="view"] > :is([role="menuitem"], [role="menuitemcheckbox"]) {
+    position: relative;
+    padding-inline-start: 26px;
+  }
+  ${windowItem} [data-hcv-icon="check"] {
+    position: absolute;
+    inset-inline-start: 6px;
+    inline-size: 14px;
+    block-size: 14px;
+  }
   ${windowItem} {
     flex: none;
     min-block-size: 28px;
@@ -6323,7 +6640,7 @@ function registryCallbacks(fiber) {
   } catch {
     return null;
   }
-  if (!Array.isArray(panes) || !panes.length || !panes.every((item) => item && item.area === "panes" && typeof item.id === "string")) return null;
+  if (!Array.isArray(panes) || !panes.length || !panes.every((item2) => item2 && item2.area === "panes" && typeof item2.id === "string")) return null;
   let matches = 0;
   for (let hook = fiber.memoizedState; hook; hook = hook.next) {
     try {
@@ -6376,7 +6693,7 @@ function discoverRightBridge(document2, committedFiber2) {
   }
   const unique = [];
   for (const bridge of found) {
-    if (!unique.some((item) => item.tree === bridge.tree && item.hidden === bridge.hidden && item.narrow === bridge.narrow && item.collapsed === bridge.collapsed && item.panes === bridge.panes))
+    if (!unique.some((item2) => item2.tree === bridge.tree && item2.hidden === bridge.hidden && item2.narrow === bridge.narrow && item2.collapsed === bridge.collapsed && item2.panes === bridge.panes))
       unique.push(bridge);
   }
   return unique.length === 1 ? unique[0] : null;
@@ -6606,16 +6923,16 @@ function registerRightSidebarMirror(ctx, themeName2) {
 
 // source/workspace-focus.js
 import { useEffect as useEffect3, useState as useState3 } from "react";
-import { host as host8, useValue as useValue2 } from "@hermes/plugin-sdk";
+import { host as host8, useValue as useValue3 } from "@hermes/plugin-sdk";
 function readConfirmation(previous, runtime) {
   const live2 = readFocusedSession({ state: host8.state });
   if (!live2 || live2.view !== previous.view || live2.view.kind !== "primary" || live2.surface !== previous.surface || live2.storedId !== previous.storedId || live2.runtimeId !== runtime || live2.owner.connectionId !== previous.owner.connectionId || live2.owner.profile !== previous.owner.profile || (live2.surface.closest("[data-pane-host], [data-tree-group]") || live2.surface) !== previous.pane) return null;
   return { ...live2, pane: previous.pane };
 }
 function useFocusedWorkspace(markSurface = false) {
-  const selected2 = useValue2(host8.state.focusedStoredSessionId);
-  const runtime = useValue2(host8.state.focusedSessionId);
-  const sdkOwner = useValue2(host8.state.focusedSessionOwner);
+  const selected2 = useValue3(host8.state.focusedStoredSessionId);
+  const runtime = useValue3(host8.state.focusedSessionId);
+  const sdkOwner = useValue3(host8.state.focusedSessionOwner);
   const [snapshot, setSnapshot] = useState3(null);
   useEffect3(() => {
     let frame2 = 0, alive = true;
@@ -6934,7 +7251,7 @@ function TurnChangesCard({ snapshot, lang = "en", onReview, onApply, onResult, o
   const [expanded2, setExpanded] = useState4(false);
   const [actionState, setActionState] = useState4(null);
   const [busy, setBusy] = useState4(false);
-  const pending = useRef2(false);
+  const pending2 = useRef2(false);
   const mounted = useRef2(true);
   const applyButton = useRef2(null);
   const header3 = useRef2(null);
@@ -6964,8 +7281,8 @@ function TurnChangesCard({ snapshot, lang = "en", onReview, onApply, onResult, o
   };
   const apply = async (event) => {
     event.stopPropagation();
-    if (pending.current || !sameOwner3() || !onApply || !enabled2) return;
-    pending.current = true;
+    if (pending2.current || !sameOwner3() || !onApply || !enabled2) return;
+    pending2.current = true;
     setBusy(true);
     try {
       const outcome = await onApply({ ...snapshot, revision: local.revision, nextAction: local.nextAction }, action);
@@ -6978,7 +7295,7 @@ function TurnChangesCard({ snapshot, lang = "en", onReview, onApply, onResult, o
         onError?.(error, action);
       }
     } finally {
-      pending.current = false;
+      pending2.current = false;
       if (mounted.current) setBusy(false);
     }
   };
@@ -7152,7 +7469,7 @@ function counts() {
 }
 function createTurnChangesCard(initial) {
   let config = initial;
-  let expanded2 = false, pending = false, disposed = false, generation = 0, local = null, stopSpinner = null;
+  let expanded2 = false, pending2 = false, disposed = false, generation = 0, local = null, stopSpinner = null;
   const element7 = document.createElement("div");
   element7.setAttribute("data-hcv-generated", "");
   const header3 = document.createElement("div");
@@ -7190,9 +7507,9 @@ function createTurnChangesCard(initial) {
     event.stopPropagation();
     const snapshot = config.snapshot, state = currentState();
     const { action, enabled: enabled2 } = turnChangeAction(state);
-    if (pending || !sameOwner3() || !config.onApply || !enabled2) return;
+    if (pending2 || !sameOwner3() || !config.onApply || !enabled2) return;
     const requestGeneration = generation;
-    pending = true;
+    pending2 = true;
     render();
     try {
       const outcome = await config.onApply({ ...snapshot, revision: state.revision, nextAction: state.nextAction }, action);
@@ -7205,7 +7522,7 @@ function createTurnChangesCard(initial) {
         config.onError?.(error, action);
       }
     } finally {
-      pending = false;
+      pending2 = false;
       if (!disposed) render();
     }
   });
@@ -7227,13 +7544,13 @@ function createTurnChangesCard(initial) {
     attr(review, "disabled", !config.onReview);
     const { action, enabled: enabled2, label: label4 } = turnChangeAction(currentState(), ru);
     attr(apply, "data-hcv-turn-card-apply", action);
-    attr(apply, "aria-busy", String(pending));
-    if (pending && !stopSpinner) stopSpinner = syncTurnChangesSpinner(apply);
-    else if (!pending && stopSpinner) {
+    attr(apply, "aria-busy", String(pending2));
+    if (pending2 && !stopSpinner) stopSpinner = syncTurnChangesSpinner(apply);
+    else if (!pending2 && stopSpinner) {
       stopSpinner();
       stopSpinner = null;
     }
-    attr(apply, "disabled", pending || !config.onApply || !enabled2);
+    attr(apply, "disabled", pending2 || !config.onApply || !enabled2);
     text2(apply, label4);
     if (files.length <= 1) {
       list.remove();
@@ -7688,7 +8005,7 @@ function registerTileTurnHistory(ctx, active3, onChange = () => {
       clearTimeout(timer);
       timer = setTimeout(read, 120);
     }
-    const stops = [target.view.$storedId, target.view.$runtimeId, target.view.$messagesEmpty].filter((atom8) => typeof atom8.listen === "function").map((atom8) => atom8.listen(schedule));
+    const stops = [target.view.$storedId, target.view.$runtimeId, target.view.$messagesEmpty].filter((atom9) => typeof atom9.listen === "function").map((atom9) => atom9.listen(schedule));
     scheduleRead();
     return {
       target,
@@ -7743,7 +8060,7 @@ function registerTileTurnHistory(ctx, active3, onChange = () => {
       controllers.forEach((controller) => controller.refresh());
     }
   });
-  const storeStops = [host10.state.connectionId, host10.state.profile].map((atom8) => atom8.listen(schedule));
+  const storeStops = [host10.state.connectionId, host10.state.profile].map((atom9) => atom9.listen(schedule));
   schedule();
   ctx.onDispose(() => {
     disposed = true;
@@ -7761,7 +8078,7 @@ function registerTileTurnHistory(ctx, active3, onChange = () => {
 
 // source/workspace-card.js
 import {
-  atom as atom5,
+  atom as atom6,
   DropdownMenu as DropdownMenu4,
   DropdownMenuContent as DropdownMenuContent4,
   DropdownMenuItem as DropdownMenuItem4,
@@ -7772,9 +8089,9 @@ import {
   Tip,
   useI18n as useI18n6,
   useTheme as useTheme3,
-  useValue as useValue6
+  useValue as useValue7
 } from "@hermes/plugin-sdk";
-import { createElement as h18, Fragment as Fragment2, useEffect as useEffect10, useId as useId4, useLayoutEffect as useLayoutEffect5, useRef as useRef6, useState as useState12 } from "react";
+import { createElement as h18, Fragment as Fragment2, useEffect as useEffect10, useId as useId4, useLayoutEffect as useLayoutEffect5, useMemo as useMemo2, useRef as useRef6, useState as useState12 } from "react";
 
 // source/summary-sources.js
 import { useEffect as useEffect5, useState as useState6 } from "react";
@@ -8141,12 +8458,12 @@ function popover(trigger2, className, label4, role) {
   return panel2;
 }
 function menuItem(label4, role = "menuitem") {
-  const item = element4("button", "hcv-video-menu-item");
-  item.type = "button";
-  item.tabIndex = -1;
-  item.setAttribute("role", role);
-  item.textContent = label4;
-  return item;
+  const item2 = element4("button", "hcv-video-menu-item");
+  item2.type = "button";
+  item2.tabIndex = -1;
+  item2.setAttribute("role", role);
+  item2.textContent = label4;
+  return item2;
 }
 function saveVideo(video, filename) {
   const url = video.currentSrc || video.src;
@@ -8255,7 +8572,7 @@ function attachPlayer2(card2, video) {
     setRange(volumeRange, level, 1, formatPercent.format(level));
   }
   function updateSpeed() {
-    for (const [i, item] of speedItems.entries()) item.setAttribute("aria-checked", video.playbackRate === rates[i]);
+    for (const [i, item2] of speedItems.entries()) item2.setAttribute("aria-checked", video.playbackRate === rates[i]);
   }
   function localize() {
     locale3 = /^ru\b/i.test(document.documentElement.lang) ? "ru" : "en";
@@ -8272,7 +8589,7 @@ function attachPlayer2(card2, video) {
     menu.setAttribute("aria-label", copy13.options);
     save.textContent = copy13.save;
     heading.textContent = copy13.speed;
-    for (const [i, item] of speedItems.entries()) item.textContent = `${formatRate.format(rates[i])}\xD7`;
+    for (const [i, item2] of speedItems.entries()) item2.textContent = `${formatRate.format(rates[i])}\xD7`;
     if (pip) pip.textContent = copy13.pictureInPicture;
     const full = document.fullscreenElement === card2;
     fullscreen.setAttribute("aria-label", full ? copy13.exitFullscreen : copy13.fullscreen);
@@ -8351,15 +8668,15 @@ function attachPlayer2(card2, video) {
     event.preventDefault();
     items2[next].focus({ preventScroll: true });
   });
-  function choose(item, action) {
-    listen(item, "click", () => {
+  function choose(item2, action) {
+    listen(item2, "click", () => {
       menu.hidePopover();
       options.focus({ preventScroll: true });
       void run(action);
     });
   }
   choose(save, () => saveVideo(video, filename()));
-  for (const [i, item] of speedItems.entries()) choose(item, () => {
+  for (const [i, item2] of speedItems.entries()) choose(item2, () => {
     video.playbackRate = rates[i];
   });
   if (pip) choose(pip, () => document.pictureInPictureElement === video ? document.exitPictureInPicture() : video.requestPictureInPicture());
@@ -9460,7 +9777,7 @@ function observeWindowVisibility(onChange) {
 }
 
 // source/subagents.js
-import { atom as atom2, host as host13, useValue as useValue3 } from "@hermes/plugin-sdk";
+import { atom as atom3, host as host13, useValue as useValue4 } from "@hermes/plugin-sdk";
 import { createElement as h14, useEffect as useEffect7 } from "react";
 
 // source/agent-avatars.js
@@ -9523,7 +9840,7 @@ function createAgentNameRegistry() {
     const existing = entriesFor(keys);
     let entry = existing[0];
     if (entry) {
-      const latest = existing.filter((item) => item.name).sort((a, b) => b.metadataOrder - a.metadataOrder)[0];
+      const latest = existing.filter((item2) => item2.name).sort((a, b) => b.metadataOrder - a.metadataOrder)[0];
       for (const other of existing.slice(1)) other.parent = entry;
       if (latest) {
         entry.name = latest.name;
@@ -9886,7 +10203,7 @@ function agentPartDiff(part) {
 }
 function transcriptText(value2) {
   if (typeof value2 === "string") return value2;
-  if (Array.isArray(value2)) return value2.filter((item) => item?.type === "text").map((item) => item.text || "").join("\n");
+  if (Array.isArray(value2)) return value2.filter((item2) => item2?.type === "text").map((item2) => item2.text || "").join("\n");
   return value2 == null ? "" : JSON.stringify(value2, null, 2);
 }
 var rowText = (row6) => transcriptText(row6.display_content ?? row6.content ?? row6.text);
@@ -9961,9 +10278,9 @@ function agentTranscriptBlocks(rows2, { lang = "en", assistantOnly = false } = {
         instance.part.toolCallId = uid || key2 + "-call-" + offset;
         if (uid) byUid.set(uid, instance);
         if (id2) {
-          const pending = pendingById.get(id2) || [];
-          pending.push(instance);
-          pendingById.set(id2, pending);
+          const pending2 = pendingById.get(id2) || [];
+          pending2.push(instance);
+          pendingById.set(id2, pending2);
         }
         return [instance.part];
       });
@@ -10105,7 +10422,7 @@ function repeatedActivityPresentation(parts, russian) {
   const first = items2[0];
   if (!first || first.kind !== "integration" || first.sources?.length !== 1 || !first.action) return null;
   const identity = first.sources[0];
-  if (!items2.every((item) => item?.kind === "integration" && item.repeatable !== false && !item.failed && !item.blocked && !item.pending && item.sources?.length === 1 && item.sources[0].key === identity.key && item.sources[0].tool === identity.tool && item.action === first.action)) return null;
+  if (!items2.every((item2) => item2?.kind === "integration" && item2.repeatable !== false && !item2.failed && !item2.blocked && !item2.pending && item2.sources?.length === 1 && item2.sources[0].key === identity.key && item2.sources[0].tool === identity.tool && item2.action === first.action)) return null;
   const count = parts.length;
   const noun = russian ? { one: "\u0432\u044B\u0437\u043E\u0432", few: "\u0432\u044B\u0437\u043E\u0432\u0430", many: "\u0432\u044B\u0437\u043E\u0432\u043E\u0432", other: "\u0432\u044B\u0437\u043E\u0432\u0430" }[russianPlurals2.select(count)] : count === 1 ? "call" : "calls";
   return {
@@ -10137,14 +10454,14 @@ function describeActivity(part) {
   const surface5 = object3(meta["codex/toolSurface"]);
   const failed2 = part.isError || part.interrupted || part.status?.type === "incomplete" || result.isError === true || Boolean(result.error) || result.success === false || commandTools.has(name) && typeof result.exit_code === "number" && result.exit_code !== 0;
   const blocked = part.status?.type === "requires-action";
-  const pending = part.result === void 0 && part.completedAt == null;
-  const state = { failed: failed2, blocked, pending };
+  const pending2 = part.result === void 0 && part.completedAt == null;
+  const state = { failed: failed2, blocked, pending: pending2 };
   const chrome = surface5.kind === "browserUse" && surface5.backend === "chrome";
   const web = name.startsWith("browser_") || browserTool.test(name) || surface5.kind === "browserUse";
   if (web) {
     const target2 = surface5.kind === "browserUse" ? meta.browser_use?.url ?? surface5.screenshot?.pageUrl : void 0;
     const navigation = name === "browser_navigate" || chrome && /_(?:new_page|navigate_page)$/.test(name);
-    const origin = !failed2 && !pending ? siteOrigin(target2 ?? (navigation ? result.url ?? args.url : void 0)) : "";
+    const origin = !failed2 && !pending2 ? siteOrigin(target2 ?? (navigation ? result.url ?? args.url : void 0)) : "";
     const title = /(?:^|_)(?:js|run_code)$/.test(name) ? shortTitle(args.title) : "";
     return {
       ...state,
@@ -10188,30 +10505,30 @@ function describeActivity(part) {
 }
 function pendingActivityPart(parts) {
   return parts.findLast((part) => {
-    const item = describeActivity(part);
-    return item?.pending && !item.blocked && !item.failed;
+    const item2 = describeActivity(part);
+    return item2?.pending && !item2.blocked && !item2.failed;
   });
 }
 function activityPresentation(parts, live2, russian, detail = false, summary3 = false) {
   const items2 = parts.map(describeActivity);
   const known = items2.filter(Boolean);
-  const failed2 = known.some((item) => item.failed);
+  const failed2 = known.some((item2) => item2.failed);
   const failedRow = !summary3 && known.length === 1 && known.length === items2.length && known[0].failed && !known[0].pending && !parts[0].interrupted && !parts[0].automaticApprovalReviews?.length && (known[0].kind === "integration" && Boolean(known[0].action) || detail && known[0].kind === "command" && Boolean(known[0].command));
-  if (!known.length || known.some((item) => item.blocked) || failed2 && !summary3 && !failedRow) return null;
-  const primary5 = known.find((item) => item.sources?.length) ?? known.find((item) => item.kind === "edit") ?? known.find((item) => item.kind === "browser" || item.kind === "chrome") ?? items2[0];
+  if (!known.length || known.some((item2) => item2.blocked) || failed2 && !summary3 && !failedRow) return null;
+  const primary5 = known.find((item2) => item2.sources?.length) ?? known.find((item2) => item2.kind === "edit") ?? known.find((item2) => item2.kind === "browser" || item2.kind === "chrome") ?? items2[0];
   if (!primary5) return null;
-  const site = known.find((item) => item.kind === primary5.kind && item.origin)?.origin;
+  const site = known.find((item2) => item2.kind === primary5.kind && item2.origin)?.origin;
   const fallback = { icon: primary5.icon, site, ...failedRow && { failed: true } };
-  if (known.length !== items2.length || primary5.kind === "image" && known.every((item) => item.kind === primary5.kind)) return fallback;
+  if (known.length !== items2.length || primary5.kind === "image" && known.every((item2) => item2.kind === primary5.kind)) return fallback;
   const latest = known.at(-1);
   const title = live2 ? latest.title : known.length === 1 ? primary5.title : "";
   if (title) return { ...fallback, label: title };
-  const has = (kind) => known.some((item) => item.kind === kind);
-  const commandCount = known.filter((item) => item.kind === "command").length;
-  const sources = [...new Map(known.flatMap((item) => item.sources || []).map((source) => [source.key, source])).values()];
-  const sourceCount = known.filter((item) => item.kind === "integration" && !item.sources?.length).length;
-  const edits = known.filter((item) => item.kind === "edit");
-  const editCount = new Set(edits.flatMap((item) => item.paths.map((path) => path.replaceAll("\\", "/")))).size + edits.filter((item) => !item.paths.length).length;
+  const has = (kind) => known.some((item2) => item2.kind === kind);
+  const commandCount = known.filter((item2) => item2.kind === "command").length;
+  const sources = [...new Map(known.flatMap((item2) => item2.sources || []).map((source) => [source.key, source])).values()];
+  const sourceCount = known.filter((item2) => item2.kind === "integration" && !item2.sources?.length).length;
+  const edits = known.filter((item2) => item2.kind === "edit");
+  const editCount = new Set(edits.flatMap((item2) => item2.paths.map((path) => path.replaceAll("\\", "/")))).size + edits.filter((item2) => !item2.paths.length).length;
   const one = (count) => russian ? russianPlurals2.select(count) === "one" : count === 1;
   const segments = [];
   if (!live2 && detail && commandCount === 1 && primary5.command) {
@@ -10280,7 +10597,7 @@ function activityPresentation(parts, live2, russian, detail = false, summary3 = 
   if (has("web-search")) segments.push(russian ? "\u0412\u044B\u043F\u043E\u043B\u043D\u0438\u043B \u043F\u043E\u0438\u0441\u043A \u0432 \u0438\u043D\u0442\u0435\u0440\u043D\u0435\u0442\u0435" : "Searched the web");
   if (has("web-read")) segments.push(russian ? "\u041F\u0440\u043E\u0447\u0438\u0442\u0430\u043B \u0441\u0442\u0440\u0430\u043D\u0438\u0446\u044B" : "Read pages");
   if (has("image")) {
-    const count = known.filter((item) => item.kind === "image").length;
+    const count = known.filter((item2) => item2.kind === "image").length;
     const noun = { one: "\u0438\u0437\u043E\u0431\u0440\u0430\u0436\u0435\u043D\u0438\u0435", few: "\u0438\u0437\u043E\u0431\u0440\u0430\u0436\u0435\u043D\u0438\u044F", many: "\u0438\u0437\u043E\u0431\u0440\u0430\u0436\u0435\u043D\u0438\u0439" }[russianPlurals2.select(count)];
     segments.push(russian ? "\u041F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u0435\u043D\u043E " + (count === 1 ? "\u0438\u0437\u043E\u0431\u0440\u0430\u0436\u0435\u043D\u0438\u0435" : count + " " + noun) : count === 1 ? "Viewed an image" : "Viewed " + count + " images");
   }
@@ -12052,7 +12369,7 @@ function useChildResponse({ subagentId, childSession, status: status2, model, ef
       parentSessionId = params.session_id;
       let readOffset = offset && rowId2(rows2.at(-1)) != null ? offset - 1 : offset;
       let restarts = 0;
-      const pending = [];
+      const pending2 = [];
       while (isCurrent(request)) {
         const query = new URLSearchParams({
           profile: targetProfile,
@@ -12089,10 +12406,10 @@ function useChildResponse({ subagentId, childSession, status: status2, model, ef
         const next = readOffset + page.length;
         const caughtUp = page.length < 100;
         const unchanged = expected != null && page.length === 1 && JSON.stringify(page[0]) === JSON.stringify(rows2.at(-1));
-        if (!unchanged) pending.push(...page);
+        if (!unchanged) pending2.push(...page);
         if (caughtUp || next >= Math.max(100, 2 * offset)) {
-          if (pending.length) rows2 = mergeAgentTranscript(rows2, pending);
-          pending.length = 0;
+          if (pending2.length) rows2 = mergeAgentTranscript(rows2, pending2);
+          pending2.length = 0;
           offset = next;
           partial = false;
           publish(caughtUp);
@@ -12320,7 +12637,7 @@ function AgentPane({ agents, scope: scope4, lang, dark: dark2, avatarUrl: avatar
   const pane = useRef4(null);
   const returning = useRef4(null);
   const [now, setNow] = useState9(Date.now);
-  const agent = agents.find((item) => item.id === selected2);
+  const agent = agents.find((item2) => item2.id === selected2);
   const running = agents.some(({ status: status2, startedAt }) => status2 === "running" && startedAt);
   const clock3 = running ? 1e3 : agents.some(({ finishedAt }) => finishedAt) ? 6e4 : 0;
   useEffect6(() => {
@@ -12342,13 +12659,13 @@ function AgentPane({ agents, scope: scope4, lang, dark: dark2, avatarUrl: avatar
   useLayoutEffect4(() => {
     if (!agent && returning.current !== null) {
       const rows2 = Array.from(pane.current?.querySelectorAll("[data-hcv-subagent-row]") || []);
-      const row6 = rows2.find((item) => item.dataset.hcvSubagentRow === returning.current) ?? rows2[0];
+      const row6 = rows2.find((item2) => item2.dataset.hcvSubagentRow === returning.current) ?? rows2[0];
       returning.current = null;
       row6?.focus({ preventScroll: true });
     }
   }, [agent]);
   const ordered2 = [...agents].sort((first, second) => recency(second) - recency(first));
-  const active3 = ordered2.filter((item) => !finished(item));
+  const active3 = ordered2.filter((item2) => !finished(item2));
   const done = ordered2.filter(finished);
   const waiting2 = active3.filter(({ status: status2 }) => status2 === "queued").length;
   const group2 = { copy: copy13, now, lang, dark: dark2, avatarUrl: avatarUrl2, select: setSelected };
@@ -12694,6 +13011,43 @@ function readCard(card2, cardIndex) {
     }];
   });
 }
+function bindSavedContinuations(rowsByCard, history2, scope4) {
+  const surfaces = /* @__PURE__ */ new Map();
+  for (const [card2, rows2] of rowsByCard) {
+    const node4 = card2.closest(surface);
+    if (!surfaces.has(node4)) surfaces.set(node4, []);
+    surfaces.get(node4).push(...rows2);
+  }
+  for (const [node4, rows2] of surfaces) {
+    if (!rows2.some((row6) => row6.status === "interrupted")) continue;
+    const main = node4.matches(primary);
+    const saved = history2?.forSurface?.(node4) || main && history2?.current?.();
+    if (!Array.isArray(saved?.receipts) || saved.complete === false) continue;
+    const owner = main ? saved.owner : tileTurnHistoryTarget(node4);
+    const expected = main ? scope4 : owner && JSON.stringify([owner.connectionId, owner.profile, owner.runtimeId || owner.sessionId]);
+    if (!expected || saved.scope !== expected || !owner?.sessionId || saved.requestedSessionId !== owner.sessionId) continue;
+    const claims = saved.receipts.flatMap((item2) => {
+      const receipt = canonicalAgentReceipt(item2?.row_id, saved.receipts);
+      return receipt ? receipt.agents.map((agent) => ({ delegation: receipt.delegation_id, agent })) : [];
+    });
+    for (const { delegation, agent } of claims) {
+      const id2 = agent.subagent_id, child = tidy(agent.child_session_id), index = agent.task_index;
+      if (agent.status !== "interrupted" || !final2(agent.resumed_status) || !child || child === owner.sessionId || child === owner.runtimeId || !Number.isSafeInteger(index) || index < 0 || !/^hcv-resume-\S+$/.test(tidy(agent.resumed_delegation_id)) || delegation === agent.resumed_delegation_id) continue;
+      const sameTask = (row7) => row7.delegationId === delegation && row7.taskIndex === index;
+      const matches = rows2.filter(sameTask);
+      if (matches.length !== 1 || claims.filter((other) => other.agent.subagent_id === id2 || other.delegation === delegation && other.agent.task_index === index).length !== 1) continue;
+      const [row6] = matches;
+      if (row6.status !== "interrupted" || row6.subagentId && row6.subagentId !== id2 || row6.childSession && row6.childSession !== child || rows2.some((other) => other !== row6 && other.subagentId === id2)) continue;
+      row6.id = row6.subagentId = id2;
+      row6.childSession = child;
+      row6.lifecycleChild = true;
+      row6.resumedStatus = agent.resumed_status;
+    }
+  }
+}
+function rosterAgent(row6) {
+  return row6.status === "interrupted" && row6.resumedStatus ? { ...row6, status: row6.resumedStatus } : row6;
+}
 function applyStoredReceipts(nodes, rowsByCard, markReceipt, historyForSurface) {
   const receipts = nodes.map((node4) => [node4, tidy(node4.querySelector("[data-conversation-scaffold] span.truncate")?.textContent)]);
   const decisions = receipts.map(([target, heading]) => {
@@ -12757,9 +13111,9 @@ function eventActivity(event, previous) {
     if (tool2 || text7) additions.push(tool2 && text7 && tool2 !== text7 ? tool2 + " \xB7 " + text7 : text7 || tool2);
   }
   if (type === "subagent.complete" && Array.isArray(payload.output_tail)) {
-    for (const item of payload.output_tail) {
-      const text7 = tidy(item?.preview);
-      const tool2 = tidy(item?.tool);
+    for (const item2 of payload.output_tail) {
+      const text7 = tidy(item2?.preview);
+      const tool2 = tidy(item2?.tool);
       if (tool2 || text7) additions.push([tool2, text7].filter(Boolean).join(" \xB7 "));
     }
   }
@@ -12972,12 +13326,12 @@ function openNativeAgent(agent, scope4, action = "native") {
   }
 }
 function useScopedRoster(roster, focus) {
-  const value2 = useValue3(roster);
-  const session = useValue3(host13.state.activeSessionId);
-  const connection2 = useValue3(host13.state.connectionId);
-  const name = useValue3(host13.state.profile);
+  const value2 = useValue4(roster);
+  const session = useValue4(host13.state.activeSessionId);
+  const connection2 = useValue4(host13.state.connectionId);
+  const name = useValue4(host13.state.profile);
   const scope4 = scopeKey2(session, connection2, name);
-  const tileValues = useValue3(roster.tiles);
+  const tileValues = useValue4(roster.tiles);
   if (focus?.view.kind === "tile") {
     const target = tileTurnHistoryTarget(focus.surface);
     const tile = tileValues.get(focus.surface);
@@ -12994,13 +13348,13 @@ function useTileRefresh(roster, value2, gateway, shown) {
 }
 function SubagentsPane({ roster, focus, shown }) {
   const value2 = useScopedRoster(roster, focus);
-  const gateway = useValue3(host13.state.gateway);
+  const gateway = useValue4(host13.state.gateway);
   useTileRefresh(roster, value2, gateway, shown);
   useEffect7(() => {
     if (!value2.target && value2.scope && gateway === "open") void roster.refresh(value2.scope);
   }, [roster, value2.scope, value2.target, gateway]);
-  const selection = useValue3(roster.selection);
-  const tileSelection = useValue3(roster.tileSelection);
+  const selection = useValue4(roster.selection);
+  const tileSelection = useValue4(roster.tileSelection);
   if (value2.target) {
     const target = value2.target;
     const current = () => roster.isCurrentTile(target);
@@ -13038,7 +13392,7 @@ function SubagentsPane({ roster, focus, shown }) {
 }
 function SummarySubagents({ roster, onExpand, disclosure: disclosure2, focus, shown }) {
   const value2 = useScopedRoster(roster, focus);
-  const gateway = useValue3(host13.state.gateway);
+  const gateway = useValue4(host13.state.gateway);
   useTileRefresh(roster, value2, gateway, shown);
   if (!value2.agents.length) return null;
   const { agents, lang, dark: dark2 } = value2;
@@ -13120,10 +13474,10 @@ function css(active3) {
 }
 function registerSubagents(ctx, active3, history2) {
   const empty = { scope: null, agents: [], lang: "en", dark: false };
-  const selection = atom2(null);
-  const tiles = atom2(/* @__PURE__ */ new Map());
-  const tileSelection = atom2(null);
-  const roster = Object.assign(atom2(empty), {
+  const selection = atom3(null);
+  const tiles = atom3(/* @__PURE__ */ new Map());
+  const tileSelection = atom3(null);
+  const roster = Object.assign(atom3(empty), {
     refresh,
     selection,
     tiles,
@@ -13207,7 +13561,7 @@ function registerSubagents(ctx, active3, history2) {
     try {
       const [connectionId, profile2, parent] = JSON.parse(owner);
       const stored = host13.state.focusedSessionId?.get() === parent ? host13.state.focusedStoredSessionId?.get() : null;
-      const route = connectionId && connectionId !== "local" && typeof host13.profileRoutes === "function" ? (await host13.profileRoutes()).find((item) => item.connectionId === connectionId && (tidy(item.profile).toLowerCase() || "default") === profile2) : null;
+      const route = connectionId && connectionId !== "local" && typeof host13.profileRoutes === "function" ? (await host13.profileRoutes()).find((item2) => item2.connectionId === connectionId && (tidy(item2.profile).toLowerCase() || "default") === profile2) : null;
       if (!identityOwnerCurrent(request)) return;
       const params = {
         session_id: stored || parent,
@@ -13368,21 +13722,21 @@ function registerSubagents(ctx, active3, history2) {
       const result = await host13.requestProfile(route, "subagent.list", { session_id: target.runtimeId }, 5e3);
       if (!isCurrentTile(target) || tileReads.get(target.surface) !== request || request.version !== (eventVersions.get(ownerKey) || 0) || !Array.isArray(result?.subagents)) return;
       const agents = /* @__PURE__ */ new Map();
-      for (const item of result.subagents) {
-        const id2 = tidy(item?.subagent_id);
-        if (!id2 || !["running", "queued"].includes(item.status)) continue;
-        const tool2 = tidy(item.last_tool);
-        const childSession = tidy(item.child_session_id);
+      for (const item2 of result.subagents) {
+        const id2 = tidy(item2?.subagent_id);
+        if (!id2 || !["running", "queued"].includes(item2.status)) continue;
+        const tool2 = tidy(item2.last_tool);
+        const childSession = tidy(item2.child_session_id);
         agents.set(id2, {
           id: id2,
           subagentId: id2,
           seed: id2,
-          goal: tidy(item.goal),
-          ...nameMetadata(item),
-          status: item.status,
-          started: item.status === "running",
-          startedAt: timestamp(item.started_at),
-          model: tidy(item.model),
+          goal: tidy(item2.goal),
+          ...nameMetadata(item2),
+          status: item2.status,
+          started: item2.status === "running",
+          startedAt: timestamp(item2.started_at),
+          model: tidy(item2.model),
           childSession,
           lifecycleChild: Boolean(childSession),
           activity: tool2 ? [tool2] : noActivity
@@ -13403,21 +13757,21 @@ function registerSubagents(ctx, active3, history2) {
       const result = await host13.request("subagent.list", { session_id: host13.state.activeSessionId.get() }, 5e3);
       if (disposed || reading !== request || scope4 !== getScope() || !Array.isArray(result?.subagents)) return;
       const agents = /* @__PURE__ */ new Map();
-      for (const item of result.subagents) {
-        const id2 = tidy(item?.subagent_id);
-        if (!id2 || !["running", "queued"].includes(item.status)) continue;
-        const tool2 = tidy(item.last_tool);
-        const childSession = tidy(item.child_session_id);
+      for (const item2 of result.subagents) {
+        const id2 = tidy(item2?.subagent_id);
+        if (!id2 || !["running", "queued"].includes(item2.status)) continue;
+        const tool2 = tidy(item2.last_tool);
+        const childSession = tidy(item2.child_session_id);
         agents.set(id2, {
           id: id2,
           subagentId: id2,
           seed: id2,
-          goal: tidy(item.goal),
-          ...nameMetadata(item),
-          status: item.status,
-          started: item.status === "running",
-          startedAt: timestamp(item.started_at),
-          model: tidy(item.model),
+          goal: tidy(item2.goal),
+          ...nameMetadata(item2),
+          status: item2.status,
+          started: item2.status === "running",
+          startedAt: timestamp(item2.started_at),
+          model: tidy(item2.model),
           childSession,
           lifecycleChild: Boolean(childSession),
           activity: tool2 ? [tool2] : noActivity
@@ -13540,6 +13894,7 @@ function registerSubagents(ctx, active3, history2) {
       indexInTurn.set(turn, index + 1);
       rowsByCard.set(card2, readCard(card2, index));
     }
+    bindSavedContinuations(rowsByCard, history2, scope4);
     for (const [card2, entries] of rowsByCard) {
       const inPrimary = Boolean(card2.closest(primary));
       const promptId = inPrimary && getPrompt(card2.closest(pair2));
@@ -13714,6 +14069,7 @@ function registerSubagents(ctx, active3, history2) {
         for (const [id2, claim] of byWorker) {
           if (!claim) continue;
           const { receipt, metadata: metadata2 } = claim;
+          if (metadata2.resumed_delegation_id || metadata2.resumed_status) continue;
           const child = tidy(metadata2.child_session_id);
           if (child && (child === bucket.target.sessionId || child === bucket.target.runtimeId)) continue;
           const previous = bucket.agents.get(id2);
@@ -13738,7 +14094,7 @@ function registerSubagents(ctx, active3, history2) {
         next.displayName = nameFor(registry, next, lang);
         bucket.agents.set(next.id, next);
       }
-      nextTiles.set(node4, { scope: scope5, target: bucket.target, agents: [...bucket.agents.values()], lang, dark: dark2 });
+      nextTiles.set(node4, { scope: scope5, target: bucket.target, agents: [...bucket.agents.values()].map(rosterAgent), lang, dark: dark2 });
     }
     tiles.set(nextTiles);
     for (const node4 of tileSnapshots.keys()) if (!tileRows.has(node4)) tileSnapshots.delete(node4);
@@ -13785,14 +14141,15 @@ function registerSubagents(ctx, active3, history2) {
       childVisibility?.unobserve(target);
       identityTargets.delete(target);
     }
-    const signature = scope4 + activitySignature(agents, lang, dark2);
+    const rosterAgents = agents.map(rosterAgent);
+    const signature = scope4 + activitySignature(rosterAgents, lang, dark2);
     const prior = roster.get().agents;
     if (signature !== rosterSignature || agents.some((agent, i) => {
       const old = prior[i];
       return !old || agent.button !== old.button || agent.canOpen !== old.canOpen || agent.model !== old.model || agent.childSession !== old.childSession || agent.subagentId !== old.subagentId || agent.lifecycleChild !== old.lifecycleChild || agent.effort !== old.effort || agent.summary !== old.summary || agent.startedAt !== old.startedAt || agent.finishedAt !== old.finishedAt || agent.updatedAt !== old.updatedAt || agent.durationSeconds !== old.durationSeconds || agent.activity !== old.activity || agent.receiptButton !== old.receiptButton;
     })) {
       rosterSignature = signature;
-      roster.set({ scope: scope4, agents, lang, dark: dark2 });
+      roster.set({ scope: scope4, agents: rosterAgents, lang, dark: dark2 });
     }
   }
   const relevant = [delegate, primary, pair2, response2, noticeBody, messageRoot, messageBody, timelinePart].join(", ");
@@ -13867,7 +14224,7 @@ function registerSubagents(ctx, active3, history2) {
 
 // source/summary-panes.js
 import {
-  atom as atom3,
+  atom as atom4,
   DropdownMenu as DropdownMenu3,
   DropdownMenuContent as DropdownMenuContent3,
   DropdownMenuItem as DropdownMenuItem3,
@@ -13875,7 +14232,7 @@ import {
   DropdownMenuTrigger as DropdownMenuTrigger3,
   host as host14,
   useI18n as useI18n4,
-  useValue as useValue4
+  useValue as useValue5
 } from "@hermes/plugin-sdk";
 import { createElement as h15 } from "react";
 var workspacePrefix = "hermes-codex-visual-summary-";
@@ -13894,7 +14251,7 @@ function icon3(kind) {
   return h15("span", { "aria-hidden": true, "data-hcv-icon": glyph3, style: codexIconStyle(glyph3) });
 }
 function Picker({ state, open }) {
-  const menu = useValue4(state);
+  const menu = useValue5(state);
   const { locale: locale3 } = useI18n4();
   const focus = useFocusedWorkspace();
   if (!menu) return null;
@@ -13941,7 +14298,7 @@ function Picker({ state, open }) {
   );
 }
 function registerSummaryPanes(ctx, active3, views) {
-  const menu = atom3(null);
+  const menu = atom4(null);
   const registrations = /* @__PURE__ */ new Map();
   let disposed = false;
   const open = (kind) => {
@@ -14118,7 +14475,7 @@ import { createElement as h17, useEffect as useEffect9, useId as useId3, useStat
 
 // source/workspace-actions.js
 import {
-  atom as atom4,
+  atom as atom5,
   Button as Button2,
   Dialog as Dialog2,
   DialogContent as DialogContent2,
@@ -14129,7 +14486,7 @@ import {
   host as host15,
   Input,
   TITLEBAR_AREAS as TITLEBAR_AREAS4,
-  useValue as useValue5
+  useValue as useValue6
 } from "@hermes/plugin-sdk";
 import { createElement as h16, useEffect as useEffect8, useRef as useRef5, useState as useState10 } from "react";
 var labels7 = {
@@ -14228,8 +14585,8 @@ async function readWorkspaceRepositoryRoot(cwd, scope4) {
 function readWorkspaceRepository(cwd, scope4) {
   if (!cwd) return Promise.resolve(null);
   const key2 = JSON.stringify([scope4?.connectionId, scope4?.profile, workspacePathKey(cwd)]);
-  const pending = pendingRepositories.get(key2);
-  if (pending) return pending;
+  const pending2 = pendingRepositories.get(key2);
+  if (pending2) return pending2;
   const request = (async () => {
     const native2 = localOwner(scope4) ? window.hermesDesktop?.git : null;
     const result = await readWorkspaceChanges(scope4, cwd).catch(() => null);
@@ -14322,14 +14679,14 @@ function MoveWorkspaceDialog({ target, close: close2, refresh, localEnvironment 
   const [choice, setChoice] = useState10("");
   const [branch, setBranch] = useState10("");
   const [error, setError] = useState10("");
-  const [pending, setPending] = useState10(false);
+  const [pending2, setPending] = useState10(false);
   const [setupAvailable, setSetupAvailable] = useState10(false);
   const [runSetup, setRunSetup] = useState10(true);
   const running = useRef5(false);
   const created = useRef5(null);
   const currentTree = workspaceTreeFor(trees || [], target.cwd);
   const isMain = currentTree?.isMain !== false;
-  const busy = useValue5(host15.state.busy);
+  const busy = useValue6(host15.state.busy);
   useEffect8(() => {
     let live2 = true;
     void readWorkspaceTrees(target.cwd, target.owner, target.nativeGit).then((result) => {
@@ -14404,7 +14761,7 @@ function MoveWorkspaceDialog({ target, close: close2, refresh, localEnvironment 
       DialogContent2,
       {
         "data-hcv-workspace-move": "",
-        showCloseButton: !pending,
+        showCloseButton: !pending2,
         blurBackdrop: false,
         onCloseAutoFocus: (event) => {
           if (!target.trigger?.isConnected) return;
@@ -14425,7 +14782,7 @@ function MoveWorkspaceDialog({ target, close: close2, refresh, localEnvironment 
           "select",
           {
             value: choice,
-            disabled: pending,
+            disabled: pending2,
             onChange: (event) => setChoice(event.target.value)
           },
           ...trees.filter((tree) => tree !== currentTree).map((tree) => h16("option", { key: tree.path, value: tree.path }, tree.isMain ? words5.main : tree.branch || tree.path)),
@@ -14433,7 +14790,7 @@ function MoveWorkspaceDialog({ target, close: close2, refresh, localEnvironment 
         )) : h16("p", { role: "status" }, error ? "" : words5.loading),
         choice === "new" && h16("label", null, words5.branch, h16(Input, {
           value: branch,
-          disabled: pending,
+          disabled: pending2,
           placeholder: "worktree",
           onChange: (event) => setBranch(event.target.value)
         })),
@@ -14443,7 +14800,7 @@ function MoveWorkspaceDialog({ target, close: close2, refresh, localEnvironment 
           h16("input", {
             type: "checkbox",
             checked: runSetup,
-            disabled: pending,
+            disabled: pending2,
             onChange: (event) => setRunSetup(event.target.checked)
           }),
           words5.setup
@@ -14452,15 +14809,15 @@ function MoveWorkspaceDialog({ target, close: close2, refresh, localEnvironment 
         h16(
           DialogFooter,
           null,
-          h16(Button2, { type: "button", variant: "outline", onClick: close2, disabled: pending }, words5.cancel),
-          h16(Button2, { type: "submit", disabled: !trees || pending || busy || choice === "new" && !branch.trim() }, words5.move)
+          h16(Button2, { type: "button", variant: "outline", onClick: close2, disabled: pending2 }, words5.cancel),
+          h16(Button2, { type: "submit", disabled: !trees || pending2 || busy || choice === "new" && !branch.trim() }, words5.move)
         )
       )
     )
   );
 }
 function MoveSlot({ model, close: close2, localEnvironment }) {
-  const entry = useValue5(model);
+  const entry = useValue6(model);
   return entry && h16(MoveWorkspaceDialog, {
     key: entry.key,
     target: entry.target,
@@ -14470,7 +14827,7 @@ function MoveSlot({ model, close: close2, localEnvironment }) {
   });
 }
 function registerWorkspaceActions(ctx, active3, localEnvironment) {
-  const model = atom4(null);
+  const model = atom5(null);
   let key2 = 0;
   const close2 = () => model.set(null);
   const style = document.createElement("style");
@@ -14831,7 +15188,7 @@ function useRoomForCard(surface5, pane) {
       if (surface5.isConnected && !contrast.matches && window.innerWidth >= minimumWindowWidth && window.innerHeight >= 450) {
         const bounds = surface5.getBoundingClientRect();
         const offset = parseFloat(document.documentElement.style.getPropertyValue("--hcv-sidebar-right-offset")) || 0;
-        fits = bounds.width >= 750 && Math.abs(window.innerWidth - bounds.right - offset) < 36;
+        fits = bounds.width >= 750 && Math.abs(window.innerWidth - bounds.right - offset) <= 8;
       }
       setRoom((previous) => previous?.surface === surface5 && previous.pane === pane && previous.fits === fits ? previous : { surface: surface5, pane, fits });
     }
@@ -14862,12 +15219,12 @@ function useRoomForCard(surface5, pane) {
   return surface5 && room?.surface === surface5 && room.pane === pane ? room.fits : null;
 }
 function useWorkspaceData(draftCwd, enabled2, isTile = false, nativeOwner = null, locationOnly = false) {
-  const sdkOwner = useValue6(host16.state.focusedSessionOwner);
+  const sdkOwner = useValue7(host16.state.focusedSessionOwner);
   const owner = sdkOwner || (isTile ? nativeOwner : null);
-  const session = useValue6(host16.state.focusedStoredSessionId);
-  const activeProfile = useValue6(host16.state.profile);
-  const activeConnection = useValue6(host16.state.connectionId);
-  const gateway = useValue6(host16.state.gateway);
+  const session = useValue7(host16.state.focusedStoredSessionId);
+  const activeProfile = useValue7(host16.state.profile);
+  const activeConnection = useValue7(host16.state.connectionId);
+  const gateway = useValue7(host16.state.gateway);
   const connectionId = session ? owner?.connectionId : activeConnection;
   const profile2 = session ? owner?.profile : activeProfile;
   const sameScope2 = Boolean(
@@ -15028,7 +15385,7 @@ function ExpandedSources() {
 }
 function ExpandedChanges({ selection }) {
   const { data, enabled: enabled2 } = useExpandedWorkspace(true);
-  const choice = useValue6(selection);
+  const choice = useValue7(selection);
   const cwd = changesSelectionCwd(choice, data.key, data.snapshot);
   return h18(ChangesPane, {
     cwd: enabled2 ? cwd : "",
@@ -15039,7 +15396,7 @@ function ExpandedChanges({ selection }) {
 }
 function FocusedSubagentsPane({ roster, visibility }) {
   const focus = useFocusedWorkspace();
-  const shown = useValue6(visibility);
+  const shown = useValue7(visibility);
   return focus ? h18(SubagentsPane, { roster, focus, shown }) : null;
 }
 function DiffStats({ repo, copy: copy13 }) {
@@ -15150,6 +15507,7 @@ function WorkspaceCard({
   copy: copy13,
   shown,
   animated,
+  onHide,
   roster,
   panes,
   actions,
@@ -15165,9 +15523,9 @@ function WorkspaceCard({
   const { scope: scope4, snapshot, refresh } = data;
   useLiveWorkspaceRepository(data, shown, updates, focus.runtimeId);
   const sources = useSourcesView(data, focus.surface, shown, JSON.stringify([data.key, focus.runtimeId]));
-  const runtime = useValue6(host16.state.focusedSessionId);
-  const session = useValue6(host16.state.focusedStoredSessionId);
-  const busy = useValue6(host16.state.busy);
+  const runtime = useValue7(host16.state.focusedSessionId);
+  const session = useValue7(host16.state.focusedStoredSessionId);
+  const busy = useValue7(host16.state.busy);
   const related = useRelatedRepositories(scope4, snapshot?.root, data.key, sources.rows, shown && !busy);
   const cwd = snapshot?.cwd || "";
   const local = scope4?.connectionId === "local" && Boolean(cwd);
@@ -15177,6 +15535,7 @@ function WorkspaceCard({
   const title = snapshot?.project || repositoryName(cwd) || copy13.project;
   const card2 = useRef6(null);
   const trigger2 = useRef6(null);
+  const hiding = useRef6(false);
   const [menu, setMenu] = useState12(null);
   function toggleMenu(open) {
     if (!open) {
@@ -15232,7 +15591,15 @@ function WorkspaceCard({
         align: "start",
         sideOffset: menu?.side ?? 8,
         alignOffset: menu?.align ?? 0,
-        "data-hcv-summary-menu": ""
+        "data-hcv-summary-menu": "",
+        onCloseAutoFocus: (event) => {
+          if (!hiding.current) return;
+          hiding.current = false;
+          event.preventDefault();
+          const view = document.querySelector('[data-hcv-menu-button="view"]');
+          const control4 = view?.getClientRects().length ? view : document.querySelector("[data-hcv-context-toggle]");
+          control4?.focus({ preventScroll: true });
+        }
       },
       localEnvironment && h18(DropdownMenuItem4, { disabled: !local || isTile && !tileCurrent(), onSelect: () => {
         void localEnvironment.open({
@@ -15248,10 +15615,7 @@ function WorkspaceCard({
         icon5("terminal"),
         copy13.terminal
       ),
-      ...projectActions.map((entry) => h18(DropdownMenuItem4, {
-        key: entry.id,
-        onSelect: () => void localEnvironment.run({ cwd, id: entry.id }).catch((error) => host16.notifyError(error, copy13.actionError))
-      }, icon5(entry.icon), entry.label)),
+      ...projectActions.map(projectActionItem),
       snapshot?.repo && h18(
         Fragment2,
         null,
@@ -15260,7 +15624,12 @@ function WorkspaceCard({
           disabled: isTile || !local || !runtime || !session || busy,
           onSelect: () => actions.openMove({ ...target, trigger: trigger2.current }, refresh)
         }, snapshot.isWorktree ? copy13.toMain : copy13.toTree)
-      )
+      ),
+      h18(DropdownMenuSeparator3),
+      h18(DropdownMenuItem4, { onSelect: () => {
+        hiding.current = true;
+        onHide();
+      } }, icon5("panel"), copy13.hide)
     )
   );
   return h18(
@@ -15301,8 +15670,10 @@ function WorkspaceCard({
     })
   );
 }
-function ProjectActions({ entries, cwd, localEnvironment, copy: copy13 }) {
-  const named = entries.filter((entry) => entry.id !== "setup" && entry.id !== "cleanup");
+function projectActionItem(entry) {
+  return h18(DropdownMenuItem4, { key: entry.id, onSelect: entry.run }, icon5(entry.icon), entry.label);
+}
+function ProjectActions({ named, copy: copy13 }) {
   if (!named.length) return null;
   return h18(
     DropdownMenu4,
@@ -15320,23 +15691,50 @@ function ProjectActions({ entries, cwd, localEnvironment, copy: copy13 }) {
     h18(
       DropdownMenuContent4,
       { align: "end", "data-hcv-project-actions-menu": "" },
-      ...named.map((entry) => h18(DropdownMenuItem4, {
-        key: entry.id,
-        onSelect: () => void localEnvironment.run({ cwd, id: entry.id }).catch((error) => host16.notifyError(error, copy13.actionError))
-      }, icon5(entry.icon), entry.label))
+      ...named.map(projectActionItem)
     )
   );
+}
+function useProjectActions(cwd, localEnvironment, copy13) {
+  const revision = useValue7(localEnvironment.revision);
+  const request = useMemo2(() => ({ cwd, localEnvironment, revision, copy: copy13 }), [cwd, localEnvironment, revision, copy13]);
+  const [saved, setSaved] = useState12(null);
+  useEffect10(() => {
+    const { cwd: cwd2, localEnvironment: localEnvironment2, copy: copy14 } = request;
+    if (!cwd2) return;
+    let live2 = true;
+    let named;
+    void localEnvironment2.actions(cwd2).then((entries) => {
+      if (!live2 || !entries.length) return;
+      const items2 = entries.map((entry) => ({
+        ...entry,
+        run: () => {
+          if (!live2) return;
+          void localEnvironment2.run({ cwd: cwd2, id: entry.id }).catch((error) => host16.notifyError(error, copy14.actionError));
+        }
+      }));
+      named = items2.filter((entry) => entry.id !== "setup" && entry.id !== "cleanup");
+      setSaved({ request, entries: items2, named });
+      if (named.length) viewProjectActions.set(named);
+    }, () => {
+    });
+    return () => {
+      live2 = false;
+      if (named?.length && viewProjectActions.get() === named) viewProjectActions.set([]);
+    };
+  }, [request]);
+  return saved?.request === request ? saved : null;
 }
 function CardSlot({ roster, panes, actions, localEnvironment, selection, updates, hiddenSummary, setLayout }) {
   const { locale: locale3 } = useI18n6();
   const copy13 = labels9[locale3] || labels9.en;
   const focus = useFocusedWorkspace(true);
   const isTile = focus?.view.kind === "tile";
-  const files = useValue6(host16.paneVisibility("files"));
-  const review = useValue6(host16.paneVisibility("review"));
-  const agents = useValue6(panes.visibility.agents);
-  const sources = useValue6(panes.visibility.sources);
-  const changes2 = useValue6(panes.visibility.changes);
+  const files = useValue7(host16.paneVisibility("files"));
+  const review = useValue7(host16.paneVisibility("review"));
+  const agents = useValue7(panes.visibility.agents);
+  const sources = useValue7(panes.visibility.sources);
+  const changes2 = useValue7(panes.visibility.changes);
   const eligible = Boolean(focus) && !files && !review && !agents && !sources && !changes2;
   const surface5 = focus?.surface;
   const pane = focus?.pane;
@@ -15348,7 +15746,7 @@ function CardSlot({ roster, panes, actions, localEnvironment, selection, updates
     focus?.owner?.profile,
     focus?.owner?.connectionId
   ]);
-  const hiddenFor = useValue6(hiddenSummary);
+  const hiddenFor = useValue7(hiddenSummary);
   const open = hiddenFor !== summaryKey;
   const layoutKnown = !eligible || !open || roomy !== null;
   const data = useWorkspaceData(
@@ -15359,9 +15757,7 @@ function CardSlot({ roster, panes, actions, localEnvironment, selection, updates
     !(eligible && open && roomy)
   );
   const cwd = focus && !isTile && data.scope?.connectionId === "local" ? data.snapshot?.cwd : "";
-  const actionRevision = useValue6(localEnvironment.revision);
-  const [savedActions, setSavedActions] = useState12(null);
-  const projectActions = savedActions && savedActions.cwd === cwd ? savedActions.entries : [];
+  const projectActions = useProjectActions(cwd, localEnvironment, copy13);
   const [closed, setClosed] = useState12(null);
   const lastToggle = useRef6(null);
   const motion2 = lastToggle.current;
@@ -15378,19 +15774,12 @@ function CardSlot({ roster, panes, actions, localEnvironment, selection, updates
       setLayout(pane, eligible && roomy && open, animated);
     }
   }, [pane, surface5, eligible, roomy, open, animated, setLayout]);
-  useEffect10(() => {
-    if (!cwd) return;
-    let live2 = true;
-    void localEnvironment.actions(cwd).then((entries) => {
-      if (live2) setSavedActions({ cwd, entries });
-    }, () => {
-    });
-    return () => {
-      live2 = false;
-    };
-  }, [cwd, localEnvironment, actionRevision]);
-  const projectToolbar = h18(ProjectActions, { entries: projectActions, cwd, localEnvironment, copy: copy13 });
+  const projectToolbar = h18(ProjectActions, { named: projectActions?.named || [], copy: copy13 });
   if (!eligible || !roomy) return projectToolbar;
+  function setOpen(next) {
+    lastToggle.current = { key: summaryKey, surface: surface5, pane, open: next };
+    hiddenSummary.set(next ? null : summaryKey);
+  }
   function disclosure2(section2) {
     return {
       expanded: closed?.key !== data.key || !closed.sections.has(section2),
@@ -15414,10 +15803,7 @@ function CardSlot({ roster, panes, actions, localEnvironment, selection, updates
         "aria-expanded": open,
         "aria-controls": cardId,
         "aria-label": open ? copy13.hide : copy13.show,
-        onClick: () => {
-          lastToggle.current = { key: summaryKey, surface: surface5, pane, open: !open };
-          hiddenSummary.set(open ? summaryKey : null);
-        }
+        onClick: () => setOpen(!open)
       },
       icon5("panel")
     )),
@@ -15426,12 +15812,13 @@ function CardSlot({ roster, panes, actions, localEnvironment, selection, updates
       copy: copy13,
       shown: open,
       animated,
+      onHide: () => setOpen(false),
       roster,
       panes,
       actions,
       localEnvironment,
       data,
-      projectActions,
+      projectActions: projectActions?.entries || [],
       disclosure: disclosure2,
       selection,
       updates,
@@ -15448,9 +15835,9 @@ function registerWorkspaceCard(ctx, themeName2, roster, localEnvironment) {
   if (typeof host16.paneVisibility !== "function" || !host16.state.focusedSessionOwner) return;
   const scope4 = `:root[data-hermes-codex-visual][data-hermes-theme="${CSS.escape(themeName2)}"]`;
   const actions = registerWorkspaceActions(ctx, scope4, localEnvironment);
-  const selection = atom5(null);
-  const updates = atom5(0);
-  const hiddenSummary = atom5(null);
+  const selection = atom6(null);
+  const updates = atom6(0);
+  const hiddenSummary = atom6(null);
   const layoutMarker = "data-hcv-summary-layout";
   let layoutPane = null;
   function clearLayout(pane) {
@@ -15702,7 +16089,7 @@ ${scope4} [data-hcv-context-toggle] {
 // source/local-environment.js
 import { createElement as h19, useRef as useRef7, useState as useState13 } from "react";
 import {
-  atom as atom6,
+  atom as atom7,
   Button as Button3,
   Dialog as Dialog3,
   DialogContent as DialogContent3,
@@ -15715,7 +16102,7 @@ import {
   PopoverContent,
   PopoverTrigger,
   TITLEBAR_AREAS as TITLEBAR_AREAS6,
-  useValue as useValue7
+  useValue as useValue8
 } from "@hermes/plugin-sdk";
 
 // source/local-environment-run.js
@@ -15794,7 +16181,7 @@ function runLocalScript({ desktop, platform, cwd, source, script, stillLocal, up
   let id2, offData, offExit;
   let stopped = false;
   let begun = false;
-  let pending = "";
+  let pending2 = "";
   let output = "";
   const release = () => {
     offData?.();
@@ -15827,15 +16214,15 @@ function runLocalScript({ desktop, platform, cwd, source, script, stillLocal, up
       offData = terminal2.onData(id2, (value2) => {
         if (stopped || typeof value2 !== "string") return;
         if (!begun) {
-          pending += value2;
-          const at = pending.indexOf(marker6);
+          pending2 += value2;
+          const at = pending2.indexOf(marker6);
           if (at === -1) {
-            pending = pending.slice(-marker6.length);
+            pending2 = pending2.slice(-marker6.length);
             return;
           }
           begun = true;
-          value2 = pending.slice(at + marker6.length).replace(/^\r?\n/, "");
-          pending = "";
+          value2 = pending2.slice(at + marker6.length).replace(/^\r?\n/, "");
+          pending2 = "";
         }
         output = (output + cleanOutput(value2)).slice(-18e3);
         update({ state: "running", output });
@@ -16114,7 +16501,7 @@ function Actions({ actions, onChange, t }) {
           type: "button",
           "aria-label": t.remove,
           title: t.remove,
-          onClick: () => onChange(actions.filter((item) => item.id !== action.id))
+          onClick: () => onChange(actions.filter((item2) => item2.id !== action.id))
         }, icon6("trash"))
       ),
       h19(
@@ -16278,16 +16665,16 @@ function TerminalResult({ result, stop, close: close2 }) {
   );
 }
 function EnvironmentSlot({ model, result, close: close2, save, stop, closeResult }) {
-  const target = useValue7(model);
-  const run = useValue7(result);
+  const target = useValue8(model);
+  const run = useValue8(result);
   if (target) return h19(EnvironmentDialog, { key: target.key, target, close: close2, save });
   return run ? h19(TerminalResult, { result: run, stop, close: closeResult }) : null;
 }
 function registerLocalEnvironment(ctx, active3) {
   const root = document.documentElement;
-  const model = atom6(null);
-  const result = atom6(null);
-  const revisionSignal = atom6(0);
+  const model = atom7(null);
+  const result = atom7(null);
+  const revisionSignal = atom7(0);
   const platform = desktopPlatform();
   const close2 = () => model.set(null);
   const closeResult = () => result.set(null);
@@ -16623,7 +17010,7 @@ function createTurnControl({ request, changed = () => {
       lastAction: "stop",
       attempt: previous?.lastAction === "stop" && previous.attempt || attempt
     };
-    const pending = Promise.resolve().then(async () => {
+    const pending2 = Promise.resolve().then(async () => {
       try {
         const result = await request(target, "session.interrupt", {
           session_id: target.runtimeId,
@@ -16648,16 +17035,16 @@ function createTurnControl({ request, changed = () => {
         notify();
       }
     });
-    state.pending = pending;
+    state.pending = pending2;
     set(key2, state);
-    return pending;
+    return pending2;
   }
   async function resume(target) {
     const key2 = turnControlKey(target), previous = get(target);
     if (previous?.pending) return previous.pending;
     if (!key2 || disposed || previous?.phase !== "stopped" || !previous.checkpoint) throw new Error("No confirmed checkpoint");
     const state = { ...previous, phase: "resuming", lastAction: "resume" };
-    const pending = Promise.resolve().then(async () => {
+    const pending2 = Promise.resolve().then(async () => {
       try {
         const result = await request(target, "session.continue_tree", {
           session_id: target.runtimeId,
@@ -16678,9 +17065,9 @@ function createTurnControl({ request, changed = () => {
         notify();
       }
     });
-    state.pending = pending;
+    state.pending = pending2;
     set(key2, state);
-    return pending;
+    return pending2;
   }
   function invalidate(target) {
     const key2 = turnControlKey(target);
@@ -17028,11 +17415,11 @@ function syncTurnFilePreviewRows(files, rows2, cwd, russian) {
   const entries = /* @__PURE__ */ new Map();
   const rowKeys = /* @__PURE__ */ new Map();
   const cardKeys = /* @__PURE__ */ new Map();
-  for (const item of rows2) {
-    const key2 = safeFileKey(item.path, cwd);
+  for (const item2 of rows2) {
+    const key2 = safeFileKey(item2.path, cwd);
     if (!key2) continue;
     const list2 = rowKeys.get(key2) || [];
-    list2.push(item);
+    list2.push(item2);
     rowKeys.set(key2, list2);
   }
   for (const candidate2 of candidates2) {
@@ -17054,15 +17441,15 @@ function syncTurnFilePreviewRows(files, rows2, cwd, russian) {
     clearRowPreview(entry);
     files.previewRows.delete(row6);
   }
-  const currentRows = new Set(rows2.map((item) => item.row));
+  const currentRows = new Set(rows2.map((item2) => item2.row));
   for (const row6 of files.previewGridRows || []) if (!currentRows.has(row6)) row6.style.removeProperty("--hcv-file-grid-row");
   files.previewGridRows = currentRows;
   list.setAttribute("data-hcv-file-preview-list", "");
-  rows2.forEach((item, index) => {
-    item.row.style.setProperty("--hcv-file-grid-row", String(index + 1));
-    const match = entries.get(item.row);
+  rows2.forEach((item2, index) => {
+    item2.row.style.setProperty("--hcv-file-grid-row", String(index + 1));
+    const match = entries.get(item2.row);
     if (!match) return;
-    let entry = files.previewRows.get(item.row);
+    let entry = files.previewRows.get(item2.row);
     if (!entry) {
       const actions = document.createElement("div");
       actions.setAttribute("data-hcv-generated", "");
@@ -17074,7 +17461,7 @@ function syncTurnFilePreviewRows(files, rows2, cwd, russian) {
       secondary2.type = "button";
       secondary2.setAttribute("data-hcv-file-row-secondary", "");
       actions.append(preview3, secondary2);
-      entry = { row: item.row, actions, preview: preview3, secondary: secondary2, delivery: match.delivery };
+      entry = { row: item2.row, actions, preview: preview3, secondary: secondary2, delivery: match.delivery };
       entry.onFocus = () => {
         window.clearTimeout(entry.blurTimer);
         entry.actions.setAttribute("data-hcv-file-row-focused", "");
@@ -17093,14 +17480,14 @@ function syncTurnFilePreviewRows(files, rows2, cwd, russian) {
       actions.addEventListener("focusout", entry.onBlur);
       preview3.addEventListener("click", () => entry.delivery.preview.click());
       secondary2.addEventListener("click", () => entry.delivery.secondary.click());
-      files.previewRows.set(item.row, entry);
+      files.previewRows.set(item2.row, entry);
     }
     entry.delivery = match.delivery;
     entry.actions.style.setProperty("--hcv-file-grid-row", String(index + 1));
-    if (item.row.nextElementSibling !== entry.actions) item.row.after(entry.actions);
-    item.row.setAttribute("data-hcv-file-preview-row", "");
+    if (item2.row.nextElementSibling !== entry.actions) item2.row.after(entry.actions);
+    item2.row.setAttribute("data-hcv-file-preview-row", "");
     match.delivery.wrapper.setAttribute("data-hcv-merged-preview-wrapper", "");
-    const displayPath = item.path || item.basename;
+    const displayPath = item2.path || item2.basename;
     const previewLabel = russian ? `\u041E\u0442\u043A\u0440\u044B\u0442\u044C \u0444\u0430\u0439\u043B ${displayPath}` : `Open file ${displayPath}`;
     entry.preview.setAttribute("aria-label", previewLabel);
     entry.preview.title = previewLabel;
@@ -17711,13 +18098,13 @@ function registerTurnExperience(ctx, active3, stoppedTurns, history2) {
     }
     for (const pair5 of activePairs) {
       const view = nativeSessionView(pair5.closest("[data-chat-surface]"))?.view;
-      const atom8 = view?.$busy;
+      const atom9 = view?.$busy;
       const current = busyViews.get(pair5);
-      if (current?.atom === atom8) continue;
+      if (current?.atom === atom9) continue;
       current?.stop();
       busyViews.delete(pair5);
-      if (typeof atom8?.get !== "function" || typeof atom8?.listen !== "function") continue;
-      busyViews.set(pair5, { atom: atom8, stop: atom8.listen(() => {
+      if (typeof atom9?.get !== "function" || typeof atom9?.listen !== "function") continue;
+      busyViews.set(pair5, { atom: atom9, stop: atom9.listen(() => {
         for (const group2 of pair5.querySelectorAll(`:scope > ${response4}`)) dirty.add(group2);
         schedule();
       }) });
@@ -17880,7 +18267,7 @@ function registerTurnExperience(ctx, active3, stoppedTurns, history2) {
     host18.state.focusedStoredSessionId,
     host18.state.connectionId,
     host18.state.profile
-  ].map((atom8) => atom8.listen(queue));
+  ].map((atom9) => atom9.listen(queue));
   queue();
   ctx.onDispose(() => {
     observer.disconnect();
@@ -17901,9 +18288,9 @@ function registerTurnExperience(ctx, active3, stoppedTurns, history2) {
 import { host as host19 } from "@hermes/plugin-sdk";
 
 // source/primary-turn-history-owner.js
-var value = (atom8) => {
+var value = (atom9) => {
   try {
-    return atom8?.get?.();
+    return atom9?.get?.();
   } catch {
     return void 0;
   }
@@ -18027,7 +18414,7 @@ function registerChatTurnHistory(ctx, active3) {
     if (observedView !== next) {
       viewStops.forEach((stop) => stop());
       observedView = next;
-      viewStops = next ? [next.$runtimeId, next.$storedId].map((atom8) => atom8.listen(targetChanged)) : [];
+      viewStops = next ? [next.$runtimeId, next.$storedId].map((atom9) => atom9.listen(targetChanged)) : [];
     }
     if (!samePrimaryHistoryTarget(target, observedTarget) || targetKey(target) !== requested) scopeChanged(target);
   }
@@ -18254,7 +18641,7 @@ function registerChatTurnHistory(ctx, active3) {
     host19.state.focusedSessionId,
     host19.state.focusedStoredSessionId,
     host19.state.focusedSessionOwner
-  ].filter(Boolean).map((atom8) => atom8.subscribe(targetChanged));
+  ].filter(Boolean).map((atom9) => atom9.subscribe(targetChanged));
   const observer = new MutationObserver((records) => {
     const observePrimary = enabled2(), observeTiles = tiles.observing();
     if (!observePrimary && !observeTiles) return;
@@ -18277,14 +18664,14 @@ function registerChatTurnHistory(ctx, active3) {
                 announce(node4);
                 found = true;
               }
-              for (const item of node4.querySelectorAll(pair4)) {
-                announce(item);
+              for (const item2 of node4.querySelectorAll(pair4)) {
+                announce(item2);
                 found = true;
               }
             }
           }
-          for (let item = target.closest(pair4); item && inPrimary.contains(item); item = item.parentElement?.closest(pair4)) {
-            announce(item);
+          for (let item2 = target.closest(pair4); item2 && inPrimary.contains(item2); item2 = item2.parentElement?.closest(pair4)) {
+            announce(item2);
             found = true;
           }
           if (!found) announce();
@@ -18644,7 +19031,7 @@ function readChat(session, state) {
   const messages3 = view.$messages?.get();
   const answer2 = Array.isArray(messages3) && messages3.at(-1);
   if (!answer2?.id || answer2.role !== "assistant" || answer2.pending || answer2.interim || answer2.error || answer2.recovered) return;
-  const question = messages3.findLast((item) => item.role === "user");
+  const question = messages3.findLast((item2) => item2.role === "user");
   let last = spacer.previousElementSibling;
   if (last?.dataset.slot === "tool-approval-stack") last = last.previousElementSibling;
   if (!question?.id || !last?.matches('[data-slot="aui_message-group"], [data-slot="aui_turn-pair"]')) return;
@@ -19677,9 +20064,9 @@ function registerChatDisplay(ctx, active3) {
     const group2 = container.closest('[data-slot="aui_message-group"]');
     const thread = group2?.parentElement;
     const groupIndex = thread ? [...thread.children].indexOf(group2) : -1;
-    let pending = 0;
+    let pending2 = 0;
     cancel.addEventListener("click", () => {
-      if (pending) return;
+      if (pending2) return;
       const escape = () => {
         const handler = committedFiber(input)?.memoizedProps?.onKeyDown;
         if (typeof handler !== "function" || !input.isConnected) return;
@@ -19688,19 +20075,19 @@ function registerChatDisplay(ctx, active3) {
       };
       const suggestionOpen = Boolean(container.parentElement.querySelector('[role="listbox"]'));
       escape();
-      pending = requestAnimationFrame(() => {
+      pending2 = requestAnimationFrame(() => {
         if (suggestionOpen && input.isConnected) escape();
-        pending = requestAnimationFrame(restoreFocus);
+        pending2 = requestAnimationFrame(restoreFocus);
       });
       function restoreFocus() {
-        pending = 0;
+        pending2 = 0;
         if (input.isConnected || !thread?.isConnected) return;
         const replacement = group2.isConnected ? group2 : thread.children.item(groupIndex);
         replacement?.querySelector(bubbleSelector2)?.focus({ preventScroll: true });
       }
     });
     const state = { cancel, input, send: send2, dispose() {
-      if (container.isConnected) cancelAnimationFrame(pending);
+      if (container.isConnected) cancelAnimationFrame(pending2);
       cancel.remove();
       send2.removeAttribute("data-hcv-edit-send");
       container.removeAttribute("data-hcv-edit-controls");
@@ -19940,7 +20327,7 @@ function registerChatFileLinks(ctx, active3, candidate2) {
       ${linkCSS}:focus-visible, ${secondaryCSS}:focus-visible { outline-color: Highlight; }
     }
   `, { surface: "[data-hcv-file-reference]", retainAfterFirstUse: true });
-  const pending = /* @__PURE__ */ new Set();
+  const pending2 = /* @__PURE__ */ new Set();
   let frame2 = 0;
   let connected = false;
   function clear(card2) {
@@ -19980,22 +20367,22 @@ function registerChatFileLinks(ctx, active3, candidate2) {
     const element7 = node4 instanceof Element ? node4 : node4?.parentElement;
     if (!element7 || element7.closest(control2)) return;
     const card2 = element7.closest(`:is(${candidate2}, ${marked})`);
-    if (card2?.closest(scope2)) pending.add(card2);
+    if (card2?.closest(scope2)) pending2.add(card2);
   }
   function collect(node4) {
     if (!(node4 instanceof Element) || node4.closest(control2)) return;
     queueCard(node4);
     if (node4.closest(scope2) || node4.querySelector(scope2)) {
-      for (const item of node4.querySelectorAll(candidate2)) if (item.closest(scope2)) pending.add(item);
+      for (const item2 of node4.querySelectorAll(candidate2)) if (item2.closest(scope2)) pending2.add(item2);
     }
   }
   function flush() {
     frame2 = 0;
-    for (const card2 of pending) if (card2.isConnected && card2.closest(scope2)) update(card2);
-    pending.clear();
+    for (const card2 of pending2) if (card2.isConnected && card2.closest(scope2)) update(card2);
+    pending2.clear();
   }
   function schedule() {
-    if (pending.size && !frame2) frame2 = requestAnimationFrame(flush);
+    if (pending2.size && !frame2) frame2 = requestAnimationFrame(flush);
   }
   const observer = new MutationObserver((records) => {
     for (const record2 of records) {
@@ -20013,7 +20400,7 @@ function registerChatFileLinks(ctx, active3, candidate2) {
     observer.disconnect();
     cancelAnimationFrame(frame2);
     frame2 = 0;
-    pending.clear();
+    pending2.clear();
     if (enabled2) {
       collect(document.body);
       schedule();
@@ -20035,7 +20422,7 @@ function registerChatFileLinks(ctx, active3, candidate2) {
     observer.disconnect();
     theme2.disconnect();
     cancelAnimationFrame(frame2);
-    pending.clear();
+    pending2.clear();
     for (const card2 of document.querySelectorAll(marked)) clear(card2);
   });
 }
@@ -20366,7 +20753,7 @@ function registerChatImages(ctx, active3) {
     retainAfterFirstUse: true
   });
   const marked4 = /* @__PURE__ */ new Set();
-  const pending = /* @__PURE__ */ new Set();
+  const pending2 = /* @__PURE__ */ new Set();
   const selectors = `${row3}, ${group}, ${nativeDialog}, ${attachments} > ${pill}`;
   const markedSelector = `${analysis}, ${analysisGroup}, ${strip}, ${label}, ${enhanced}, ${close}, ${pager}, [data-hcv-image-path-tip]`;
   const colors = matchMedia("(forced-colors: active)");
@@ -20464,7 +20851,7 @@ function registerChatImages(ctx, active3) {
   }
   function flush() {
     frame2 = 0;
-    for (const node4 of pending) {
+    for (const node4 of pending2) {
       if (!node4.isConnected) continue;
       if (node4.matches(row3) && node4.closest(chat)) {
         if (successfulVision(node4) && decorate(disclosureButton(node4), 1)) mark2(node4, "data-hcv-viewed-image");
@@ -20488,15 +20875,15 @@ function registerChatImages(ctx, active3) {
           continue;
         }
         const rows2 = details && !details.hasAttribute("data-tool-ticker") ? Array.from(details.children) : [];
-        const eligible = count > 1 && rows2.length === count && rows2.every((item) => item.matches(row3) && successfulVision(item));
+        const eligible = count > 1 && rows2.length === count && rows2.every((item2) => item2.matches(row3) && successfulVision(item2));
         if (eligible && rows2.every(hasPhotoOnly)) {
           mark2(details, "data-hcv-image-strip");
         } else {
           details?.removeAttribute("data-hcv-image-strip");
           marked4.delete(details);
           if (eligible) {
-            for (const item of rows2) {
-              const inner = disclosureButton(item);
+            for (const item2 of rows2) {
+              const inner = disclosureButton(item2);
               if (inner?.getAttribute("aria-expanded") === "false") inner.click();
             }
           }
@@ -20510,7 +20897,7 @@ function registerChatImages(ctx, active3) {
         if (container) mark2(container, "data-hcv-image-path-tip");
       }
     }
-    pending.clear();
+    pending2.clear();
     if (prune) {
       prune = false;
       for (const node4 of marked4) if (!node4.isConnected) marked4.delete(node4);
@@ -20520,19 +20907,19 @@ function registerChatImages(ctx, active3) {
   }
   function collect(node4) {
     if (!(node4 instanceof Element)) return;
-    if (node4.matches(selectors)) pending.add(node4);
-    for (const child of node4.querySelectorAll(selectors)) pending.add(child);
+    if (node4.matches(selectors)) pending2.add(node4);
+    for (const child of node4.querySelectorAll(selectors)) pending2.add(child);
   }
   function queue() {
-    if (!frame2 && (pending.size || prune)) frame2 = requestAnimationFrame(flush);
+    if (!frame2 && (pending2.size || prune)) frame2 = requestAnimationFrame(flush);
   }
   const changes2 = new MutationObserver((records) => {
     for (const { target, addedNodes, removedNodes, type } of records) {
       const element7 = target instanceof Element ? target : target.parentElement;
       const parent = element7?.closest(selectors);
-      if (parent) pending.add(parent);
+      if (parent) pending2.add(parent);
       const toolRun = parent?.matches(row3) && parent.closest(group);
-      if (toolRun) pending.add(toolRun);
+      if (toolRun) pending2.add(toolRun);
       if (type === "childList") {
         for (const child of addedNodes) collect(child);
         if (!prune && marked4.size) for (const child of removedNodes) {
@@ -20551,7 +20938,7 @@ function registerChatImages(ctx, active3) {
     frame2 = 0;
     prune = false;
     opener = nextImage = null;
-    pending.clear();
+    pending2.clear();
     for (const node4 of marked4) {
       if (node4.matches(`${label}, ${close}, ${pager}`)) node4.remove();
       else {
@@ -20724,7 +21111,7 @@ function registerChatSkills(ctx, active3) {
     ${linkCSS}:focus-visible { outline: 2px solid var(--hcv-focus); outline-offset: 2px; border-radius: 2px; }
     @media (forced-colors: active) { ${linkCSS} > [aria-hidden]::before { background: LinkText; forced-color-adjust: none; } }
   `, { surface: "[data-hcv-skill-link]", retainAfterFirstUse: true });
-  const pending = /* @__PURE__ */ new Set();
+  const pending2 = /* @__PURE__ */ new Set();
   let frame2 = 0;
   function clear(card2) {
     card2.querySelector(`:scope > ${link}`)?.remove();
@@ -20763,18 +21150,18 @@ function registerChatSkills(ctx, active3) {
   function collect(node4) {
     if (!(node4 instanceof Element) || node4.closest(link)) return;
     const card2 = node4.closest(`:is(${candidate}, ${marked2})`);
-    if (card2?.closest(scope3)) pending.add(card2);
+    if (card2?.closest(scope3)) pending2.add(card2);
     if (node4.closest(scope3) || node4.querySelector(scope3)) {
-      for (const entry of node4.querySelectorAll(candidate)) if (entry.closest(scope3)) pending.add(entry);
+      for (const entry of node4.querySelectorAll(candidate)) if (entry.closest(scope3)) pending2.add(entry);
     }
   }
   function flush() {
     frame2 = 0;
-    for (const card2 of pending) if (card2.isConnected && card2.closest(scope3)) update(card2);
-    pending.clear();
+    for (const card2 of pending2) if (card2.isConnected && card2.closest(scope3)) update(card2);
+    pending2.clear();
   }
   const schedule = () => {
-    if (pending.size && !frame2) frame2 = requestAnimationFrame(flush);
+    if (pending2.size && !frame2) frame2 = requestAnimationFrame(flush);
   };
   const enabled2 = () => document.documentElement.matches(active3);
   const observer = new MutationObserver((records) => {
@@ -20788,7 +21175,7 @@ function registerChatSkills(ctx, active3) {
     observer.disconnect();
     cancelAnimationFrame(frame2);
     frame2 = 0;
-    pending.clear();
+    pending2.clear();
     if (enabled2()) {
       collect(document.body);
       schedule();
@@ -20804,7 +21191,7 @@ function registerChatSkills(ctx, active3) {
     observer.disconnect();
     theme2.disconnect();
     cancelAnimationFrame(frame2);
-    pending.clear();
+    pending2.clear();
     for (const card2 of document.querySelectorAll(marked2)) clear(card2);
   });
 }
@@ -21033,21 +21420,21 @@ function activityGroups(partsFor, setSite = () => {
   }
   function present(parts, russian, running) {
     const descriptions2 = parts.map(describeActivity);
-    const pending = running ? pendingActivityPart(parts) : void 0;
-    const selected2 = pending ? [pending] : parts;
-    const view = activityPresentation(selected2, Boolean(pending), russian, false, true);
+    const pending2 = running ? pendingActivityPart(parts) : void 0;
+    const selected2 = pending2 ? [pending2] : parts;
+    const view = activityPresentation(selected2, Boolean(pending2), russian, false, true);
     if (!view) return null;
-    view.workingCommand = Boolean(pending && view.icon === "activityTerminal");
-    const browser = descriptions2.find((item) => item?.kind === "chrome" || item?.kind === "browser");
-    if (browser && !pending && !descriptions2.some((item) => item?.sources?.length)) {
+    view.workingCommand = Boolean(pending2 && view.icon === "activityTerminal");
+    const browser = descriptions2.find((item2) => item2?.kind === "chrome" || item2?.kind === "browser");
+    if (browser && !pending2 && !descriptions2.some((item2) => item2?.sources?.length)) {
       view.icon = browser.icon;
-      view.site = descriptions2.find((item) => item?.kind === browser.kind && item.origin)?.origin;
+      view.site = descriptions2.find((item2) => item2?.kind === browser.kind && item2.origin)?.origin;
     }
     if (!view.label) {
       const kind = describeActivity(selected2.at(-1))?.kind;
       const labels13 = {
-        skill: pending ? russian ? "\u0427\u0438\u0442\u0430\u0435\u0442 \u0441\u043A\u0438\u043B\u043B" : "Reading a skill" : russian ? "\u041F\u0440\u043E\u0447\u0438\u0442\u0430\u043B \u0441\u043A\u0438\u043B\u043B" : "Read a skill",
-        image: pending ? russian ? "\u0421\u043C\u043E\u0442\u0440\u0438\u0442 \u0438\u0437\u043E\u0431\u0440\u0430\u0436\u0435\u043D\u0438\u044F" : "Viewing images" : russian ? "\u041F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u0435\u043B \u0438\u0437\u043E\u0431\u0440\u0430\u0436\u0435\u043D\u0438\u044F" : "Viewed images"
+        skill: pending2 ? russian ? "\u0427\u0438\u0442\u0430\u0435\u0442 \u0441\u043A\u0438\u043B\u043B" : "Reading a skill" : russian ? "\u041F\u0440\u043E\u0447\u0438\u0442\u0430\u043B \u0441\u043A\u0438\u043B\u043B" : "Read a skill",
+        image: pending2 ? russian ? "\u0421\u043C\u043E\u0442\u0440\u0438\u0442 \u0438\u0437\u043E\u0431\u0440\u0430\u0436\u0435\u043D\u0438\u044F" : "Viewing images" : russian ? "\u041F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u0435\u043B \u0438\u0437\u043E\u0431\u0440\u0430\u0436\u0435\u043D\u0438\u044F" : "Viewed images"
       };
       view.label = labels13[kind] || (russian ? "\u0412\u044B\u043F\u043E\u043B\u043D\u0438\u043B \u0434\u0435\u0439\u0441\u0442\u0432\u0438\u044F" : "Completed actions");
     }
@@ -21062,8 +21449,8 @@ function activityGroups(partsFor, setSite = () => {
     function settle() {
       const items2 = entries;
       entries = [];
-      const nodes = items2.map((item) => item.node);
-      const parts = items2.flatMap((item) => item.parts);
+      const nodes = items2.map((item2) => item2.node);
+      const parts = items2.flatMap((item2) => item2.parts);
       if (nodes.length < 2 || !parts.length) return;
       const view = present(parts, russian, running);
       if (view?.label) ranges.push({ nodes, view });
@@ -21089,7 +21476,7 @@ function activityGroups(partsFor, setSite = () => {
           const parts = partsFor(node4);
           const descriptions2 = parts.map(describeActivity);
           if (node4.matches('[aria-hidden="true"], [inert]')) continue;
-          if (!parts.length || node4.matches(protectedContent) || node4.querySelector(protectedContent) || descriptions2.some((item) => !item || item.blocked || item.pending && !running) || descriptions2.every((item) => item.kind === "image")) settle();
+          if (!parts.length || node4.matches(protectedContent) || node4.querySelector(protectedContent) || descriptions2.some((item2) => !item2 || item2.blocked || item2.pending && !running) || descriptions2.every((item2) => item2.kind === "image")) settle();
           else entries.push({ node: node4, parts });
           continue;
         }
@@ -21164,9 +21551,9 @@ function activityGroups(partsFor, setSite = () => {
       for (const node4 of container.children) {
         if (node4.hasAttribute(activityRepeatGroup)) continue;
         const parts = node4.matches('[data-tool-row][data-slot="tool-block"]') ? partsFor(node4) : [];
-        const item = parts.length === 1 ? describeActivity(parts[0]) : null;
-        const source = item?.sources?.length === 1 ? item.sources[0] : null;
-        const key2 = item?.kind === "integration" && item.repeatable !== false && !item.pending && !item.failed && !item.blocked && source && item.action ? source.key + ":" + source.tool + ":" + item.action : "";
+        const item2 = parts.length === 1 ? describeActivity(parts[0]) : null;
+        const source = item2?.sources?.length === 1 ? item2.sources[0] : null;
+        const key2 = item2?.kind === "integration" && item2.repeatable !== false && !item2.pending && !item2.failed && !item2.blocked && source && item2.action ? source.key + ":" + source.tool + ":" + item2.action : "";
         if (!key2 || identity && identity !== key2) settle();
         if (key2) {
           identity = key2;
@@ -21856,7 +22243,7 @@ function registerChatActivity(ctx, active3) {
 `;
   mountStyle(ctx, style, { surface: `[data-slot="tool-block"], [data-tool-summary], ${thinkingSelector}, ${receiptSelector}, [data-hcv-agent-rows]` });
   const syncFileDiff = fileDiffDisclosure(committedFiber);
-  const pending = /* @__PURE__ */ new Set();
+  const pending2 = /* @__PURE__ */ new Set();
   const pendingResponses = /* @__PURE__ */ new Set();
   const rowReads = /* @__PURE__ */ new Map();
   const runReads = /* @__PURE__ */ new Map();
@@ -22008,10 +22395,10 @@ function registerChatActivity(ctx, active3) {
   }
   function queue(entry) {
     if (entry.matches(rowSelector2) && entry.closest(surface3)) syncFileDiff(entry);
-    pending.add(entry);
+    pending2.add(entry);
     if (entry.matches(rowSelector2)) {
       const summary4 = entry.closest("[data-tool-group]")?.querySelector(directSummary);
-      if (summary4) pending.add(summary4);
+      if (summary4) pending2.add(summary4);
     }
     queueResponse(entry.closest(responseSelector));
   }
@@ -22030,7 +22417,7 @@ function registerChatActivity(ctx, active3) {
       if (response6.isConnected && response6.closest(surface3)) groups2.sync(response6, russian);
     }
     pendingResponses.clear();
-    for (const entry of pending) {
+    for (const entry of pending2) {
       if (!entry.isConnected || !entry.closest(surface3)) {
         textChanges.set(entry);
         continue;
@@ -22055,7 +22442,7 @@ function registerChatActivity(ctx, active3) {
       const live2 = summary4 ? props?.live : Boolean(part && part.result === void 0 && part.completedAt == null && streaming2);
       const parts = summary4 ? readRun(entry) : part?.toolName ? [part] : [];
       const actions = summary4 ? parts.map(describeActivity) : [];
-      const commandRun = actions.some((item) => item?.kind === "command") && actions.every((item) => item && !item.blocked);
+      const commandRun = actions.some((item2) => item2?.kind === "command") && actions.every((item2) => item2 && !item2.blocked);
       const current = commandRun && live2 ? pendingActivityPart(parts) : void 0;
       const wrapped2 = entry.closest(`[${activityMember}]`);
       const standalone = !summary4 && !wrapped2 && !entry.closest("[data-tool-group]")?.querySelector(directSummary);
@@ -22081,7 +22468,7 @@ function registerChatActivity(ctx, active3) {
       );
       setSite(entry, title2, view?.site);
     }
-    pending.clear();
+    pending2.clear();
     clearReads();
     commandMotion.prune();
     textChanges.refresh();
@@ -22116,7 +22503,7 @@ function registerChatActivity(ctx, active3) {
       }
     }
     textChanges.refresh();
-    if ((pruneNeeded || pending.size || pendingResponses.size) && !frame2) frame2 = requestAnimationFrame(flush);
+    if ((pruneNeeded || pending2.size || pendingResponses.size) && !frame2) frame2 = requestAnimationFrame(flush);
   }
   const observer = new MutationObserver(markChanges);
   const textChanges = observeChatText(markChanges);
@@ -22148,7 +22535,7 @@ function registerChatActivity(ctx, active3) {
     cancelAnimationFrame(frame2);
     frame2 = 0;
     pruneNeeded = false;
-    pending.clear();
+    pending2.clear();
     pendingResponses.clear();
     if (next) {
       collect(document.body);
@@ -22203,7 +22590,7 @@ function protectedApproval(request) {
 }
 function approvalReview(response5, requestId2) {
   if (!requestId2 || !Array.isArray(response5?.approvals)) return null;
-  const matches = response5.approvals.filter((item) => item?.request_id === requestId2);
+  const matches = response5.approvals.filter((item2) => item2?.request_id === requestId2);
   if (matches.length !== 1) return null;
   const review = matches[0].hcv_review;
   if (review?.version !== 1 || review.complete !== true || typeof review.reason !== "string" || !review.reason.trim() || !Array.isArray(review.files) || !review.files.length || review.files.length > 100) return null;
@@ -22301,14 +22688,14 @@ function explanation(data, copy13, state, retry) {
     body2.append(legend);
     const files = node2("div", "files");
     files.setAttribute("tabindex", "0");
-    for (const item of state.review.files) {
+    for (const item2 of state.review.files) {
       const file = node2("section", "file");
       const title = node2("div", "file-title");
-      const filename = item.path.replaceAll("\\", "/").split("/").at(-1) || item.path;
+      const filename = item2.path.replaceAll("\\", "/").split("/").at(-1) || item2.path;
       title.append(node2("strong", "filename", filename));
-      if (item.operation !== "edit") title.append(node2("span", "file-operation", copy13[item.operation]));
+      if (item2.operation !== "edit") title.append(node2("span", "file-operation", copy13[item2.operation]));
       const diff = node2("pre", "diff");
-      const rawLines = item.diff.split("\n");
+      const rawLines = item2.diff.split("\n");
       const headerLines = rawLines[0]?.startsWith("--- ") && rawLines[1]?.startsWith("+++ ") ? 2 : 0;
       const lines = rawLines.slice(headerLines).filter((line) => !line.startsWith("@@ "));
       if (lines.at(-1) === "") lines.pop();
@@ -22319,7 +22706,7 @@ function explanation(data, copy13, state, retry) {
         else if (line.startsWith("+")) part.dataset.hcvDiffKind = "added";
         diff.append(part);
       }
-      file.append(title, node2("div", "path", item.path), diff);
+      file.append(title, node2("div", "path", item2.path), diff);
       files.append(file);
     }
     body2.append(files);
@@ -22466,7 +22853,7 @@ function registerChatApproval(ctx, active3) {
     const props = committedFiber(button6)?.memoizedProps;
     return props ? Boolean(props.disabled) : original.disabled;
   }
-  function pending(scope4, params = {}) {
+  function pending2(scope4, params = {}) {
     const payload = { session_id: scope4.session, profile: scope4.profile, ...params };
     if (typeof host22.requestProfile === "function") {
       return host22.requestProfile({
@@ -22491,7 +22878,7 @@ function registerChatApproval(ctx, active3) {
     if (key2 && (!state || !sameScope2(state.scope, scope4))) {
       state = { scope: scope4, loading: true, review: null, seen: false, markAttempted: false, markFailed: false };
       requests.set(key2, state);
-      pending(scope4).then((response5) => {
+      pending2(scope4).then((response5) => {
         if (requests.get(key2) !== state) return;
         state.review = approvalReview(response5, request.requestId);
       }).catch(() => {
@@ -22520,7 +22907,7 @@ function registerChatApproval(ctx, active3) {
     card2.setAttribute(extra, "");
     if (state.review && !state.markAttempted && !card2.closest(hiddenReview) && card2.getClientRects().length) {
       state.markAttempted = true;
-      pending(scope4, { hcv_seen_request_id: request.requestId }).then((response5) => {
+      pending2(scope4, { hcv_seen_request_id: request.requestId }).then((response5) => {
         if (requests.get(key2) !== state) return;
         state.seen = response5?.hcv_review_seen === true;
         state.markFailed = !state.seen;
@@ -22595,11 +22982,11 @@ function registerChatApproval(ctx, active3) {
       syncActivity(stack3);
       stack3.querySelectorAll(cardSelector2).forEach((card2) => syncCard(card2, used, runtimes));
     });
-    for (const [atom8, stop] of runtimeStops) if (!runtimes.has(atom8)) {
+    for (const [atom9, stop] of runtimeStops) if (!runtimes.has(atom9)) {
       stop();
-      runtimeStops.delete(atom8);
+      runtimeStops.delete(atom9);
     }
-    for (const atom8 of runtimes) if (!runtimeStops.has(atom8)) runtimeStops.set(atom8, atom8.listen(schedule));
+    for (const atom9 of runtimes) if (!runtimeStops.has(atom9)) runtimeStops.set(atom9, atom9.listen(schedule));
     for (const key2 of requests.keys()) if (!used.has(key2)) requests.delete(key2);
     for (const button6 of modifiedButtons.keys()) if (!button6.isConnected) modifiedButtons.delete(button6);
   }
@@ -22631,7 +23018,7 @@ function registerChatApproval(ctx, active3) {
     host22.state.focusedSessionId,
     host22.state.focusedSessionOwner,
     host22.state.gateway
-  ].filter(Boolean).map((atom8) => atom8.listen(schedule));
+  ].filter(Boolean).map((atom9) => atom9.listen(schedule));
   ctx.onDispose(() => {
     disposed = true;
     observer.disconnect();
@@ -22772,7 +23159,7 @@ function writeRichCopy(text7, html) {
 }
 function tableCss(active3) {
   const scroll = `${active3} [${wrapMark}]`;
-  const toolbar2 = `${active3} [${toolbarMark}]`;
+  const toolbar3 = `${active3} [${toolbarMark}]`;
   const dialog3 = `${active3} [${dialogMark}]`;
   const table = `${active3} [${tableMark}]`;
   const action = `${active3} [data-hcv-table-action]`;
@@ -22875,7 +23262,7 @@ function tableCss(active3) {
       black calc(var(--hcv-table-left) + var(--hcv-table-fade-left)) calc(var(--hcv-table-right) - var(--hcv-table-fade-right)),
       transparent var(--hcv-table-right));
   }
-  ${toolbar2} {
+  ${toolbar3} {
     position: sticky;
     inset-inline-start: 0;
     z-index: 12;
@@ -22883,7 +23270,7 @@ function tableCss(active3) {
     inline-size: 100%;
     pointer-events: none;
   }
-  ${toolbar2} > div {
+  ${toolbar3} > div {
     position: absolute;
     inset-block-start: 0;
     inset-inline-end: 0;
@@ -23009,7 +23396,7 @@ function tableCss(active3) {
   }
   @media (pointer: coarse), (hover: none) {
     ${scroll} { padding-block-start: 44px; }
-    ${toolbar2} > div { inset-block-start: -44px; opacity: 1; pointer-events: auto; }
+    ${toolbar3} > div { inset-block-start: -44px; opacity: 1; pointer-events: auto; }
   }
   @media (prefers-reduced-motion: no-preference) {
     ${action} { transition: background-color 150ms, color 150ms, scale 150ms; }
@@ -23025,7 +23412,7 @@ function tableCss(active3) {
 function registerChatTables(ctx, active3) {
   const root = document.documentElement;
   const states = /* @__PURE__ */ new Map();
-  const pending = /* @__PURE__ */ new Set();
+  const pending2 = /* @__PURE__ */ new Set();
   let frame2 = 0;
   let preview3;
   let tipTimer;
@@ -23181,19 +23568,19 @@ function registerChatTables(ctx, active3) {
   });
   function attach(table) {
     const wrapper = table.parentElement;
-    const toolbar2 = make2("div", toolbarMark);
+    const toolbar3 = make2("div", toolbarMark);
     const bar2 = document.createElement("div");
     const copy13 = button2("copy", strings().copy);
     const expand = button2("expand", strings().expand);
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
     const nativeAttributes = Object.fromEntries(["role", "tabindex", "aria-label"].map((name) => [name, wrapper.getAttribute(name)]));
-    const state = { table, wrapper, toolbar: toolbar2, copy: copy13, expand, listeners, nativeAttributes };
+    const state = { table, wrapper, toolbar: toolbar3, copy: copy13, expand, listeners, nativeAttributes };
     expand.setAttribute("aria-haspopup", "dialog");
     expand.setAttribute("aria-expanded", "false");
     bar2.append(copy13, expand);
-    toolbar2.append(bar2);
-    wrapper.prepend(toolbar2);
+    toolbar3.append(bar2);
+    wrapper.prepend(toolbar3);
     wrapper.setAttribute(wrapMark, "");
     table.setAttribute(tableMark, "");
     states.set(table, state);
@@ -23205,10 +23592,10 @@ function registerChatTables(ctx, active3) {
       else wrapper.setAttribute("data-overlay-surface", originalOverlay);
     };
     wrapper.addEventListener("focus", (event) => {
-      if (event.target === wrapper || toolbar2.contains(event.target)) wrapper.setAttribute("data-overlay-surface", "");
+      if (event.target === wrapper || toolbar3.contains(event.target)) wrapper.setAttribute("data-overlay-surface", "");
     }, { ...options, capture: true });
     wrapper.addEventListener("blur", () => queueMicrotask(() => {
-      if (document.activeElement !== wrapper && !toolbar2.contains(document.activeElement)) state.restoreOverlay();
+      if (document.activeElement !== wrapper && !toolbar3.contains(document.activeElement)) state.restoreOverlay();
     }), { ...options, capture: true });
     for (const control4 of [copy13, expand]) {
       control4.addEventListener("pointerenter", () => showTip(control4), options);
@@ -23249,21 +23636,21 @@ function registerChatTables(ctx, active3) {
       hideTip();
     }, options);
     wrapper.addEventListener("keydown", (event) => {
-      if (!wrapper.hasAttribute("data-hcv-table-overflow") || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.key !== "ArrowLeft" && event.key !== "ArrowRight" || event.target !== wrapper && !toolbar2.contains(event.target)) return;
+      if (!wrapper.hasAttribute("data-hcv-table-overflow") || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.key !== "ArrowLeft" && event.key !== "ArrowRight" || event.target !== wrapper && !toolbar3.contains(event.target)) return;
       event.preventDefault();
       wrapper.scrollBy({ left: (event.key === "ArrowLeft" ? -1 : 1) * (event.altKey ? wrapper.clientWidth : 40) });
     }, options);
     return state;
   }
   function detach(state) {
-    const { table, wrapper, toolbar: toolbar2, nativeAttributes } = state;
+    const { table, wrapper, toolbar: toolbar3, nativeAttributes } = state;
     if (preview3?.state === state) closePreview(false);
-    if (toolbar2.contains(tipButton)) hideTip();
+    if (toolbar3.contains(tipButton)) hideTip();
     state.listeners.abort();
     clearTimeout(state.copyTimer);
     resize.unobserve(table);
     resize.unobserve(wrapper);
-    toolbar2.remove();
+    toolbar3.remove();
     state.restoreOverlay();
     table.removeAttribute(tableMark);
     wrapper.removeAttribute(wrapMark);
@@ -23290,7 +23677,7 @@ function registerChatTables(ctx, active3) {
     if (enabled2) {
       const measured = [];
       let refresh = false;
-      for (const table of pending) {
+      for (const table of pending2) {
         if (!table.isConnected || !table.matches(nativeTable)) continue;
         const state = states.get(table) || attach(table);
         markColumns(table);
@@ -23302,7 +23689,7 @@ function registerChatTables(ctx, active3) {
       updateOverflow(measured);
       if (refresh) refreshPreview();
     }
-    pending.clear();
+    pending2.clear();
   }
   function queue() {
     if (!frame2) frame2 = requestAnimationFrame(flush);
@@ -23314,26 +23701,26 @@ function registerChatTables(ctx, active3) {
       const element7 = target instanceof Element ? target : target.parentElement;
       if (element7?.closest(`[${toolbarMark}], [${dialogMark}], [data-hcv-table-tip]`)) continue;
       const table = element7?.closest("table");
-      if (table?.matches(nativeTable)) pending.add(table);
+      if (table?.matches(nativeTable)) pending2.add(table);
       for (const node4 of addedNodes) {
         if (!(node4 instanceof Element)) continue;
-        if (node4.matches(nativeTable)) pending.add(node4);
-        else for (const child of node4.querySelectorAll(nativeTable)) pending.add(child);
+        if (node4.matches(nativeTable)) pending2.add(node4);
+        else for (const child of node4.querySelectorAll(nativeTable)) pending2.add(child);
       }
       for (const node4 of removedNodes) {
         if (node4 instanceof Element && (node4.matches(`[${tableMark}], [${wrapMark}]`) || node4.querySelector(`[${tableMark}], [${wrapMark}]`))) removed = true;
       }
     }
-    if (pending.size || removed && states.size) queue();
+    if (pending2.size || removed && states.size) queue();
   });
   observer.observe(document.body, { childList: true, characterData: true, subtree: true });
   ctx.addEventListener(document, "contentvisibilityautostatechange", (event) => {
     if (event.skipped || !root.matches(active3)) return;
-    for (const table of event.target.querySelectorAll(`[${tableMark}]`)) pending.add(table);
-    if (pending.size) queue();
+    for (const table of event.target.querySelectorAll(`[${tableMark}]`)) pending2.add(table);
+    if (pending2.size) queue();
   }, true);
   function collect() {
-    if (root.matches(active3)) for (const table of document.querySelectorAll(nativeTable)) pending.add(table);
+    if (root.matches(active3)) for (const table of document.querySelectorAll(nativeTable)) pending2.add(table);
     queue();
   }
   function localize() {
@@ -23395,7 +23782,7 @@ Apply: /${kind} approve <id>   Reject: /${kind} reject <id>` + (kind === "skills
     auto: Boolean(match[2]),
     gist: body2.slice(match.index + match[0].length, starts[index + 1]?.index).trimEnd()
   }));
-  return new Set(items2.map((item) => item.id)).size === items2.length ? items2 : null;
+  return new Set(items2.map((item2) => item2.id)).size === items2.length ? items2 : null;
 }
 function skillProposal(output) {
   const prefix = output.match(new RegExp(`^# Pending skill write (${idPattern}): ([^\\n]+)\\n\\n`));
@@ -23570,11 +23957,11 @@ async function loadMemory(scope4, id2) {
   const data = memoryProposal(JSON.parse(file.text), id2);
   return data && { data, signature: file.text };
 }
-async function loadPreview(scope4, item) {
-  if (item.kind === "memory") return loadMemory(scope4, item.id);
-  const signature = await slash(scope4, "skills", "diff", item.id);
+async function loadPreview(scope4, item2) {
+  if (item2.kind === "memory") return loadMemory(scope4, item2.id);
+  const signature = await slash(scope4, "skills", "diff", item2.id);
   const data = skillProposal(signature);
-  if (data?.id !== item.id || /^\s*\((?:patch (?:would fail|['"])|[^)]* on ')/.test(data.content)) return null;
+  if (data?.id !== item2.id || /^\s*\((?:patch (?:would fail|['"])|[^)]* on ')/.test(data.content)) return null;
   return { signature, data };
 }
 function block(label4, text7, part = "excerpt") {
@@ -23587,9 +23974,9 @@ function changedPair(before, after, t) {
   pair5.append(block(t.before, before, "before"), block(t.after, after, "after"));
   return pair5;
 }
-function showPreview(body2, item, data, t) {
+function showPreview(body2, item2, data, t) {
   const content3 = document.createDocumentFragment();
-  if (item.kind === "skills") {
+  if (item2.kind === "skills") {
     const pair5 = pairedSkillLines(data.content);
     content3.append(pair5 ? changedPair(pair5.before, pair5.after, t) : block(t.skillText, data.content, "full"));
   } else {
@@ -23613,9 +24000,9 @@ function button3(text7, part, handler) {
   });
   return control4;
 }
-function card(item, t, bound, isCurrent, completed, onComplete) {
-  const skill = item.kind === "skills";
-  const subject = skill ? skillSubject(item.gist) : null;
+function card(item2, t, bound, isCurrent, completed, onComplete) {
+  const skill = item2.kind === "skills";
+  const subject = skill ? skillSubject(item2.gist) : null;
   const headingText = skill ? t[subject.operation] : t.remember;
   const article = element5("section", "card");
   article.setAttribute("aria-label", headingText);
@@ -23642,14 +24029,14 @@ function card(item, t, bound, isCurrent, completed, onComplete) {
   const accept = button3(t.accept, "accept", () => decide("approve"));
   footer2.append(status2, inspect, reject, accept);
   article.append(header3, body2, footer2);
-  let preview3 = item.content ? { data: item, signature: item.original } : null;
+  let preview3 = item2.content ? { data: item2, signature: item2.original } : null;
   let shown = Boolean(preview3);
   let incomplete = false;
   let busy = false;
   let finished2 = false;
   function update() {
-    const target = preview3?.data?.target ?? (item.gist.includes("user profile") ? "user" : "memory");
-    info.textContent = [skill ? subject.name : t[target === "user" ? "profile" : "notes"], item.auto ? t.auto : ""].filter(Boolean).join(" \xB7 ");
+    const target = preview3?.data?.target ?? (item2.gist.includes("user profile") ? "user" : "memory");
+    info.textContent = [skill ? subject.name : t[target === "user" ? "profile" : "notes"], item2.auto ? t.auto : ""].filter(Boolean).join(" \xB7 ");
     info.hidden = !info.textContent;
     body2.hidden = !(preview3 && shown) && !incomplete;
     inspect.hidden = finished2 || !skill && (Boolean(preview3) || busy);
@@ -23663,7 +24050,7 @@ function card(item, t, bound, isCurrent, completed, onComplete) {
   function describe() {
     incomplete = false;
     shown = true;
-    showPreview(body2, item, preview3.data, t);
+    showPreview(body2, item2, preview3.data, t);
     update();
   }
   function close2(message, focus) {
@@ -23673,14 +24060,14 @@ function card(item, t, bound, isCurrent, completed, onComplete) {
     if (focus) status2.focus({ preventScroll: true });
   }
   function needsList(message) {
-    return message + " /" + item.kind + " pending";
+    return message + " /" + item2.kind + " pending";
   }
   function unavailable() {
     preview3 = null;
     shown = false;
     incomplete = true;
     const details = element5("details", "details");
-    details.append(element5("summary", "label", t.details), element5("div", "text", item.gist));
+    details.append(element5("summary", "label", t.details), element5("div", "text", item2.gist));
     body2.replaceChildren(details);
     status2.textContent = needsList(t.unavailable);
   }
@@ -23695,7 +24082,7 @@ function card(item, t, bound, isCurrent, completed, onComplete) {
     status2.textContent = t.load;
     update();
     try {
-      const result = await loadPreview(bound, item);
+      const result = await loadPreview(bound, item2);
       if (!isCurrent()) return;
       if (!result) {
         unavailable();
@@ -23719,7 +24106,7 @@ function card(item, t, bound, isCurrent, completed, onComplete) {
     let attempted = false;
     try {
       if (action === "approve") {
-        const fresh = await loadPreview(bound, item);
+        const fresh = await loadPreview(bound, item2);
         if (!isCurrent()) return;
         if (!fresh) {
           unavailable();
@@ -23732,16 +24119,16 @@ function card(item, t, bound, isCurrent, completed, onComplete) {
           return;
         }
       } else {
-        const queue = pendingProposals(item.kind, normalize3(await slash(bound, item.kind, "pending")));
+        const queue = pendingProposals(item2.kind, normalize3(await slash(bound, item2.kind, "pending")));
         if (!isCurrent()) return;
-        if (!queue?.some((proposal) => proposal.id === item.id && proposal.gist === item.gist)) {
+        if (!queue?.some((proposal) => proposal.id === item2.id && proposal.gist === item2.gist)) {
           status2.textContent = needsList(t.unavailable);
           return;
         }
       }
       attempted = true;
-      const output = normalize3(await slash(bound, item.kind, action, item.id));
-      const success = action === "approve" ? output.split("\n", 1)[0] === "Approved 1 " + item.kind + " write(s)." : output === "Rejected pending " + item.kind + " write '" + item.id + "'.";
+      const output = normalize3(await slash(bound, item2.kind, action, item2.id));
+      const success = action === "approve" ? output.split("\n", 1)[0] === "Approved 1 " + item2.kind + " write(s)." : output === "Rejected pending " + item2.kind + " write '" + item2.id + "'.";
       if (success) onComplete(action);
       if (!isCurrent()) return;
       if (success) close2(action === "approve" ? t.saved : t.rejected, true);
@@ -23852,7 +24239,7 @@ function registerReviewProposals(ctx, active3) {
   const root = document.documentElement;
   mountCSS(ctx, "data-hcv-proposals-style", styles3(active3), { surface: "[data-hcv-proposals], [data-hcv-review-notice]", retainAfterFirstUse: true });
   const rows2 = /* @__PURE__ */ new Map();
-  const pending = /* @__PURE__ */ new Set();
+  const pending2 = /* @__PURE__ */ new Set();
   const decisions = /* @__PURE__ */ new Map();
   let frame2 = 0;
   const enabled2 = () => root.matches(active3);
@@ -23875,10 +24262,10 @@ function registerReviewProposals(ctx, active3) {
     panel2.dataset.hcvProposals = notice2.kind;
     panel2.setAttribute("role", "group");
     panel2.setAttribute("aria-label", copy5[lang][notice2.kind]);
-    for (const item of notice2.items) {
-      const key2 = scope4 && JSON.stringify([scope4.connection, scope4.profile, item.kind, item.id]);
+    for (const item2 of notice2.items) {
+      const key2 = scope4 && JSON.stringify([scope4.connection, scope4.profile, item2.kind, item2.id]);
       panel2.append(card(
-        item,
+        item2,
         copy5[lang],
         scope4,
         () => enabled2() && panel2.parentElement === row6 && sameScope(scope4, currentScope(row6)) && readRow(row6)?.output === notice2.output,
@@ -23897,16 +24284,16 @@ function registerReviewProposals(ctx, active3) {
   function flush() {
     frame2 = 0;
     for (const row6 of rows2.keys()) if (!row6.isConnected) clear(row6);
-    for (const row6 of pending) render(row6);
-    pending.clear();
+    for (const row6 of pending2) render(row6);
+    pending2.clear();
   }
   function collect(node4) {
     const el2 = node4 instanceof Element ? node4 : node4.parentElement;
     if (!el2 || el2.closest(stack)) return;
     const row6 = el2.closest(nativeRow);
-    if (row6 && (rows2.has(row6) || row6.closest(surface4))) pending.add(row6);
+    if (row6 && (rows2.has(row6) || row6.closest(surface4))) pending2.add(row6);
     if (node4 instanceof Element) {
-      for (const entry of node4.querySelectorAll(nativeRow)) if (rows2.has(entry) || entry.closest(surface4)) pending.add(entry);
+      for (const entry of node4.querySelectorAll(nativeRow)) if (rows2.has(entry) || entry.closest(surface4)) pending2.add(entry);
     }
   }
   function schedule() {
@@ -23917,7 +24304,7 @@ function registerReviewProposals(ctx, active3) {
     for (const record2 of records) {
       const target = record2.target;
       if (record2.type === "attributes") {
-        for (const row6 of rows2.keys()) if (target.contains(row6)) pending.add(row6);
+        for (const row6 of rows2.keys()) if (target.contains(row6)) pending2.add(row6);
       } else if (record2.type === "characterData") collect(target);
       else {
         for (const node4 of record2.addedNodes) collect(node4);
@@ -23925,19 +24312,19 @@ function registerReviewProposals(ctx, active3) {
         removed = true;
         const row6 = target.closest(nativeRow);
         const last = rows2.get(row6);
-        if (last && !target.closest(stack) && [...record2.removedNodes].some((node4) => node4 === last.panel || !node4.matches?.(stack))) pending.add(row6);
+        if (last && !target.closest(stack) && [...record2.removedNodes].some((node4) => node4 === last.panel || !node4.matches?.(stack))) pending2.add(row6);
       }
     }
     if (removed) {
-      for (const row6 of rows2.keys()) if (!row6.isConnected) pending.add(row6);
+      for (const row6 of rows2.keys()) if (!row6.isConnected) pending2.add(row6);
     }
-    if (pending.size) schedule();
+    if (pending2.size) schedule();
   });
   function sync() {
     observer.disconnect();
     cancelAnimationFrame(frame2);
     frame2 = 0;
-    pending.clear();
+    pending2.clear();
     if (enabled2()) {
       collect(document.body);
       schedule();
@@ -23959,7 +24346,7 @@ function registerReviewProposals(ctx, active3) {
     host24.state.connectionId,
     host24.state.profile,
     host24.state.gateway
-  ].filter(Boolean).map((atom8) => atom8.listen(sync));
+  ].filter(Boolean).map((atom9) => atom9.listen(sync));
   sync();
   ctx.onDispose(() => {
     observer.disconnect();
@@ -23967,13 +24354,217 @@ function registerReviewProposals(ctx, active3) {
     cancelAnimationFrame(frame2);
     for (const stop of unsubscribe) stop();
     for (const row6 of rows2.keys()) clear(row6);
-    pending.clear();
+    pending2.clear();
     decisions.clear();
   });
 }
 
-// source/draft-setup.js
+// source/profile-switch.js
 import { host as host25 } from "@hermes/plugin-sdk";
+var square = '[data-slot="profile-rail"] button[aria-pressed]';
+var item = '[role="menuitemradio"]';
+var sidebar = '[data-tour="sessions-sidebar"] > [data-slot="sidebar-content"]';
+var skeleton = '[data-slot="skeleton"]';
+var blank = ".grid:has(.codicon-root-folder)";
+var pending = "data-hcv-profile-loading";
+function localProfile(control4) {
+  if (host25.state.connectionId.get() !== "local" || control4.matches(':disabled, [aria-disabled="true"]')) return;
+  const radio = control4.matches(item);
+  for (const { memoizedProps: props } of sessionAncestors(control4)) {
+    if (!props || typeof props.name !== "string") continue;
+    const profileItem = radio ? typeof props.unserved === "boolean" && props.isDefault === false : typeof props.active === "boolean" && typeof props.onSelect === "function" && typeof props.onRecolor === "function";
+    if (!profileItem || props.remoteHost || props.connectionId && props.connectionId !== "local") continue;
+    if (props.name !== "default" && /^[\w-]+$/.test(props.name)) return props.name;
+  }
+}
+async function isParked(desktop, profile2) {
+  const absent = (code) => code === "ENOENT" || code === "ENOTDIR";
+  try {
+    const [info, connection2] = await Promise.all([desktop.getVersion(), desktop.getConnectionConfig(profile2)]);
+    if (!connection2?.mode) return null;
+    if (connection2.mode !== "local") return false;
+    if (!info?.hermesHome) return null;
+    const path = info.hermesHome.replace(/[\\/]+$/, "") + "/profiles/" + profile2 + "/gateway.parked";
+    const file = await desktop.readFileText(path);
+    if (file?.ok === false) return absent(file.error) ? false : null;
+    if (typeof file?.text !== "string" || typeof file.path !== "string") return null;
+    const key2 = (value2) => info.platform === "win32" ? value2.replaceAll("\\", "/").toLowerCase() : value2;
+    return key2(file.path) === key2(path);
+  } catch (error) {
+    return absent(error?.code) ? false : null;
+  }
+}
+function guardParkedProfiles(ctx, active3) {
+  let generation = 0, replay = null, pressed = null;
+  const cancel = () => {
+    generation++;
+    pressed = null;
+  };
+  const selection = (event) => {
+    const control4 = event.target.closest?.(square + ", " + item);
+    if (!control4 || !document.documentElement.matches(active3)) return;
+    const profile2 = localProfile(control4);
+    const desktop = window.hermesDesktop;
+    if (profile2 && desktop?.readFileText && desktop.getConnectionConfig && desktop.getVersion) {
+      return { control: control4, profile: profile2, desktop };
+    }
+  };
+  ctx.addEventListener(document, "pointerdown", (event) => {
+    cancel();
+    if (event.button !== 0) return;
+    const pick = selection(event);
+    if (!pick) return;
+    pressed = pick;
+    pick.read = isParked(pick.desktop, pick.profile).then((value2) => pick.parked = value2);
+  }, true);
+  ctx.addEventListener(document, "click", (event) => {
+    if (event.target === replay || event.defaultPrevented) return;
+    const pick = selection(event);
+    const probe = pressed;
+    cancel();
+    if (!pick) return;
+    const { control: control4, profile: profile2, desktop } = pick;
+    const ticket = generation;
+    const match = probe?.control === control4 && probe.profile === profile2;
+    if (match && probe.parked === false) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const previous = host25.state.profile.get();
+    const read = match ? probe.read : isParked(desktop, profile2);
+    let timeout2;
+    const fallback = new Promise((resolve) => {
+      timeout2 = setTimeout(() => resolve(null), 500);
+    });
+    void Promise.race([read, fallback]).then((parked) => {
+      clearTimeout(timeout2);
+      if (ticket !== generation || !control4.isConnected || previous !== host25.state.profile.get() || !document.documentElement.matches(active3) || localProfile(control4) !== profile2) return;
+      const ru = document.documentElement.lang.startsWith("ru");
+      if (parked === null) {
+        host25.notify({
+          id: "hcv-profile-check",
+          kind: "info",
+          title: ru ? "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0432\u0435\u0440\u0438\u0442\u044C \u0430\u0433\u0435\u043D\u0442\u0430 \xAB" + profile2 + "\xBB" : "Could not check agent \u201C" + profile2 + "\u201D",
+          message: ru ? "\u0422\u0435\u043A\u0443\u0449\u0438\u0439 \u0447\u0430\u0442 \u043E\u0441\u0442\u0430\u043B\u0441\u044F \u043E\u0442\u043A\u0440\u044B\u0442. \u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u0430\u0433\u0435\u043D\u0442\u0430 \u0435\u0449\u0451 \u0440\u0430\u0437." : "Your current chat is still open. Select the agent again to retry."
+        });
+        return;
+      }
+      if (parked) {
+        host25.notify({
+          id: "hcv-profile-check",
+          kind: "info",
+          title: ru ? "\u0410\u0433\u0435\u043D\u0442 \xAB" + profile2 + "\xBB \u043E\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D" : "Agent \u201C" + profile2 + "\u201D is stopped",
+          message: ru ? "\u0421\u043D\u0430\u0447\u0430\u043B\u0430 \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u0435 \u0448\u043B\u044E\u0437 \u044D\u0442\u043E\u0433\u043E \u043F\u0440\u043E\u0444\u0438\u043B\u044F. \u0422\u0435\u043A\u0443\u0449\u0438\u0439 \u0447\u0430\u0442 \u043E\u0441\u0442\u0430\u043B\u0441\u044F \u043E\u0442\u043A\u0440\u044B\u0442." : "Start the gateway for this profile first. Your current chat is still open."
+        });
+        return;
+      }
+      replay = control4;
+      try {
+        control4.click();
+      } finally {
+        replay = null;
+      }
+    });
+  }, true);
+  ctx.addEventListener(document, "pointercancel", cancel, true);
+  ctx.addEventListener(document, "keydown", cancel, true);
+  ctx.onDispose(cancel);
+  return cancel;
+}
+function stabilizeList() {
+  const panel2 = document.querySelector(sidebar);
+  if (!panel2) return;
+  const title = '[data-sessions-mode] [data-slot="row-button"] .hover-marquee';
+  const previous = [...panel2.querySelectorAll(title)];
+  const folder = panel2.querySelector("[data-sessions-mode] [data-sessions-project]");
+  let quiet2, frame2, waitingForRefresh = false, refreshed = false, stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    observer.disconnect();
+    clearTimeout(quiet2);
+    clearTimeout(limit);
+    cancelAnimationFrame(frame2);
+    panel2.removeAttribute(pending);
+  };
+  const check2 = () => {
+    frame2 = 0;
+    clearTimeout(quiet2);
+    if (!panel2.isConnected) return stop();
+    if (panel2.querySelector("[data-sessions-mode] .codicon-error")) return stop();
+    if (panel2.querySelector(title)) {
+      if (previous.some((row6) => panel2.contains(row6))) return;
+      return stop();
+    }
+    if (folder && panel2.contains(folder)) return;
+    if (panel2.querySelector("[data-sessions-mode] " + skeleton)) {
+      if (waitingForRefresh) refreshed = true;
+    } else if (panel2.querySelector(":scope > " + blank)) {
+      waitingForRefresh = true;
+      if (refreshed) return stop();
+      quiet2 = setTimeout(stop, 800);
+    } else {
+      stop();
+    }
+  };
+  const observer = new MutationObserver(() => {
+    clearTimeout(quiet2);
+    if (!frame2) frame2 = requestAnimationFrame(check2);
+  });
+  const limit = setTimeout(stop, 1800);
+  panel2.setAttribute(pending, "");
+  observer.observe(panel2, { childList: true, subtree: true });
+  frame2 = requestAnimationFrame(check2);
+  return stop;
+}
+function registerProfileSwitch(ctx, active3) {
+  const root = document.documentElement;
+  const markProfile = () => {
+    const profile2 = host25.state.profile.get();
+    root.toggleAttribute("data-hcv-agent-profile", Boolean(profile2 && profile2 !== "default"));
+  };
+  markProfile();
+  const cancelPick = guardParkedProfiles(ctx, active3);
+  let stop;
+  const change = () => {
+    cancelPick();
+    markProfile();
+    stop?.();
+    if (root.matches(active3)) stop = stabilizeList();
+  };
+  const unbind = [host25.state.profile, host25.state.connectionId].map((value2) => value2.listen(change));
+  ctx.onDispose(() => {
+    unbind.forEach((fn) => fn());
+    stop?.();
+    root.removeAttribute("data-hcv-agent-profile");
+  });
+  const waiting2 = `${active3} ${sidebar}[${pending}]`;
+  mountCSS(ctx, "data-hcv-profile-styles", `
+    ${active3} :is([data-slot="skeleton"], [data-slot="count-skeleton"]) { border-radius: 9999px; }
+    /* A visibility transition on any child can outlive the old list.
+       Preserve layout for the virtual list but hide every row at once. */
+    ${waiting2} > :is([data-sessions-mode], ${blank}, [data-hcv-cron-sidebar]),
+    ${waiting2} > :is([data-sessions-mode], [data-hcv-cron-sidebar], ${blank}) * {
+      visibility: hidden !important;
+      transition: none !important;
+    }
+    ${waiting2} > [data-slot="sidebar-group"]:has([data-slot="sidebar-menu"])::after {
+      content: '';
+      position: absolute;
+      inset-inline-start: 8px;
+      inset-block-start: calc(100% + 15px);
+      inline-size: min(66%, 140px);
+      block-size: 11px;
+      border-radius: 9999px;
+      color: var(--hcv-hover);
+      background: currentColor;
+      box-shadow: 0 29px, 0 58px, 0 87px, 0 116px;
+      pointer-events: none;
+    }
+  `);
+}
+
+// source/draft-setup.js
+import { host as host26 } from "@hermes/plugin-sdk";
 var primary4 = '[data-chat-surface][data-composer-target="main"]:not([data-hud-shell] *, [inert] *)';
 var formSelector = 'form[data-slot="composer-root"]:not([data-popped-out])';
 var sidebarSelector = '[data-slot="sidebar"][data-tour="sessions-sidebar"]';
@@ -24072,7 +24663,7 @@ function startNativeMenu(source, anchor, decorate) {
     const wrapper = menu.closest("[data-radix-popper-content-wrapper]");
     menu.removeAttribute("data-hcv-draft-native-menu");
     title?.remove();
-    for (const item of menu.querySelectorAll("[data-hcv-device-label]")) item.removeAttribute("data-hcv-device-label");
+    for (const item2 of menu.querySelectorAll("[data-hcv-device-label]")) item2.removeAttribute("data-hcv-device-label");
     for (const property of ["--hcv-draft-left", "--hcv-draft-bottom", "--hcv-draft-max-height"]) {
       wrapper?.style.removeProperty(property);
     }
@@ -24100,7 +24691,8 @@ function startNativeMenu(source, anchor, decorate) {
     frame2 = 0;
     if (!anchor.isConnected || !source.isConnected) return dispose(true);
     if (menu && (!menu.isConnected || menu.dataset.state !== "open")) {
-      if (document.activeElement === source) anchor.focus({ preventScroll: true });
+      const focused = document.activeElement;
+      if (focused === source || source.closest("[data-hcv-status-items][inert]") && (focused === document.body || menu.contains(focused))) anchor.focus({ preventScroll: true });
       return dispose();
     }
     if (!menu) {
@@ -24158,11 +24750,11 @@ function newDraftBar(form, current, localEnvironment) {
   let worktree = { label: "", branch: "" };
   let bridge;
   let disposed = false;
-  const scope4 = () => JSON.stringify([host25.state.connectionId.get(), host25.state.profile.get()]);
+  const scope4 = () => JSON.stringify([host26.state.connectionId.get(), host26.state.profile.get()]);
   const activeHere = (key2) => !disposed && current() && key2 === scope4();
-  const canRequest = () => host25.state.gateway.get() === "open";
-  const request = (method, params) => host25.request(method, { ...params, profile: host25.state.profile.get() }, 5e3);
-  const error = () => host25.notify({ kind: "error", message: labels12().actionsError });
+  const canRequest = () => host26.state.gateway.get() === "open";
+  const request = (method, params) => host26.request(method, { ...params, profile: host26.state.profile.get() }, 5e3);
+  const error = () => host26.notify({ kind: "error", message: labels12().actionsError });
   const projects2 = button4("folder", labels12().noProject);
   const device = button4("laptop", labels12().device);
   const gear = button4("settings", "");
@@ -24219,35 +24811,35 @@ function newDraftBar(form, current, localEnvironment) {
   });
   const manage = button4("settings", labels12().manage, () => {
     localMenu.hidePopover();
-    host25.navigate(settingsRoute);
+    host26.navigate(settingsRoute);
   });
   const localHeading = node3("div", { "data-hcv-draft-menu-heading": "" });
   const selectedLocal = button4("laptop", labels12().device, () => localMenu.hidePopover());
   selectedLocal.element.append(icon7("check"));
   localMenu.append(localHeading, selectedLocal.element, manage.element);
   const gitHeading = node3("div", { "data-hcv-draft-menu-heading": "" });
-  const localGit = () => host25.state.connectionId.get() === "local" && worktree.branch && window.hermesDesktop?.git;
+  const localGit = () => host26.state.connectionId.get() === "local" && worktree.branch && window.hermesDesktop?.git;
   const worktreeTrigger = () => {
     const label4 = CSS.escape(labels12().nativeWorktree);
-    const cwd = normalized(host25.state.cwd.get());
+    const cwd = normalized(host26.state.cwd.get());
     return [...document.querySelectorAll(sidebarSelector + ' button[aria-label="' + label4 + '"]:has(> .codicon-git-branch)')].find((button6) => {
       const target = nativeWorktreeTarget(button6);
-      return cwd && target && normalized(target.path) === cwd && (!target.connectionId || target.connectionId === host25.state.connectionId.get() && (target.profile || "default") === host25.state.profile.get());
+      return cwd && target && normalized(target.path) === cwd && (!target.connectionId || target.connectionId === host26.state.connectionId.get() && (target.profile || "default") === host26.state.profile.get());
     });
   };
   const newWorktree = button4("worktree", labels12().worktree, async () => {
     if (!localGit()) return;
     const key2 = scope4();
-    const cwd = host25.state.cwd.get();
-    const ready = () => activeHere(key2) && cwd === host25.state.cwd.get();
+    const cwd = host26.state.cwd.get();
+    const ready = () => activeHere(key2) && cwd === host26.state.cwd.get();
     gearMenu.hidePopover();
     const trigger2 = worktreeTrigger();
     if (trigger2) return trigger2.click();
     if (!worktree.projectId) return error();
-    const sidebar6 = await sidebarFor(sidebarSelector, key2);
-    if (!sidebar6 || !ready()) return;
-    sidebar6.querySelector("[data-hcv-show-projects]")?.click();
-    sidebar6.querySelector('[data-sessions-mode="project"] button[class~="group/back"]')?.click();
+    const sidebar7 = await sidebarFor(sidebarSelector, key2);
+    if (!sidebar7 || !ready()) return;
+    sidebar7.querySelector("[data-hcv-show-projects]")?.click();
+    sidebar7.querySelector('[data-sessions-mode="project"] button[class~="group/back"]')?.click();
     const projectRow2 = sidebarSelector + ' [data-sessions-project="' + CSS.escape(worktree.projectId) + '"] [data-hcv-native-project-action][data-slot="row-button"]';
     const projectButton = await sidebarFor(projectRow2, key2);
     if (!ready()) return;
@@ -24267,7 +24859,7 @@ function newDraftBar(form, current, localEnvironment) {
       };
       const observer = new MutationObserver(open);
       const timeout2 = setTimeout(() => done(false), 1e3);
-      observer.observe(sidebar6, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-sessions-mode"] });
+      observer.observe(sidebar7, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-sessions-mode"] });
       projectButton.click();
       open();
     });
@@ -24278,7 +24870,7 @@ function newDraftBar(form, current, localEnvironment) {
   const branchValue = node3("span", { "data-hcv-draft-detail": "" });
   branch.element.append(branchValue, icon7("right"));
   const environment = button4("settings", labels12().environment, () => {
-    const cwd = host25.state.cwd.get();
+    const cwd = host26.state.cwd.get();
     gearMenu.hidePopover();
     void localEnvironment?.open({ cwd, projectName: worktree.label, trigger: gear.element });
   });
@@ -24296,12 +24888,12 @@ function newDraftBar(form, current, localEnvironment) {
     branch.element.removeAttribute("aria-busy");
     newWorktree.element.disabled = !localGit() || !(worktreeTrigger() || worktree.projectId);
     branch.element.disabled = !localGit();
-    const cwd = host25.state.cwd.get();
+    const cwd = host26.state.cwd.get();
     const key2 = scope4();
-    environment.element.disabled = !localEnvironment || host25.state.connectionId.get() !== "local" || !cwd;
+    environment.element.disabled = !localEnvironment || host26.state.connectionId.get() !== "local" || !cwd;
     envValue.textContent = labels12().noEnvironment;
     if (!environment.element.disabled) void localEnvironment.name(cwd).then((name) => {
-      if (activeHere(key2) && cwd === host25.state.cwd.get() && gearMenu.matches(":popover-open")) {
+      if (activeHere(key2) && cwd === host26.state.cwd.get() && gearMenu.matches(":popover-open")) {
         envValue.textContent = name || labels12().noEnvironment;
       }
     });
@@ -24312,16 +24904,16 @@ function newDraftBar(form, current, localEnvironment) {
   });
   async function chooseBranch() {
     const git = localGit();
-    const cwd = host25.state.cwd.get();
+    const cwd = host26.state.cwd.get();
     const key2 = scope4();
     if (!git || !cwd || branchRequest) return;
-    const pending = git.branchList(cwd).catch(() => null);
-    branchRequest = pending;
+    const pending2 = git.branchList(cwd).catch(() => null);
+    branchRequest = pending2;
     branch.element.setAttribute("aria-busy", "true");
     branchValue.textContent = labels12().loading;
-    const ready = () => activeHere(key2) && cwd === host25.state.cwd.get() && gearMenu.matches(":popover-open");
-    const branches = await pending;
-    if (branchRequest !== pending) return;
+    const ready = () => activeHere(key2) && cwd === host26.state.cwd.get() && gearMenu.matches(":popover-open");
+    const branches = await pending2;
+    if (branchRequest !== pending2) return;
     branchRequest = null;
     branch.element.removeAttribute("aria-busy");
     branchValue.textContent = worktree.branch || labels12().noBranch;
@@ -24340,13 +24932,13 @@ function newDraftBar(form, current, localEnvironment) {
         if (name === worktree.branch) return;
         try {
           const result = await git.branchSwitch(cwd, name);
-          if (activeHere(key2) && cwd === host25.state.cwd.get()) {
+          if (activeHere(key2) && cwd === host26.state.cwd.get()) {
             worktree.branch = result.branch;
             localize();
             void refresh();
           }
         } catch {
-          host25.notify({ kind: "error", message: labels12().switchError });
+          host26.notify({ kind: "error", message: labels12().switchError });
         }
       }).element;
       if (name === worktree.branch) {
@@ -24361,7 +24953,7 @@ function newDraftBar(form, current, localEnvironment) {
   let catalogRequest;
   function renderProjects() {
     const text7 = search3.value.trim().toLowerCase();
-    const cwd = normalized(host25.state.cwd.get());
+    const cwd = normalized(host26.state.cwd.get());
     const list = catalog2?.filter(({ label: label4, path }) => (label4 + " " + path).toLowerCase().includes(text7)) || [];
     const focusedPath = results.contains(document.activeElement) ? document.activeElement.title : null;
     if (!list.length) {
@@ -24382,18 +24974,18 @@ function newDraftBar(form, current, localEnvironment) {
       return row6;
     }));
     if (focusedPath) {
-      const target = Array.from(results.children).find((item) => item.title === focusedPath) || search3;
+      const target = Array.from(results.children).find((item2) => item2.title === focusedPath) || search3;
       target.focus({ preventScroll: true });
     }
   }
   function loadCatalog(key2) {
     if (catalogRequest || !canRequest()) return;
-    const pending = request("projects.tree", { preview_limit: 1 }).then(
+    const pending2 = request("projects.tree", { preview_limit: 1 }).then(
       (reply) => (reply.projects || []).filter((row6) => !row6.isNoProject && row6.label).map((row6) => ({ id: row6.id, label: row6.label, path: row6.path || row6.repos?.find((repo) => repo.path)?.path })).filter((row6) => typeof row6.path === "string" && row6.path.trim())
     ).catch(() => catalog2 ?? null);
-    catalogRequest = pending;
-    void pending.then((next) => {
-      if (catalogRequest !== pending) return;
+    catalogRequest = pending2;
+    void pending2.then((next) => {
+      if (catalogRequest !== pending2) return;
       catalogRequest = null;
       if (!activeHere(key2) || JSON.stringify(next) === JSON.stringify(catalog2)) return;
       catalog2 = next;
@@ -24426,7 +25018,7 @@ function newDraftBar(form, current, localEnvironment) {
   async function sidebarFor(selector, key2) {
     let found = document.querySelector(selector);
     if (found) return found;
-    host25.revealPane("sessions");
+    host26.revealPane("sessions");
     for (let i = 0; i < 10 && activeHere(key2); i++) {
       await new Promise(requestAnimationFrame);
       found = document.querySelector(selector);
@@ -24437,19 +25029,19 @@ function newDraftBar(form, current, localEnvironment) {
   async function selectProject(path) {
     const key2 = scope4();
     projectMenu2.hidePopover();
-    if (normalized(path) === normalized(host25.state.cwd.get())) return;
-    const draft = await host25.composer.getDraft(null).catch(() => null);
-    const sidebar6 = await sidebarFor(sidebarSelector, key2);
-    const openDraft = nativeDraftWorkspaceAction(sidebar6);
+    if (normalized(path) === normalized(host26.state.cwd.get())) return;
+    const draft = await host26.composer.getDraft(null).catch(() => null);
+    const sidebar7 = await sidebarFor(sidebarSelector, key2);
+    const openDraft = nativeDraftWorkspaceAction(sidebar7);
     if (!activeHere(key2)) return;
     if (!openDraft) return error();
     openDraft(path);
     if (draft) {
       await new Promise(requestAnimationFrame);
       await new Promise(requestAnimationFrame);
-      const next = await host25.composer.getDraft(null).catch(() => null);
-      if (!next && !host25.state.focusedStoredSessionId.get() && !host25.state.busy.get() && key2 === scope4()) {
-        await host25.composer.setDraft(null, draft).catch(() => {
+      const next = await host26.composer.getDraft(null).catch(() => null);
+      if (!next && !host26.state.focusedStoredSessionId.get() && !host26.state.busy.get() && key2 === scope4()) {
+        await host26.composer.setDraft(null, draft).catch(() => {
         });
       }
     }
@@ -24457,10 +25049,10 @@ function newDraftBar(form, current, localEnvironment) {
   async function createProject() {
     const key2 = scope4();
     projectMenu2.hidePopover();
-    const sidebar6 = await sidebarFor(sidebarSelector, key2);
-    if (!sidebar6 || !activeHere(key2)) return;
-    sidebar6.querySelector("[data-hcv-show-projects]")?.click();
-    sidebar6.querySelector('[data-sessions-mode="project"] button[class~="group/back"]')?.click();
+    const sidebar7 = await sidebarFor(sidebarSelector, key2);
+    if (!sidebar7 || !activeHere(key2)) return;
+    sidebar7.querySelector("[data-hcv-show-projects]")?.click();
+    sidebar7.querySelector('[data-sessions-mode="project"] button[class~="group/back"]')?.click();
     const create2 = await sidebarFor(sidebarSelector + " [data-hcv-projects-actions] button:has(> .codicon-add)", key2);
     if (activeHere(key2)) {
       if (create2) create2.click();
@@ -24497,7 +25089,7 @@ function newDraftBar(form, current, localEnvironment) {
   async function refresh() {
     const key2 = scope4();
     const id2 = ++refreshId;
-    const cwd = host25.state.cwd.get();
+    const cwd = host26.state.cwd.get();
     const folderLabel = cwd.split(/[/\\]/).filter(Boolean).at(-1) || "";
     if (cwd !== worktreeCwd || key2 !== dataScope) {
       worktreeCwd = cwd;
@@ -24509,15 +25101,15 @@ function newDraftBar(form, current, localEnvironment) {
       dataScope = key2;
       catalog2 = void 0;
       catalogRequest = null;
-      const active4 = host25.state.connectionId.get();
+      const active4 = host26.state.connectionId.get();
       connection2 = active4 && active4 !== "local" ? { kind: "remote", label: "\u2026" } : null;
       for (const menu of [projectMenu2, localMenu, gearMenu]) menu.hidePopover();
     }
     if (catalog2 === void 0) loadCatalog(key2);
     localize();
-    const active3 = host25.state.connectionId.get();
+    const active3 = host26.state.connectionId.get();
     const [devices, info] = await Promise.all([
-      host25.connections().catch(() => []),
+      host26.connections().catch(() => []),
       cwd && canRequest() ? request("projects.for_cwd", { cwd }).catch(() => null) : null
     ]);
     if (!activeHere(key2) || id2 !== refreshId) return;
@@ -24536,7 +25128,7 @@ function newDraftBar(form, current, localEnvironment) {
   const statusDrawer = form.parentElement?.querySelector(":scope > .status-drawer");
   if (statusDrawer) statusDrawer.before(strip2);
   else form.before(strip2);
-  const unbind = [host25.state.connectionId, host25.state.profile, host25.state.gateway, host25.state.cwd].map((store) => store.listen(refresh));
+  const unbind = [host26.state.connectionId, host26.state.profile, host26.state.gateway, host26.state.cwd].map((store) => store.listen(refresh));
   const resize = () => {
     for (const [popup, control4, end] of [[projectMenu2, projects2, false], [localMenu, device, false], [gearMenu, gear, true]]) {
       if (popup.matches(":popover-open")) position(popup, control4.element, end);
@@ -24639,7 +25231,7 @@ function registerDraftSetup(ctx, active3, localEnvironment) {
   let bar2;
   let frame2 = 0;
   const target = () => {
-    if (!contrast.matches || !root.matches(active3) || host25.state.focusedStoredSessionId.get() || host25.state.activeSessionId.get() || host25.state.busy.get()) return null;
+    if (!contrast.matches || !root.matches(active3) || host26.state.focusedStoredSessionId.get() || host26.state.activeSessionId.get() || host26.state.busy.get()) return null;
     const chat3 = document.querySelector(primary4);
     const transcript7 = chat3?.querySelector('[data-slot="aui_thread-content"]');
     if (!transcript7 || transcript7.querySelector('[data-slot="aui_message-group"]')) return null;
@@ -24667,7 +25259,7 @@ function registerDraftSetup(ctx, active3, localEnvironment) {
     attributeFilter: ["data-hermes-theme", "data-hermes-codex-visual", "data-popped-out"]
   });
   contrast.addEventListener("change", queue);
-  const off = [host25.state.focusedStoredSessionId, host25.state.activeSessionId, host25.state.busy].map((store) => store.subscribe(queue));
+  const off = [host26.state.focusedStoredSessionId, host26.state.activeSessionId, host26.state.busy].map((store) => store.subscribe(queue));
   ctx.i18n.onLocaleChange(() => bar2?.localize());
   ctx.onDispose(() => {
     observer.disconnect();
@@ -24681,7 +25273,7 @@ function registerDraftSetup(ctx, active3, localEnvironment) {
 }
 
 // source/interface.js
-import { host as host26 } from "@hermes/plugin-sdk";
+import { host as host27 } from "@hermes/plugin-sdk";
 
 // source/model-speed-data.js
 function codexModelName(value2) {
@@ -24815,8 +25407,8 @@ function commandPaletteStyles(active3) {
   const root = `${active3} ${paletteDialog} > ${paletteRoot}`;
   const search3 = `${root} > [data-slot="command-input-wrapper"]`;
   const list = `${root} > [data-slot="command-list"]`;
-  const item = `${list} [data-slot="command-item"]`;
-  const enabled2 = `${item}:not([aria-disabled="true"], [data-disabled="true"])`;
+  const item2 = `${list} [data-slot="command-item"]`;
+  const enabled2 = `${item2}:not([aria-disabled="true"], [data-disabled="true"])`;
   const heading = `${list} [cmdk-group-heading]`;
   return `
   /* Codex global search (757723.3067c948bc.js, 20dca5934f5d.css).
@@ -24889,7 +25481,7 @@ function commandPaletteStyles(active3) {
     text-transform: none;
     letter-spacing: normal;
   }
-  ${item} {
+  ${item2} {
     content-visibility: auto;
     contain-intrinsic-block-size: auto 36px;
     gap: 8px;
@@ -24912,17 +25504,17 @@ function commandPaletteStyles(active3) {
       background-color: color-mix(in srgb, var(--hcv-dropdown-hover) 25%, transparent);
     }
   }
-  ${item} > :is([data-slot="kbd-group"], [data-slot="command-shortcut"], kbd) { display: none; }
-  ${item} > svg {
+  ${item2} > :is([data-slot="kbd-group"], [data-slot="command-shortcut"], kbd) { display: none; }
+  ${item2} > svg {
     inline-size: 16px;
     block-size: 16px;
     flex: none;
   }
-  ${item} > svg:is(.tabler-icon-chevron-right, .tabler-icon-check):not(:first-child) { margin-inline-start: auto; }
-  ${Object.entries(icons2).map(([native2, glyph3]) => codexIconRules(`${item} > svg.tabler-icon-${native2}`, glyph3)).join("")}
+  ${item2} > svg:is(.tabler-icon-chevron-right, .tabler-icon-check):not(:first-child) { margin-inline-start: auto; }
+  ${Object.entries(icons2).map(([native2, glyph3]) => codexIconRules(`${item2} > svg.tabler-icon-${native2}`, glyph3)).join("")}
   @supports (corner-shape: superellipse(1.5)) {
     ${dialog3} { border-radius: 20px; corner-shape: superellipse(1.5); }
-    ${item} { border-radius: 12.5px; corner-shape: superellipse(1.5); }
+    ${item2} { border-radius: 12.5px; corner-shape: superellipse(1.5); }
   }
   @media (prefers-reduced-motion: no-preference) {
     ${dialog3}[data-state="open"] { animation: hcv-palette-in 150ms var(--hcv-enter) both; }
@@ -24950,7 +25542,7 @@ var effortBadge = "data-hcv-model-effort";
 var hiddenVariantBadge = "data-hcv-hidden-model-variant";
 var effortLabels2 = /* @__PURE__ */ new Set(["Off", "Min", "Low", "Med", "High", "XHigh", "Max", "Ultra"]);
 var items = ':is([data-slot^="dropdown-menu-"][role^="menuitem"], [data-slot^="context-menu-"][role^="menuitem"], [data-slot="select-item"])';
-var menuRows = `${menus} ${items}`;
+var menuRows2 = `${menus} ${items}`;
 var popover2 = '[data-slot="popover-content"]';
 var button5 = ':is(button, [role="button"], [data-slot="button"])';
 var dialog = '[data-slot="dialog-content"]';
@@ -24966,7 +25558,7 @@ var commandItems = '[data-slot="command-item"]';
 var commandMenuSearch = `${popover2} [data-slot="command-input-wrapper"]:has(> [data-slot="command-input"]):not(:has(> svg))`;
 var menuSearch = `:is([data-slot="dropdown-menu-search"], ${commandMenuSearch})`;
 var menuButtons = ":is([data-hcv-draft-menu], [data-hcv-recents-menu], [data-hcv-queue-menu], [data-hcv-message-menu]) button";
-var enabledItem = `${menuRows}:not([data-disabled], [aria-disabled="true"])`;
+var enabledItem = `${menuRows2}:not([data-disabled], [aria-disabled="true"])`;
 var highlightedItem = `${enabledItem}:is(:focus, [data-highlighted], [data-kb-active], [data-state="open"])`;
 var toggle = '[data-slot="switch"][role="switch"]';
 var thumb = '[data-slot="switch-thumb"]';
@@ -25170,7 +25762,7 @@ function registerInterface(ctx, active3) {
     const control4 = event.target.closest?.(rescan);
     if (!control4 || control4.matches(':disabled, [aria-disabled="true"]')) return;
     const russian = root.lang.toLowerCase().startsWith("ru");
-    host26.notify({
+    host27.notify({
       id: "hermes-codex-visual:plugins-rescan",
       kind: "info",
       message: russian ? "\u0417\u0430\u043F\u0443\u0449\u0435\u043D\u043E \u0441\u043A\u0430\u043D\u0438\u0440\u043E\u0432\u0430\u043D\u0438\u0435 \u043F\u043B\u0430\u0433\u0438\u043D\u043E\u0432" : "Plugin scan started"
@@ -25179,7 +25771,7 @@ function registerInterface(ctx, active3) {
   const pages = `${active3}:is([data-hcv-screen="capabilities"],[data-hcv-screen="messaging"],[data-hcv-screen="artifacts"]) ${pageShell}`;
   const animatedPages = `${active3}:is([data-hcv-screen="messaging"],[data-hcv-screen="artifacts"]) ${pageShell}`;
   const capabilities = `${active3}[data-hcv-screen="capabilities"] ${pageShell}`;
-  const shown = `${active3} ${overlays}:not(:where([data-hcv-table-scroll], [data-hcv-proposal-part="card"]))`;
+  const shown = `${active3} ${overlays}:not(:where([data-hcv-table-scroll], [data-hcv-proposal-part="card"], [data-hcv-activity]))`;
   const sessions = `${active3}[data-hcv-screen="command-center"] ${overlays} main`;
   const pageSearch = "div:has(> svg.tabler-icon-search + input[placeholder])";
   const capabilitySearch = `${capabilities} div:has(> svg.tabler-icon-search):has(> input[placeholder])`;
@@ -25544,7 +26136,7 @@ function registerInterface(ctx, active3) {
     box-shadow: var(--hcv-popover-shadow);
   }
   @supports (corner-shape: superellipse(1.5)) {
-    ${active3} :is(${menus}, ${popover2}), ${active3} ${menuRows} { corner-shape: superellipse(1.5); }
+    ${active3} :is(${menus}, ${popover2}), ${active3} ${menuRows2} { corner-shape: superellipse(1.5); }
   }
   ${popoverButtons} {
     border-radius: var(--hcv-popup-button-radius);
@@ -25562,7 +26154,7 @@ function registerInterface(ctx, active3) {
     max-inline-size: min(calc(100vw - 16px), var(--radix-dropdown-menu-content-available-width, 100vw));
   }
   ${active3} [data-hcv-sidebar-menu] { translate: var(--hcv-sidebar-menu-shift, 0px) 0; }
-  ${active3} ${menuRows} {
+  ${active3} ${menuRows2} {
     position: relative;
     min-block-size: 28px;
     border-radius: var(--hcv-dropdown-row-radius);
@@ -25573,7 +26165,7 @@ function registerInterface(ctx, active3) {
     font-weight: 430;
     line-height: calc(1.25 / .875);
   }
-  ${active3} ${menuRows}:not([data-variant="destructive"]) { color: var(--hcv-dropdown-text); }
+  ${active3} ${menuRows2}:not([data-variant="destructive"]) { color: var(--hcv-dropdown-text); }
   ${active3} ${highlightedItem} {
     background-color: var(--hcv-dropdown-hover);
   }
@@ -26081,7 +26673,7 @@ ${active3} ${modelCatalog} :is([data-slot="dropdown-menu-item"][class~="group/la
 }
 
 // source/dictation.js
-import { host as host27 } from "@hermes/plugin-sdk";
+import { host as host28 } from "@hermes/plugin-sdk";
 
 // source/dictation-caret.js
 var chip = '[contenteditable="false"]';
@@ -26206,17 +26798,17 @@ function nativeVoice(form) {
         target,
         props.sessionId,
         props.queueSessionKey,
-        host27.state.connectionId.get(),
-        host27.state.profile.get(),
-        target === "main" ? host27.state.activeSessionId.get() : null
+        host28.state.connectionId.get(),
+        host28.state.profile.get(),
+        target === "main" ? host28.state.activeSessionId.get() : null
       ])
     };
   }
   return null;
 }
-function nativeMenuOwner(item) {
-  if (!item || item.getAttribute("data-disabled") !== null || !Object.values(captions).some((copy13) => item.textContent.trim() === copy13.record)) return null;
-  const id2 = item.closest('[role="menu"]')?.id;
+function nativeMenuOwner(item2) {
+  if (!item2 || item2.getAttribute("data-disabled") !== null || !Object.values(captions).some((copy13) => item2.textContent.trim() === copy13.record)) return null;
+  const id2 = item2.closest('[role="menu"]')?.id;
   return id2 ? document.querySelector(`${formSelector2} button[aria-controls="${CSS.escape(id2)}"]`) : null;
 }
 function createStrip(grid, abort, stop) {
@@ -26456,9 +27048,9 @@ function registerDictation(ctx, active3) {
       if (text7) {
         updateAnchor(run);
         if (!insertDictation(run.editor, run.anchor, text7)) throw new Error(words3().insert);
-      } else host27.notify({ kind: "warning", title: words3().empty });
+      } else host28.notify({ kind: "warning", title: words3().empty });
     } catch (error) {
-      if (current === run && valid(run)) host27.notifyError(error, words3().error);
+      if (current === run && valid(run)) host28.notifyError(error, words3().error);
     } finally {
       cancel(run);
     }
@@ -26491,7 +27083,7 @@ function registerDictation(ctx, active3) {
       recorder.onerror = (event) => {
         if (current !== run) return;
         cancel(run);
-        host27.notifyError(event.error, words3().error);
+        host28.notifyError(event.error, words3().error);
       };
       recorder.start();
       run.phase = "recording";
@@ -26501,7 +27093,7 @@ function registerDictation(ctx, active3) {
     } catch (error) {
       if (current !== run) return;
       cancel(run);
-      host27.notifyError(error, words3().error);
+      host28.notifyError(error, words3().error);
     }
   }
   function toggle2(form) {
@@ -26543,7 +27135,7 @@ function registerDictation(ctx, active3) {
     attributes: true,
     attributeFilter: ["data-hermes-theme", "data-hermes-codex-visual", "data-pane-hidden", "contenteditable", "inert", "lang"]
   });
-  const off = [host27.state.activeSessionId, host27.state.connectionId, host27.state.profile].map((state) => state.listen(schedule));
+  const off = [host28.state.activeSessionId, host28.state.connectionId, host28.state.profile].map((state) => state.listen(schedule));
   contrast.addEventListener("change", schedule);
   ctx.addEventListener(document, "selectionchange", rememberSelection);
   ctx.addEventListener(document, "pointerdown", rememberSelection, true);
@@ -26558,13 +27150,13 @@ function registerDictation(ctx, active3) {
   ctx.addEventListener(document, "click", (event) => {
     if (!(event.target instanceof Element)) return;
     if (current && event.target.closest('button:is([aria-label="\u041D\u0430\u0447\u0430\u0442\u044C \u0433\u043E\u043B\u043E\u0441\u043E\u0432\u043E\u0439 \u0440\u0430\u0437\u0433\u043E\u0432\u043E\u0440"], [aria-label="Start voice conversation"])')) cancel();
-    const item = event.target.closest('[role="menuitemcheckbox"]');
-    const trigger2 = item && nativeMenuOwner(item);
+    const item2 = event.target.closest('[role="menuitemcheckbox"]');
+    const trigger2 = item2 && nativeMenuOwner(item2);
     const button6 = event.target.closest(hubSelector) || trigger2;
     if (!button6 || button6.disabled || !toggle2(button6.closest(formSelector2))) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    item?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    item2?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   }, true);
   ctx.addEventListener(window, "hermes:composer-dictation", (event) => {
     const form = [...document.querySelectorAll(formSelector2)].find(
@@ -26658,31 +27250,7 @@ function registerThreadTimeline(ctx, active3) {
   ${wrapper} > ${card2} { --radix-tooltip-content-available-width: 100% !important; }
 }
 `, { surface: '[data-slot="thread-timeline"]', retainAfterFirstUse: true });
-  let trigger2, openTip;
-  const description = new MutationObserver(syncTip);
-  function syncTip() {
-    const id2 = trigger2?.getAttribute("aria-describedby");
-    const next = id2 && trigger2.matches(tick) ? document.getElementById(id2)?.closest(tooltip) : null;
-    if (next === openTip) return;
-    openTip?.removeAttribute(tipMarker);
-    openTip = next;
-    openTip?.setAttribute(tipMarker, "");
-  }
-  function follow(event) {
-    if (event.pointerType === "touch") return;
-    const next = event.target.closest?.(tick);
-    if (!next || next === trigger2) return;
-    description.disconnect();
-    trigger2 = next;
-    description.observe(trigger2, { attributes: true, attributeFilter: ["aria-describedby"] });
-    syncTip();
-  }
-  ctx.addEventListener(document, "pointerover", follow, true);
-  ctx.addEventListener(document, "focusin", follow, true);
-  ctx.onDispose(() => {
-    description.disconnect();
-    openTip?.removeAttribute(tipMarker);
-  });
+  return { tick, tipMarker };
 }
 
 // source/tooltip-copy.js
@@ -26701,7 +27269,7 @@ var tooltipSurfaces = [
   "[data-hcv-table-tip]",
   "[data-hcv-queue-tooltip]"
 ].join(", ");
-var sidebar = "[data-hcv-sidebar-bar]";
+var sidebar2 = "[data-hcv-sidebar-bar]";
 var search = "[data-hcv-search-toggle]";
 var hoverDelay = 150;
 var warmDelay = 300;
@@ -26712,8 +27280,39 @@ var ownTooltip = '[data-slot="tooltip-trigger"], button[data-hcv-terminal-copy],
 var titleScope = 'button, [role="button"], a[href], [role="tab"], [role^="menuitem"], [role="option"], label';
 var editor = 'iframe, webview, svg, math, [data-terminal], .cm-editor, [contenteditable]:not([contenteditable="false"])';
 var mic = `[data-slot="composer-surface"] ${hubSelector}`;
+var toolbar2 = '[data-titlebar-cluster="right"] button[data-size="icon-titlebar"]';
+var toolbarTip = "data-hcv-toolbar-tip";
+function followNativeTips(ctx, active3, { tick, tipMarker: tipMarker2 }) {
+  const triggers = `${tick}, ${active3}[data-hcv-window-chrome] ${toolbar2}`;
+  let trigger2, openTip, marker6;
+  const description = new MutationObserver(syncTip);
+  function syncTip() {
+    const id2 = trigger2?.getAttribute("aria-describedby");
+    const next = id2 && trigger2.matches(triggers) ? document.getElementById(id2)?.closest(radix) : null;
+    if (next === openTip) return;
+    openTip?.removeAttribute(marker6);
+    openTip = next;
+    marker6 = trigger2.matches(toolbar2) ? toolbarTip : tipMarker2;
+    openTip?.setAttribute(marker6, "");
+  }
+  function follow(event) {
+    if (event.pointerType === "touch") return;
+    const next = event.target.closest?.(triggers);
+    if (!next || next === trigger2) return;
+    description.disconnect();
+    trigger2 = next;
+    description.observe(trigger2, { attributes: true, attributeFilter: ["aria-describedby"] });
+    syncTip();
+  }
+  ctx.onDispose(() => {
+    description.disconnect();
+    openTip?.removeAttribute(marker6);
+  });
+  return follow;
+}
 function registerTooltips(ctx, active3) {
-  registerThreadTimeline(ctx, active3);
+  const timeline = registerThreadTimeline(ctx, active3);
+  const follow = timeline && followNativeTips(ctx, active3, timeline);
   const surfaces = tooltipSurfaces.split(", ").map((s) => `${active3} ${s}`).join(",\n  ");
   mountCSS(ctx, "data-hcv-tooltip-style", `
 @media (forced-colors: none) {
@@ -26769,6 +27368,27 @@ function registerTooltips(ctx, active3) {
     user-select: none;
   }
 }
+@media (forced-colors: none) and (min-width: 800px) and (min-height: 480px) {
+  /* Use the free title bar above the controls, clear of the native Windows
+     caption buttons. A long layout shortcut fits without covering the tab. */
+  ${active3}[data-hcv-window-chrome] ${toolbar2}[aria-describedby] { anchor-name: --hcv-title-tool; }
+  ${active3}[data-hcv-window-chrome] [data-hcv-window-menu] { anchor-name: --hcv-title-menu; }
+  ${active3}[data-hcv-window-chrome] [data-radix-popper-content-wrapper]:has(> [${toolbarTip}]) {
+    position-anchor: --hcv-title-tool;
+    inset: 3px max(152px, anchor(right)) auto calc(anchor(--hcv-title-menu right, 0px) + 6px) !important;
+    display: flex;
+    justify-content: safe flex-end;
+    min-inline-size: 0 !important;
+    transform: none !important;
+    pointer-events: none;
+  }
+  ${active3} ${radix}[${toolbarTip}] {
+    flex: none;
+    inline-size: max-content;
+    max-inline-size: min(440px, calc(100vw - 180px));
+  }
+  ${active3} [${toolbarTip}] [data-slot="tooltip-arrow"] { display: none !important; }
+}
 `, { surface: `${tooltipSurfaces}, [data-hcv-video]`, retainAfterFirstUse: true });
   const root = document.documentElement;
   const colors = matchMedia("(forced-colors: active)");
@@ -26819,7 +27439,7 @@ function registerTooltips(ctx, active3) {
     const below = target.bottom + gap;
     const fitsAbove = above >= viewportMargin;
     const fitsBelow = below + height <= innerHeight - viewportMargin;
-    const preferBelow = anchor.closest(sidebar);
+    const preferBelow = anchor.closest(sidebar2);
     const top = preferBelow && fitsBelow || !fitsAbove ? below : above;
     bubble.style.left = String(x) + "px";
     bubble.style.top = String(Math.max(viewportMargin, Math.min(top, innerHeight - height - viewportMargin))) + "px";
@@ -26831,6 +27451,7 @@ function registerTooltips(ctx, active3) {
   function open(event, keyboard = false) {
     const target = event.target;
     if (!(target instanceof Element) || !root.matches(active3) || colors.matches) return;
+    follow?.(event);
     if (!keyboard && event.pointerType !== "mouse" && event.pointerType !== "pen") return;
     if (keyboard && !target.matches(":focus-visible")) return;
     if (current?.anchor.contains(target)) return;
@@ -26935,7 +27556,7 @@ function registerTooltips(ctx, active3) {
 // source/control-hover.js
 var titlebar = '[data-titlebar-cluster] [data-size="icon-titlebar"], [data-hcv-right-mirror] [data-tour="right-pane-toggle"]';
 var summary2 = "[data-hcv-context-toggle]";
-var sidebar2 = "[data-hcv-sidebar-bar] > button, [data-hcv-history] > button";
+var sidebar3 = "[data-hcv-sidebar-bar] > button, [data-hcv-history] > button";
 var quiet = ':is([data-variant="ghost"], [data-variant="outline"], [data-variant="secondary"])';
 var nativeIcon2 = '[data-size^="icon"]' + quiet;
 var nativeAction = ':is([data-size="xs"], [data-size="sm"], [data-size="default"], [data-size="lg"])' + quiet + ':not([role], [data-slot="input-group-button"])';
@@ -26954,9 +27575,9 @@ var localIcon = [
 ].join(", ");
 var enabled = ':not(:disabled, [aria-disabled="true"])';
 function registerControlHover(ctx, active3) {
-  const toolbar2 = active3 + " :is(" + [titlebar, summary2, sidebar2].join(", ") + ")";
+  const toolbar3 = active3 + " :is(" + [titlebar, summary2, sidebar3].join(", ") + ")";
   const icon8 = active3 + " :is(" + [nativeIcon2, localIcon].join(", ") + ")";
-  const rail2 = toolbar2 + ":where(" + sidebar2 + ")";
+  const rail2 = toolbar3 + ":where(" + sidebar3 + ")";
   const open = ':is([aria-pressed="true"], [aria-expanded="true"], [data-state="open"])';
   const rightSelected = active3 + ' [data-hcv-right-mirror][data-hcv-right-open] [data-tour="right-pane-toggle"]';
   mountCSS(ctx, "data-hcv-control-hover", [
@@ -26969,7 +27590,7 @@ function registerControlHover(ctx, active3) {
     "  border-radius: 8px;",
     "  --chrome-action-hover: var(--hcv-control-hover);",
     "}",
-    toolbar2 + ", " + icon8 + " {",
+    toolbar3 + ", " + icon8 + " {",
     "  border-radius: 999px;",
     "  corner-shape: round;",
     "  --chrome-action-hover: var(--hcv-control-hover);",
@@ -26979,22 +27600,22 @@ function registerControlHover(ctx, active3) {
     "  block-size: 28px;",
     "}",
     // The sidebar fades its fill while the titlebar paints immediately.
-    toolbar2 + " { transition: none; }",
+    toolbar3 + " { transition: none; }",
     "@media (prefers-reduced-motion: no-preference) {",
     rail2 + " { transition: background-color 150ms ease, color 150ms ease; }",
     "}",
-    toolbar2 + ":not(:where(" + summary2 + "))" + enabled + open + " {",
+    toolbar3 + ":not(:where(" + summary2 + "))" + enabled + open + " {",
     "  background-color: var(--hcv-control-hover);",
     "  color: var(--hcv-text);",
     "}",
     rightSelected + " { background-color: var(--hcv-control-selected); }",
-    toolbar2 + enabled + ":focus-visible {",
+    toolbar3 + enabled + ":focus-visible {",
     "  outline: 2px solid var(--hcv-focus);",
     "  outline-offset: 0;",
     "  box-shadow: none;",
     "}",
     "@media (hover: hover) and (pointer: fine) {",
-    toolbar2 + enabled + ":hover, " + icon8 + enabled + ":hover {",
+    toolbar3 + enabled + ":hover, " + icon8 + enabled + ":hover {",
     "  background-color: var(--hcv-control-hover);",
     "  color: var(--hcv-text);",
     "}",
@@ -27899,7 +28520,7 @@ var russianOnboardingCopy = {
     },
     remoteOverride: {
       menuItem: "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u044C \u0443\u0434\u0430\u043B\u0451\u043D\u043D\u044B\u0439 \u043A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440\u2026",
-      badge: (host41) => `\u0420\u0430\u0431\u043E\u0442\u0430\u0435\u0442 \u043D\u0430 ${host41}`,
+      badge: (host42) => `\u0420\u0430\u0431\u043E\u0442\u0430\u0435\u0442 \u043D\u0430 ${host42}`,
       title: (profile2) => `\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u044C ${profile2} \u043A \u0443\u0434\u0430\u043B\u0451\u043D\u043D\u043E\u043C\u0443 \u043A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440\u0443`,
       description: "\u0427\u0430\u0442\u044B \u044D\u0442\u043E\u0433\u043E \u043F\u0440\u043E\u0444\u0438\u043B\u044F \u0431\u0443\u0434\u0443\u0442 \u0432\u044B\u043F\u043E\u043B\u043D\u044F\u0442\u044C\u0441\u044F \u043D\u0430 \u0443\u043A\u0430\u0437\u0430\u043D\u043D\u043E\u043C \u0443\u0434\u0430\u043B\u0451\u043D\u043D\u043E\u043C Hermes, \u0430 \u043D\u0435 \u043D\u0430 \u044D\u0442\u043E\u043C \u043A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440\u0435.",
       urlLabel: "\u0423\u0434\u0430\u043B\u0451\u043D\u043D\u044B\u0439 \u0430\u0434\u0440\u0435\u0441",
@@ -27910,18 +28531,18 @@ var russianOnboardingCopy = {
       plainTextOptIn: "\u041D\u0430 \u044D\u0442\u043E\u043C \u043A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440\u0435 \u043D\u0435\u0442 \u0437\u0430\u0449\u0438\u0449\u0451\u043D\u043D\u043E\u0433\u043E \u0445\u0440\u0430\u043D\u0438\u043B\u0438\u0449\u0430 \u043A\u043B\u044E\u0447\u0435\u0439, \u043F\u043E\u044D\u0442\u043E\u043C\u0443 \u0442\u043E\u043A\u0435\u043D \u0431\u0443\u0434\u0435\u0442 \u0441\u043E\u0445\u0440\u0430\u043D\u0451\u043D \u043D\u0430 \u0434\u0438\u0441\u043A\u0435 \u0431\u0435\u0437 \u0448\u0438\u0444\u0440\u043E\u0432\u0430\u043D\u0438\u044F. \u0412\u0441\u0451 \u0440\u0430\u0432\u043D\u043E \u0441\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C.",
       collisionWarning: (label4) => `\u0412 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0430\u0445 \u0443\u0436\u0435 \u0435\u0441\u0442\u044C \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \xAB${label4}\xBB. \u042D\u0442\u043E \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u043F\u0440\u043E\u0444\u0438\u043B\u044F \u0441\u0443\u0449\u0435\u0441\u0442\u0432\u0443\u0435\u0442 \u043E\u0442\u0434\u0435\u043B\u044C\u043D\u043E \u0438 \u043D\u0435 \u0438\u0437\u043C\u0435\u043D\u0438\u0442 \u0435\u0433\u043E.`,
       confirmTitle: "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u044C \u044D\u0442\u043E\u0442 \u043F\u0440\u043E\u0444\u0438\u043B\u044C \u043A \u0443\u0434\u0430\u043B\u0451\u043D\u043D\u043E\u043C\u0443 \u043A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440\u0443?",
-      confirmNote: (profile2, host41) => `\u041D\u043E\u0432\u044B\u0435 \u0447\u0430\u0442\u044B \u0432 ${profile2} \u0431\u0443\u0434\u0443\u0442 \u0432\u044B\u043F\u043E\u043B\u043D\u044F\u0442\u044C\u0441\u044F \u043D\u0430 ${host41}. \u041A\u043E\u043C\u0430\u043D\u0434\u044B \u0438 \u0444\u0430\u0439\u043B\u044B \u0431\u0443\u0434\u0443\u0442 \u043E\u0442\u043D\u043E\u0441\u0438\u0442\u044C\u0441\u044F \u043A \u0442\u043E\u043C\u0443 \u043A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440\u0443. \u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0430\u0439\u0442\u0435\u0441\u044C \u0442\u043E\u043B\u044C\u043A\u043E \u043A \u0443\u0441\u0442\u0440\u043E\u0439\u0441\u0442\u0432\u0443, \u043A\u043E\u0442\u043E\u0440\u043E\u043C\u0443 \u0434\u043E\u0432\u0435\u0440\u044F\u0435\u0442\u0435.`,
+      confirmNote: (profile2, host42) => `\u041D\u043E\u0432\u044B\u0435 \u0447\u0430\u0442\u044B \u0432 ${profile2} \u0431\u0443\u0434\u0443\u0442 \u0432\u044B\u043F\u043E\u043B\u043D\u044F\u0442\u044C\u0441\u044F \u043D\u0430 ${host42}. \u041A\u043E\u043C\u0430\u043D\u0434\u044B \u0438 \u0444\u0430\u0439\u043B\u044B \u0431\u0443\u0434\u0443\u0442 \u043E\u0442\u043D\u043E\u0441\u0438\u0442\u044C\u0441\u044F \u043A \u0442\u043E\u043C\u0443 \u043A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440\u0443. \u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0430\u0439\u0442\u0435\u0441\u044C \u0442\u043E\u043B\u044C\u043A\u043E \u043A \u0443\u0441\u0442\u0440\u043E\u0439\u0441\u0442\u0432\u0443, \u043A\u043E\u0442\u043E\u0440\u043E\u043C\u0443 \u0434\u043E\u0432\u0435\u0440\u044F\u0435\u0442\u0435.`,
       confirmBack: "\u041D\u0430\u0437\u0430\u0434",
       connect: "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u044C",
       connecting: "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435\u2026",
       disconnect: "\u0423\u0434\u0430\u043B\u0438\u0442\u044C \u0443\u0434\u0430\u043B\u0451\u043D\u043D\u043E\u0435 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435",
       savedTitle: "\u041F\u0440\u043E\u0444\u0438\u043B\u044C \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0451\u043D",
-      savedMessage: (profile2, host41) => `${profile2} \u0442\u0435\u043F\u0435\u0440\u044C \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442 \u043D\u0430 ${host41}`,
+      savedMessage: (profile2, host42) => `${profile2} \u0442\u0435\u043F\u0435\u0440\u044C \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442 \u043D\u0430 ${host42}`,
       removedTitle: "\u0423\u0434\u0430\u043B\u0451\u043D\u043D\u043E\u0435 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u0443\u0434\u0430\u043B\u0435\u043D\u043E",
       removedMessage: (profile2) => `${profile2} \u0442\u0435\u043F\u0435\u0440\u044C \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442 \u043D\u0430 \u044D\u0442\u043E\u043C \u043A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440\u0435`,
       removeFailed: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0443\u0434\u0430\u043B\u0438\u0442\u044C \u0443\u0434\u0430\u043B\u0451\u043D\u043D\u043E\u0435 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435",
       authFailedTitle: "\u0423\u0434\u0430\u043B\u0451\u043D\u043D\u044B\u0439 \u043A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440 \u043E\u0442\u043A\u043B\u043E\u043D\u0438\u043B \u0441\u043E\u0445\u0440\u0430\u043D\u0451\u043D\u043D\u044B\u0439 \u0442\u043E\u043A\u0435\u043D",
-      authFailedMessage: (profile2, host41) => `${host41} \u043E\u0442\u043A\u043B\u043E\u043D\u0438\u043B \u0442\u043E\u043A\u0435\u043D, \u0441\u043E\u0445\u0440\u0430\u043D\u0451\u043D\u043D\u044B\u0439 \u0434\u043B\u044F ${profile2}. \u0412\u043E\u0437\u043C\u043E\u0436\u043D\u043E, \u0435\u0433\u043E \u0438\u0437\u043C\u0435\u043D\u0438\u043B\u0438 \u043D\u0430 \u0443\u0434\u0430\u043B\u0451\u043D\u043D\u043E\u043C \u043A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440\u0435.`,
+      authFailedMessage: (profile2, host42) => `${host42} \u043E\u0442\u043A\u043B\u043E\u043D\u0438\u043B \u0442\u043E\u043A\u0435\u043D, \u0441\u043E\u0445\u0440\u0430\u043D\u0451\u043D\u043D\u044B\u0439 \u0434\u043B\u044F ${profile2}. \u0412\u043E\u0437\u043C\u043E\u0436\u043D\u043E, \u0435\u0433\u043E \u0438\u0437\u043C\u0435\u043D\u0438\u043B\u0438 \u043D\u0430 \u0443\u0434\u0430\u043B\u0451\u043D\u043D\u043E\u043C \u043A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440\u0435.`,
       updateToken: "\u0412\u0432\u0435\u0441\u0442\u0438 \u043D\u043E\u0432\u044B\u0439 \u0442\u043E\u043A\u0435\u043D\u2026"
     },
     exportMenu: "\u042D\u043A\u0441\u043F\u043E\u0440\u0442\u0438\u0440\u043E\u0432\u0430\u0442\u044C\u2026"
@@ -28307,9 +28928,15 @@ var plural6 = (n, one, few, many) => {
   const lastTwo = value2 % 100;
   return last === 1 && lastTwo !== 11 ? one : last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14) ? few : many;
 };
+var introPrompts = [
+  "\u041E\u043F\u0438\u0448\u0438\u0442\u0435 \u0437\u0430\u0434\u0430\u0447\u0443 \u0438\u043B\u0438 \u043F\u0440\u0438\u043B\u043E\u0436\u0438\u0442\u0435 \u0444\u0430\u0439\u043B. \u042F \u043F\u043E\u043C\u043E\u0433\u0443 \u0440\u0430\u0437\u043E\u0431\u0440\u0430\u0442\u044C\u0441\u044F \u0438 \u043F\u0440\u043E\u0432\u0435\u0440\u044E \u0440\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442.",
+  "\u0421 \u0447\u0435\u0433\u043E \u043D\u0430\u0447\u043D\u0451\u043C? \u041C\u043E\u0436\u043D\u043E \u0437\u0430\u0434\u0430\u0442\u044C \u0432\u043E\u043F\u0440\u043E\u0441 \u0438\u043B\u0438 \u043F\u043E\u043A\u0430\u0437\u0430\u0442\u044C, \u0447\u0442\u043E \u043D\u0435 \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442.",
+  "\u0420\u0430\u0441\u0441\u043A\u0430\u0436\u0438\u0442\u0435, \u0447\u0442\u043E \u0445\u043E\u0442\u0438\u0442\u0435 \u0441\u0434\u0435\u043B\u0430\u0442\u044C. \u0415\u0441\u043B\u0438 \u043F\u043E\u043D\u0430\u0434\u043E\u0431\u0438\u0442\u0441\u044F \u0443\u0442\u043E\u0447\u043D\u0435\u043D\u0438\u0435, \u044F \u0441\u043F\u0440\u043E\u0448\u0443."
+];
 var russianSystemCopy = {
   ...russianOnboardingCopy,
   ...russianOtherCopy,
+  intro: { stock: { none: introPrompts }, custom: () => introPrompts },
   externalOpenFailed: {
     title: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043E\u0442\u043A\u0440\u044B\u0442\u044C \u0441\u0441\u044B\u043B\u043A\u0443",
     message: "\u0414\u043B\u044F \u044D\u0442\u043E\u0433\u043E \u0430\u0434\u0440\u0435\u0441\u0430 \u043D\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0435\u043D \u0431\u0440\u0430\u0443\u0437\u0435\u0440. \u0421\u043A\u043E\u043F\u0438\u0440\u0443\u0439\u0442\u0435 \u0441\u0441\u044B\u043B\u043A\u0443 \u0438 \u043E\u0442\u043A\u0440\u043E\u0439\u0442\u0435 \u0435\u0451 \u0432\u0440\u0443\u0447\u043D\u0443\u044E.",
@@ -29278,7 +29905,7 @@ function registerSystemToastRussian(ctx) {
 }
 
 // source/archive-toast.js
-import { host as host28 } from "@hermes/plugin-sdk";
+import { host as host29 } from "@hermes/plugin-sdk";
 
 // source/archive-operation.js
 function createArchiveOperation({ archive, isArchived, restore, changed }) {
@@ -29367,7 +29994,7 @@ async function restoreArchivedChat({
 }
 
 // source/sidebar-archive-action.js
-var sidebar3 = '[data-tour="sessions-sidebar"]';
+var sidebar4 = '[data-tour="sessions-sidebar"]';
 var trigger = "[data-row-actions] > button[data-session-actions]";
 var replaced = "[data-hcv-archive-menu-replaced]";
 var archiveButton = "[data-hcv-sidebar-archive]";
@@ -29438,7 +30065,7 @@ function registerSidebarArchiveAction(ctx, active3, rowSelector5, readRow3, arch
   tip2.setAttribute("aria-hidden", "true");
   tip2.hidden = true;
   document.body.append(tip2);
-  mountCSS(ctx, "data-hcv-sidebar-archive-css", styles6(active3, rowSelector5), { surface: sidebar3 });
+  mountCSS(ctx, "data-hcv-sidebar-archive-css", styles6(active3, rowSelector5), { surface: sidebar4 });
   let anchor;
   let timer;
   function closeTip() {
@@ -29516,14 +30143,14 @@ function registerSidebarArchiveAction(ctx, active3, rowSelector5, readRow3, arch
     if (anchor && !anchor.isConnected) closeTip();
     for (const { target, addedNodes } of records) {
       if (!addedNodes.length || target.closest?.("[data-chat-surface]")) continue;
-      const inside = target.closest?.(sidebar3);
+      const inside = target.closest?.(sidebar4);
       for (const node4 of addedNodes) {
         if (!(node4 instanceof Element) || node4.matches(archiveButton)) continue;
         const contextMenu = node4.matches('[data-slot="context-menu-content"]') ? node4 : node4.querySelector('[data-slot="context-menu-content"]');
         if (contextMenu && document.querySelector(`${rowSelector5}[data-state="open"] ${trigger}${replaced}`)) {
           contextMenu.dataset.hcvArchiveContextMenu = "";
         }
-        if (inside || node4.matches(sidebar3) || node4.querySelector(sidebar3)) scan(node4);
+        if (inside || node4.matches(sidebar4) || node4.querySelector(sidebar4)) scan(node4);
       }
     }
   });
@@ -29538,7 +30165,7 @@ function registerSidebarArchiveAction(ctx, active3, rowSelector5, readRow3, arch
   }
   function sync() {
     if (!enabled2()) return reset();
-    for (const panel2 of document.querySelectorAll(sidebar3)) scan(panel2);
+    for (const panel2 of document.querySelectorAll(sidebar4)) scan(panel2);
     rows2.observe(document.body, { subtree: true, childList: true });
   }
   const theme2 = new MutationObserver((records) => {
@@ -29679,9 +30306,9 @@ function registerArchiveToast(ctx, active3) {
       const fresh = items2.filter((n) => !previousNoticeIds.has(n.id));
       previousNoticeIds = new Set(items2.map((n) => n.id));
       if (!pendingCount) return;
-      for (const item of fresh) {
-        if (item.kind === "success" && ["\u0412 \u0430\u0440\u0445\u0438\u0432\u0435", "Archived"].includes(item.message)) {
-          queueMicrotask(() => bridge.dismissNotice(item.id));
+      for (const item2 of fresh) {
+        if (item2.kind === "success" && ["\u0412 \u0430\u0440\u0445\u0438\u0432\u0435", "Archived"].includes(item2.message)) {
+          queueMicrotask(() => bridge.dismissNotice(item2.id));
         }
       }
     });
@@ -29810,7 +30437,7 @@ ${active3} [data-hcv-archive-close]::before { content:''; inline-size:16px; bloc
     close2.addEventListener("click", dismiss);
     view.addEventListener("click", () => {
       dismiss();
-      host28.navigate("/settings?tab=sessions");
+      host29.navigate("/settings?tab=sessions");
     });
     requestAnimationFrame(() => {
       if (!dismissed) node4.dataset.open = "";
@@ -29829,11 +30456,11 @@ ${active3} [data-hcv-archive-close]::before { content:''; inline-size:16px; bloc
       close2.setAttribute("aria-label", text7.close);
       undo.textContent = text7.undo;
       view.textContent = text7.view;
-      const pending = phase === "pending" || phase === "restoring";
-      label4.textContent = pending ? text7.pending : text7.archived;
-      icon8.style.setProperty("--hcv-archive-icon", pending ? codexMask("archiveToastPending") : codexMask("archiveToast"));
-      icon8.toggleAttribute("data-pending", pending);
-      view.hidden = pending;
+      const pending2 = phase === "pending" || phase === "restoring";
+      label4.textContent = pending2 ? text7.pending : text7.archived;
+      icon8.style.setProperty("--hcv-archive-icon", pending2 ? codexMask("archiveToastPending") : codexMask("archiveToast"));
+      icon8.toggleAttribute("data-pending", pending2);
+      view.hidden = pending2;
       undo.disabled = Boolean(undoRequested);
       if (phase === "archived") {
         expirable = true;
@@ -29853,8 +30480,8 @@ ${active3} [data-hcv-archive-close]::before { content:''; inline-size:16px; bloc
     if (typeof rows2?.get !== "function") return;
     const timer = setTimeout(() => {
       timers.delete(timer);
-      if (host28.state.connectionId.get() !== owner.connectionId) return;
-      const profile2 = host28.state.profile.get();
+      if (host29.state.connectionId.get() !== owner.connectionId) return;
+      const profile2 = host29.state.profile.get();
       if (profile2 && profile2 !== "all" && profile2 !== owner.profile) return;
       const visible2 = rows2.get().some((row6) => row6.id === sessionId && !row6.archived && sessionRowOwner(row6, owner.connectionId)?.profile === owner.profile);
       if (!visible2) channel.postMessage(1);
@@ -29864,8 +30491,8 @@ ${active3} [data-hcv-archive-close]::before { content:''; inline-size:16px; bloc
   async function runArchive(row6, props, owner, key2) {
     const session = props.session;
     const bridge = await loading2;
-    if (host28.state.connectionId.get() !== owner.connectionId) {
-      host28.notify({ kind: "error", message: words5().error });
+    if (host29.state.connectionId.get() !== owner.connectionId) {
+      host29.notify({ kind: "error", message: words5().error });
       operations.delete(key2);
       return;
     }
@@ -29894,7 +30521,7 @@ ${active3} [data-hcv-archive-close]::before { content:''; inline-size:16px; bloc
     const reportRestoreError = () => {
       if (!reported) {
         reported = true;
-        host28.notify({ kind: "error", message: words5().error });
+        host29.notify({ kind: "error", message: words5().error });
       }
     };
     try {
@@ -29912,10 +30539,10 @@ ${active3} [data-hcv-archive-close]::before { content:''; inline-size:16px; bloc
           index,
           mutate: bridge.mutate,
           api: (options) => window.hermesDesktop.api(options),
-          currentConnection: () => host28.state.connectionId.get(),
+          currentConnection: () => host29.state.connectionId.get(),
           untombstone: bridge.untombstone,
           restoreRow: bridge.restoreRow,
-          pin: host28.sessions.pin,
+          pin: host29.sessions.pin,
           broadcast: () => refreshRestoredChat(owner, session.id, bridge.rows)
         }),
         changed: ({ phase, wantsUndo }) => {
@@ -29929,8 +30556,8 @@ ${active3} [data-hcv-archive-close]::before { content:''; inline-size:16px; bloc
       await op.result;
     } catch (error) {
       if (op?.phase === "restore-error") reportRestoreError();
-      if (op?.phase === "archive-error" && !bridge.notifications.get().some((item) => item.kind === "error")) {
-        host28.notify({ kind: "error", message: words5().archiveError });
+      if (op?.phase === "archive-error" && !bridge.notifications.get().some((item2) => item2.kind === "error")) {
+        host29.notify({ kind: "error", message: words5().archiveError });
       }
     } finally {
       pendingCount--;
@@ -29947,7 +30574,7 @@ ${active3} [data-hcv-archive-close]::before { content:''; inline-size:16px; bloc
     if (!enabled2() || disposed) return;
     const props = readRow2(row6);
     if (!props || props.session.archived) return;
-    const connectionId = host28.state.connectionId.get();
+    const connectionId = host29.state.connectionId.get();
     const owner = sessionRowOwner(props.session, connectionId);
     if (!owner || owner.connectionId !== connectionId) {
       props.onArchive();
@@ -29971,15 +30598,15 @@ ${active3} [data-hcv-archive-close]::before { content:''; inline-size:16px; bloc
   ctx.addEventListener(document, "click", (event) => {
     if (!enabled2() || disposed) return;
     const target = event.target instanceof Element ? event.target : event.target?.parentElement;
-    const item = target?.closest('[role="menuitem"]');
-    const menu = item?.closest('[role="menu"]');
-    if (!item || !["\u0412 \u0430\u0440\u0445\u0438\u0432", "Archive"].includes(item.textContent.trim())) return;
+    const item2 = target?.closest('[role="menuitem"]');
+    const menu = item2?.closest('[role="menu"]');
+    if (!item2 || !["\u0412 \u0430\u0440\u0445\u0438\u0432", "Archive"].includes(item2.textContent.trim())) return;
     const dropdown = menuTrigger?.isConnected && menuTrigger.getAttribute("data-state") === "open" && menu?.id && menu.id === menuTrigger.getAttribute("aria-controls");
     const context = contextRow?.isConnected && contextRow.getAttribute("data-state") === "open" && menu?.matches('[data-slot="context-menu-content"]') && menu.getAttribute("aria-label") === contextRow.querySelector("button[data-session-actions]")?.getAttribute("aria-label");
     const row6 = dropdown ? menuTrigger.closest(rowSelector3) : context ? contextRow : null;
     const props = readRow2(row6);
     if (!props || props.session.archived) return;
-    const connectionId = host28.state.connectionId.get();
+    const connectionId = host29.state.connectionId.get();
     const owner = sessionRowOwner(props.session, connectionId);
     if (!owner || owner.connectionId !== connectionId) return;
     event.preventDefault();
@@ -30872,7 +31499,7 @@ function registerSettingsStyle(ctx, active3) {
 }
 
 // source/commentary-settings.js
-import { host as host29 } from "@hermes/plugin-sdk";
+import { host as host30 } from "@hermes/plugin-sdk";
 var anchorSelector = '[id="setting-field-display.show_reasoning"]';
 var rowId = "setting-field-hcv-interim-comments";
 var rpc = "plugin.hermes-codex-visual.commentary";
@@ -30902,8 +31529,8 @@ function inChatBehavior() {
   return inspectPath === "/settings" && params.get("tab") === "config:chat" && ["behavior", null].includes(params.get("page"));
 }
 function settingsOwner(anchor) {
-  const connection2 = host29.state.connectionId.get();
-  const activeProfile = host29.state.profile.get();
+  const connection2 = host30.state.connectionId.get();
+  const activeProfile = host30.state.profile.get();
   if (typeof connection2 !== "string" || !connection2 || typeof activeProfile !== "string" || !activeProfile) return null;
   for (let node4 = committedFiber(anchor); node4; node4 = node4.return) {
     const props = node4.memoizedProps;
@@ -30974,7 +31601,7 @@ function show(view) {
   view.toggle.setAttribute("aria-disabled", String(view.busy || view.toggle.disabled));
 }
 function registerCommentarySettings(ctx) {
-  if (!host29.state.connectionId || !host29.state.profile || !host29.state.gateway || !host29.request || !host29.requestProfile || !host29.profileRoutes) return;
+  if (!host30.state.connectionId || !host30.state.profile || !host30.state.gateway || !host30.request || !host30.requestProfile || !host30.profileRoutes) return;
   let view = null;
   let observed = null;
   let scheduled = false;
@@ -30982,18 +31609,18 @@ function registerCommentarySettings(ctx) {
   const writes = /* @__PURE__ */ new Map();
   const observer = new MutationObserver(schedule);
   const localeObserver = new MutationObserver(schedule);
-  const isCurrent = (entry) => !disposed && view === entry && entry.row.isConnected && inChatBehavior() && host29.state.gateway.get() === "open" && sameOwner2(entry.owner, settingsOwner(entry.anchor));
+  const isCurrent = (entry) => !disposed && view === entry && entry.row.isConnected && inChatBehavior() && host30.state.gateway.get() === "open" && sameOwner2(entry.owner, settingsOwner(entry.anchor));
   async function request(entry, operation, params) {
     if (!isCurrent(entry)) throw new Error("Settings scope changed");
     const method = rpc + "." + operation;
-    if (entry.owner.ambient) return host29.request(method, params, timeout);
-    const routes = await host29.profileRoutes();
+    if (entry.owner.ambient) return host30.request(method, params, timeout);
+    const routes = await host30.profileRoutes();
     const matches = routes.filter((route2) => route2.connectionId === entry.owner.connection && route2.profile === entry.owner.profile && typeof route2.targetProfile === "string" && route2.targetProfile);
     if (!isCurrent(entry) || matches.length !== 1) throw new Error("Settings profile unavailable");
     const route = matches[0];
     if (entry.targetProfile && entry.targetProfile !== route.targetProfile) throw new Error("Settings profile route changed");
     entry.targetProfile = route.targetProfile;
-    return host29.requestProfile(route, method, params, timeout);
+    return host30.requestProfile(route, method, params, timeout);
   }
   async function read(entry) {
     const result = await request(entry, "get", {});
@@ -31058,14 +31685,14 @@ function registerCommentarySettings(ctx) {
     const anchor = active3 ? document.querySelector("[data-overlay-surface] " + anchorSelector) : null;
     observe(active3 ? anchor?.closest("[data-overlay-surface]") || document.body : null);
     const owner = settingsOwner(anchor);
-    if (view && (view.anchor !== anchor || !view.row.isConnected || !sameOwner2(view.owner, owner) || host29.state.gateway.get() !== "open")) {
+    if (view && (view.anchor !== anchor || !view.row.isConnected || !sameOwner2(view.owner, owner) || host30.state.gateway.get() !== "open")) {
       view.row.remove();
       view = null;
     }
     if (view) {
       if (anchor.nextElementSibling !== view.row) anchor.after(view.row);
       show(view);
-    } else if (owner && host29.state.gateway.get() === "open") {
+    } else if (owner && host30.state.gateway.get() === "open") {
       const nodes = insertRow(anchor);
       if (!nodes) return;
       const entry = {
@@ -31092,7 +31719,7 @@ function registerCommentarySettings(ctx) {
   ctx.addEventListener(window, "hashchange", schedule);
   ctx.addEventListener(window, "popstate", schedule);
   if (window.navigation) ctx.addEventListener(window.navigation, "currententrychange", schedule);
-  const stops = [host29.state.profile, host29.state.connectionId, host29.state.gateway].map((atom8) => atom8.listen(schedule));
+  const stops = [host30.state.profile, host30.state.connectionId, host30.state.gateway].map((atom9) => atom9.listen(schedule));
   ctx.onDispose(() => {
     disposed = true;
     observer.disconnect();
@@ -31911,7 +32538,62 @@ function registerRemainingSurfaces(ctx, active3) {
 }
 
 // source/shell-surfaces.js
+import { createElement as h21, useLayoutEffect as useLayoutEffect6, useRef as useRef8 } from "react";
+import { STATUSBAR_AREAS, useI18n as useI18n7, useTheme as useTheme5 } from "@hermes/plugin-sdk";
+function StatusDisclosure({ storage }) {
+  const selected2 = useTheme5().themeName === "codex-workspace";
+  const { locale: locale3 } = useI18n7();
+  const marker6 = useRef8(null);
+  useLayoutEffect6(() => {
+    const items2 = marker6.current?.parentElement;
+    if (!items2?.matches('[data-slot="statusbar"] > div:first-of-type') || items2.inert) return;
+    const normal = matchMedia("(forced-colors: none)");
+    const ru = locale3?.toLowerCase().startsWith("ru");
+    const previousId = items2.id;
+    const toggle2 = document.createElement("button");
+    toggle2.type = "button";
+    toggle2.dataset.hcvStatusToggle = "";
+    const icon8 = document.createElement("span");
+    icon8.setAttribute("aria-hidden", "true");
+    Object.assign(icon8.style, codexIconStyle("right"));
+    toggle2.append(icon8);
+    if (!previousId) items2.id = "hcv-status-items";
+    toggle2.setAttribute("aria-controls", items2.id);
+    items2.dataset.hcvStatusItems = "";
+    let open = storage.get("status-items-open", false) === true;
+    function sync() {
+      toggle2.hidden = !normal.matches;
+      items2.inert = normal.matches && !open;
+      toggle2.setAttribute("aria-expanded", String(open));
+      toggle2.title = ru ? open ? "\u0421\u0432\u0435\u0440\u043D\u0443\u0442\u044C \u043A\u043D\u043E\u043F\u043A\u0438 \u0441\u0442\u0440\u043E\u043A\u0438 \u0441\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u044F" : "\u0420\u0430\u0437\u0432\u0435\u0440\u043D\u0443\u0442\u044C \u043A\u043D\u043E\u043F\u043A\u0438 \u0441\u0442\u0440\u043E\u043A\u0438 \u0441\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u044F" : open ? "Collapse status bar controls" : "Expand status bar controls";
+      toggle2.setAttribute("aria-label", toggle2.title);
+    }
+    toggle2.addEventListener("click", () => {
+      open = !open;
+      items2.setAttribute("data-hcv-status-motion", "");
+      sync();
+      storage.set("status-items-open", open);
+    });
+    normal.addEventListener("change", sync);
+    sync();
+    items2.before(toggle2);
+    return () => {
+      normal.removeEventListener("change", sync);
+      toggle2.remove();
+      items2.inert = false;
+      if (!previousId) items2.removeAttribute("id");
+      items2.removeAttribute("data-hcv-status-items");
+      items2.removeAttribute("data-hcv-status-motion");
+    };
+  }, [selected2, locale3, storage]);
+  return selected2 ? h21("span", { ref: marker6, hidden: true }) : null;
+}
 function registerShellSurfaces(ctx, active3) {
+  ctx.register({
+    id: "status-disclosure",
+    area: STATUSBAR_AREAS.left,
+    data: { id: "hcv-status-disclosure", render: () => h21(StatusDisclosure, { storage: ctx.storage }) }
+  });
   const panel2 = `${active3} aside[class~="before:pointer-events-none"][class~="pt-(--titlebar-height)"]`;
   const overlay = `${active3} :is([data-narrow-overlay="files"], [data-narrow-overlay="review"])`;
   const panelEntrance = `:is(${panel2}:not([data-narrow-overlay] *), ${overlay})`;
@@ -31932,6 +32614,8 @@ function registerShellSurfaces(ctx, active3) {
   const previewToolbar = `${active3} .flex.h-full.flex-col.overflow-hidden.bg-transparent > .flex.h-7.shrink-0.items-center.justify-end.gap-3:has(> button.underline-offset-4, > div > button > :is(svg.tabler-icon-pencil, svg.tabler-icon-x))`;
   const previewActions = `:is(${previewToolbar} > button, ${previewToolbar} > div > button)`;
   const footer2 = `${active3} [data-slot="statusbar"]`;
+  const statusToggle = `${footer2} > [data-hcv-status-toggle]`;
+  const statusItems = `${footer2} > [data-hcv-status-items]`;
   const statusActions = `:is(${footer2} > div > :is(button, a[href]), ${footer2} [data-slot="connection-switcher"] button[aria-haspopup="menu"])`;
   const profiles = `${active3} [data-slot="profile-rail"]`;
   const gateway = `${active3} [data-slot="dropdown-menu-content"]:has(> .text-sm > div > div > button > svg.tabler-icon-power)`;
@@ -31951,6 +32635,20 @@ function registerShellSurfaces(ctx, active3) {
     padding: 2px 6px;
     font-family: var(--hcv-ui-font);
   }
+  ${statusToggle} {
+    display: grid;
+    place-items: center;
+    flex: none;
+    inline-size: 26px;
+    margin-inline-end: -6px;
+    padding: 0;
+    border-radius: 7px;
+    color: var(--hcv-muted);
+  }
+  ${statusToggle} > span { inline-size: 14px; block-size: 14px; }
+  ${statusToggle}[aria-expanded="true"] > span { rotate: 180deg; }
+  ${statusItems} { margin-inline-end: auto; }
+  ${statusItems}[inert] { display: none; }
   ${statusActions} {
     border-radius: 7px;
     font-size: 11px;
@@ -31962,19 +32660,29 @@ function registerShellSurfaces(ctx, active3) {
   }
   ${profiles} { font-family: var(--hcv-ui-font); }
   ${profiles} button { border-radius: 7px; }
-  :is(${statusActions}, ${profiles} button):focus-visible {
+  :is(${statusToggle}, ${statusActions}, ${profiles} button):focus-visible {
     outline: 2px solid var(--hcv-focus);
     outline-offset: -2px;
   }
 }
 @media (forced-colors: none) and (hover: hover) {
-  ${statusActions}:hover:not(:disabled, [aria-disabled="true"]) {
+  ${statusToggle}:hover, ${statusActions}:hover:not(:disabled, [aria-disabled="true"]) {
     background-color: var(--hcv-hover-menu);
   }
 }
 @media (forced-colors: none) and (prefers-reduced-motion: no-preference) {
-  ${statusActions} {
+  ${statusToggle}, ${statusActions} {
     transition: background-color var(--hcv-enter-time) var(--hcv-ease), color var(--hcv-enter-time) var(--hcv-ease);
+  }
+  ${statusToggle} > span { transition: rotate 150ms var(--hcv-enter); }
+  ${statusItems} { clip-path: inset(0); }
+  ${statusItems}[data-hcv-status-motion] {
+    transition: clip-path 180ms var(--hcv-enter), translate 180ms var(--hcv-enter),
+      opacity 150ms var(--hcv-enter), display 180ms allow-discrete;
+  }
+  ${statusItems}[data-hcv-status-motion][inert] { clip-path: inset(0 100% 0 8px); translate: -8px 0; opacity: 0; }
+  @starting-style {
+    ${statusItems}[data-hcv-status-motion] { clip-path: inset(0 100% 0 8px); translate: -8px 0; opacity: 0; }
   }
 }
 `;
@@ -32199,9 +32907,9 @@ function registerShellSurfaces(ctx, active3) {
 }
 
 // source/session-tabs.js
-import { createElement as h21, useRef as useRef8, useState as useState14 } from "react";
+import { createElement as h22, useRef as useRef9, useState as useState14 } from "react";
 import {
-  atom as atom7,
+  atom as atom8,
   Button as Button4,
   Dialog as Dialog4,
   DialogContent as DialogContent4,
@@ -32209,16 +32917,16 @@ import {
   DialogFooter as DialogFooter3,
   DialogHeader as DialogHeader4,
   DialogTitle as DialogTitle4,
-  host as host30,
+  host as host31,
   Input as Input2,
   TITLEBAR_AREAS as TITLEBAR_AREAS7,
-  useValue as useValue8
+  useValue as useValue9
 } from "@hermes/plugin-sdk";
 var tilePrefix = "session-tile:";
 var workspaceTab = '[role="tab"][data-tree-tab="workspace"]';
 var chatTab2 = `${workspaceTab}, [role="tab"][data-tree-tab^="${tilePrefix}"]`;
 var tabStrip = "[data-zone-tabstrip]";
-var sidebar4 = '[data-tour="sessions-sidebar"]';
+var sidebar5 = '[data-tour="sessions-sidebar"]';
 var sidebarChatRow = '[data-sessions-mode="projects"] [data-sessions-project] .row-hover';
 var sidebarChatButton = 'button[data-slot="row-button"]:has(.hover-marquee)';
 var labelSelector2 = ".pane-tab-content .truncate";
@@ -32226,7 +32934,7 @@ var mainChatTab = `[data-zone-tabstrip="grp-main"] :is(${chatTab2}):has(> .pane-
 var singlePreference = "showSingleChatTab";
 var hiddenStrip = "data-hcv-hidden-chat-strip";
 function loneWorkspace(tabs) {
-  const tab = tabs.find((item) => item.matches(workspaceTab) && item.matches(mainChatTab));
+  const tab = tabs.find((item2) => item2.matches(workspaceTab) && item2.matches(mainChatTab));
   const strip2 = tab?.closest(tabStrip);
   if (!strip2 || strip2.querySelectorAll("[data-tree-tab]").length !== 1) return null;
   const group2 = strip2.closest('[data-tree-group="grp-main"]');
@@ -32288,7 +32996,7 @@ function tabId(tab) {
   return null;
 }
 function sidebarOwner(session) {
-  return sessionRowOwner(session, host30.state.connectionId.get());
+  return sessionRowOwner(session, host31.state.connectionId.get());
 }
 function draftIdentity(tab) {
   const surface5 = tab.closest("[data-tree-group]")?.querySelector('[data-chat-surface][data-composer-target="main"]');
@@ -32314,9 +33022,9 @@ function RenameForm({ target, close: close2, save, recover, unsettled }) {
   const [value2, setValue] = useState14(target.title);
   const [saving, setSaving] = useState14(false);
   const [error, setError] = useState14(false);
-  const input = useRef8(null);
-  const pending = useRef8(false);
-  const controller = useRef8(null);
+  const input = useRef9(null);
+  const pending2 = useRef9(false);
+  const controller = useRef9(null);
   if (!controller.current) controller.current = createRenameFormController(target.title, {
     save: (title2, fence) => save(target, title2, fence),
     recover: (title2) => recover(target, title2),
@@ -32325,8 +33033,8 @@ function RenameForm({ target, close: close2, save, recover, unsettled }) {
   const title = value2.trim();
   const submit = async (event) => {
     event.preventDefault();
-    if (!title || pending.current) return;
-    pending.current = true;
+    if (!title || pending2.current) return;
+    pending2.current = true;
     setSaving(true);
     setError(false);
     try {
@@ -32338,16 +33046,16 @@ function RenameForm({ target, close: close2, save, recover, unsettled }) {
     } catch {
       setError("failed");
     } finally {
-      pending.current = false;
+      pending2.current = false;
       setSaving(false);
     }
   };
-  return h21(
+  return h22(
     Dialog4,
     { open: true, onOpenChange: (open) => {
-      if (!open && !pending.current) close2();
+      if (!open && !pending2.current) close2();
     } },
-    h21(
+    h22(
       DialogContent4,
       {
         "data-hcv-rename-chat": "",
@@ -32365,11 +33073,11 @@ function RenameForm({ target, close: close2, save, recover, unsettled }) {
           if (target.tab.isConnected) target.tab.focus({ preventScroll: true });
         }
       },
-      h21(
+      h22(
         "form",
         { onSubmit: submit },
-        h21(DialogHeader4, null, h21(DialogTitle4, null, words5.title), h21(DialogDescription4, null, words5.hint)),
-        h21(Input2, {
+        h22(DialogHeader4, null, h22(DialogTitle4, null, words5.title), h22(DialogDescription4, null, words5.hint)),
+        h22(Input2, {
           ref: input,
           "aria-label": words5.input,
           placeholder: words5.placeholder,
@@ -32381,20 +33089,20 @@ function RenameForm({ target, close: close2, save, recover, unsettled }) {
             if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
           }
         }),
-        error && h21("p", { role: "alert", className: "hcv-rename-error" }, words5[error]),
-        h21(
+        error && h22("p", { role: "alert", className: "hcv-rename-error" }, words5[error]),
+        h22(
           DialogFooter3,
           null,
-          h21(Button4, { type: "button", variant: "outline", disabled: saving, onClick: close2 }, words5.cancel),
-          h21(Button4, { type: "submit", disabled: saving || !title }, words5.save)
+          h22(Button4, { type: "button", variant: "outline", disabled: saving, onClick: close2 }, words5.cancel),
+          h22(Button4, { type: "submit", disabled: saving || !title }, words5.save)
         )
       )
     )
   );
 }
 function RenameSlot({ model, close: close2, save, recover, unsettled }) {
-  const target = useValue8(model);
-  return target && h21(RenameForm, { key: target.key, target, close: close2, save, recover, unsettled });
+  const target = useValue9(model);
+  return target && h22(RenameForm, { key: target.key, target, close: close2, save, recover, unsettled });
 }
 function sessionTabStyles(active3) {
   const tab = `${active3} ${mainChatTab}`;
@@ -32495,7 +33203,7 @@ function registerSessionTabStyles(ctx, active3) {
 }
 function registerSessionTabs(ctx, active3) {
   const root = document.documentElement;
-  const model = atom7(null);
+  const model = atom8(null);
   const translated = /* @__PURE__ */ new Map();
   const named = /* @__PURE__ */ new Map();
   const sidebarNamed = /* @__PURE__ */ new Map();
@@ -32510,7 +33218,7 @@ function registerSessionTabs(ctx, active3) {
     if (!draftKeys.has(tab)) draftKeys.set(tab, ++draftNumber);
     return ["tab", draftKeys.get(tab)];
   }
-  const single = atom7(null);
+  const single = atom8(null);
   const wide = window.matchMedia("(forced-colors: none) and (min-width: 800px) and (min-height: 480px)");
   let showSingle = ctx.storage.get(singlePreference, null);
   let suppressed = null;
@@ -32597,9 +33305,9 @@ function registerSessionTabs(ctx, active3) {
       const text7 = label4?.childNodes.length === 1 ? label4.firstChild : null;
       if (!(text7 instanceof Text)) continue;
       const row6 = tabSession(tab)?.session;
-      let owner = row6 && sessionRowOwner(row6, host30.state.connectionId.get());
-      if (!owner && id2 === host30.state.focusedStoredSessionId.get()) {
-        const focused = host30.state.focusedSessionOwner.get();
+      let owner = row6 && sessionRowOwner(row6, host31.state.connectionId.get());
+      if (!owner && id2 === host31.state.focusedStoredSessionId.get()) {
+        const focused = host31.state.focusedSessionOwner.get();
         if (focused && named.get(sessionOwnerKey(focused, id2))?.tab === tab) owner = focused;
       }
       const key2 = owner && sessionOwnerKey(owner, id2);
@@ -32658,7 +33366,7 @@ function registerSessionTabs(ctx, active3) {
     measureTitles?.(mainLabels);
     if (!mainLabels.length) measureTitles = null;
     for (const key2 of named.keys()) if (!openIds.has(key2)) named.delete(key2);
-    if (sidebarNamed.size) for (const pane of document.querySelectorAll(sidebar4)) scopes2.add(pane);
+    if (sidebarNamed.size) for (const pane of document.querySelectorAll(sidebar5)) scopes2.add(pane);
     watchLabels([...scopes2]);
   };
   const schedule = () => {
@@ -32694,7 +33402,7 @@ function registerSessionTabs(ctx, active3) {
     const currentId = target.sidebar ? current?.id : tabId(target.tab);
     if (!enabled2() || !target.tab.isConnected || currentId !== target.id) throw new Error("Chat changed");
     if (!target.id) {
-      const focusedOwner = host30.state.focusedSessionOwner.get();
+      const focusedOwner = host31.state.focusedSessionOwner.get();
       if (!focusedOwner || focusedOwner.connectionId !== target.owner?.connectionId || focusedOwner.profile !== target.owner?.profile || JSON.stringify(target.rpcId) !== JSON.stringify(rpcIdentity(target.tab, null))) {
         throw new Error("Draft changed");
       }
@@ -32705,7 +33413,7 @@ function registerSessionTabs(ctx, active3) {
     if (!owner?.connectionId || !owner.profile) throw new Error("Chat owner unavailable");
     if (!target.sidebar) {
       const row6 = tabSession(target.tab)?.session;
-      const actual = row6 && sessionRowOwner(row6, host30.state.connectionId.get());
+      const actual = row6 && sessionRowOwner(row6, host31.state.connectionId.get());
       if (actual && (actual.connectionId !== owner.connectionId || actual.profile !== owner.profile)) {
         throw new Error("Chat owner changed");
       }
@@ -32747,7 +33455,7 @@ function registerSessionTabs(ctx, active3) {
       } catch (error) {
         if (!(error instanceof MissingStoredSession) || !target.runtime) throw error;
         try {
-          const result = await host30.requestProfile({ ...owner, targetProfile: owner.profile }, "session.title", {
+          const result = await host31.requestProfile({ ...owner, targetProfile: owner.profile }, "session.title", {
             session_id: target.runtime,
             title
           });
@@ -32759,7 +33467,7 @@ function registerSessionTabs(ctx, active3) {
       }
     } else {
       const submit = draftSubmit(target.tab);
-      if (!submit || host30.state.focusedStoredSessionId.get() || host30.state.focusedSessionId.get()) {
+      if (!submit || host31.state.focusedStoredSessionId.get() || host31.state.focusedSessionId.get()) {
         throw new Error("New chat not ready");
       }
       window.dispatchEvent(new CustomEvent("hermes:composer-draft-sync", {
@@ -32769,7 +33477,7 @@ function registerSessionTabs(ctx, active3) {
         await submit(`/title ${title}`, { attachments: [], displayKind: "hidden" });
         const workspace = document.querySelector(workspaceTab);
         id2 = workspace && tabId(workspace);
-        if (!id2 || id2 !== host30.state.focusedStoredSessionId.get()) throw new Error("Chat changed");
+        if (!id2 || id2 !== host31.state.focusedStoredSessionId.get()) throw new Error("Chat changed");
         if ((await api(id2)).title !== title) throw new Error("Title not saved");
       } catch (error) {
         uncertainRpc.mark(owner, target.rpcId, title);
@@ -32782,7 +33490,7 @@ function registerSessionTabs(ctx, active3) {
   ctx.register({
     id: "chat-tab-rename",
     area: TITLEBAR_AREAS7.center,
-    render: () => h21(RenameSlot, { model, close: close2, save, recover, unsettled })
+    render: () => h22(RenameSlot, { model, close: close2, save, recover, unsettled })
   });
   const showSidebarRename = async (button6) => {
     if (!enabled2() || !button6?.isConnected || model.get() || openingSidebar) return;
@@ -32811,8 +33519,8 @@ function registerSessionTabs(ctx, active3) {
       const actual = sidebarSession(button6);
       const actualOwner = actual && sidebarOwner(actual);
       if (!enabled2() || !button6.isConnected || model.get() || actual?.id !== session.id || actualOwner?.connectionId !== owner.connectionId || actualOwner?.profile !== owner.profile) return;
-      const focused = session.id === host30.state.focusedStoredSessionId.get();
-      const focusedOwner = focused && host30.state.focusedSessionOwner.get();
+      const focused = session.id === host31.state.focusedStoredSessionId.get();
+      const focusedOwner = focused && host31.state.focusedSessionOwner.get();
       const sameOwner3 = focusedOwner?.connectionId === owner.connectionId && focusedOwner?.profile === owner.profile;
       model.set({
         key: ++requestKey,
@@ -32822,11 +33530,11 @@ function registerSessionTabs(ctx, active3) {
         title,
         words: words5(),
         owner,
-        runtime: sameOwner3 ? host30.state.focusedSessionId.get() : null
+        runtime: sameOwner3 ? host31.state.focusedSessionId.get() : null
       });
     } catch {
       if (stale && sidebarNamed.get(key2) === entry && entry.readVersion === version2) entry.failed = true;
-      if (enabled2()) host30.notify({ kind: "error", message: words5().unverified });
+      if (enabled2()) host31.notify({ kind: "error", message: words5().unverified });
     } finally {
       openingSidebar = false;
     }
@@ -32847,9 +33555,9 @@ function registerSessionTabs(ctx, active3) {
   ctx.addEventListener(document, "click", (event) => {
     if (!enabled2() || model.get()) return;
     const origin = event.target instanceof Element ? event.target : event.target?.parentElement;
-    const item = origin?.closest('[role="menuitem"]');
-    const menu = item?.closest('[role="menu"]');
-    if (!item || !["\u041F\u0435\u0440\u0435\u0438\u043C\u0435\u043D\u043E\u0432\u0430\u0442\u044C", "Rename"].includes(item.textContent.trim())) return;
+    const item2 = origin?.closest('[role="menuitem"]');
+    const menu = item2?.closest('[role="menu"]');
+    if (!item2 || !["\u041F\u0435\u0440\u0435\u0438\u043C\u0435\u043D\u043E\u0432\u0430\u0442\u044C", "Rename"].includes(item2.textContent.trim())) return;
     const trigger2 = sidebarMenuTrigger;
     const dropdown = trigger2?.isConnected && trigger2.getAttribute("data-state") === "open" && menu?.id && menu.id === trigger2.getAttribute("aria-controls");
     const context = sidebarContextRow?.isConnected && sidebarContextRow.getAttribute("data-state") === "open" && menu?.matches('[data-slot="context-menu-content"]') && menu.getAttribute("aria-label") === sidebarContextRow.querySelector("button[data-session-actions]")?.getAttribute("aria-label");
@@ -32899,12 +33607,12 @@ function registerSessionTabs(ctx, active3) {
     const id2 = tabId(tab);
     const label4 = tab.querySelector(labelSelector2);
     const translation = translated.get(label4?.firstChild);
-    const focused = id2 === host30.state.focusedStoredSessionId.get();
+    const focused = id2 === host31.state.focusedStoredSessionId.get();
     const row6 = tabSession(tab)?.session;
-    const focusedOwner = focused && host30.state.focusedSessionOwner.get();
+    const focusedOwner = focused && host31.state.focusedSessionOwner.get();
     const group2 = tab.closest("[data-tree-group]");
     const isFocusedTab = focused && (!id2 || Boolean(group2?.contains(document.activeElement)));
-    const owner = sessionTabOwner(row6, host30.state.connectionId.get(), focusedOwner, isFocusedTab);
+    const owner = sessionTabOwner(row6, host31.state.connectionId.get(), focusedOwner, isFocusedTab);
     if (!owner) return;
     const sameOwner3 = focusedOwner?.connectionId === owner.connectionId && focusedOwner?.profile === owner.profile;
     const title = translation && draftLabels.has(translation.original) && !named.has(sessionOwnerKey(owner, id2)) ? "" : label4?.textContent.trim() || "";
@@ -32916,7 +33624,7 @@ function registerSessionTabs(ctx, active3) {
       title,
       words: words5(),
       owner,
-      runtime: sameOwner3 ? host30.state.focusedSessionId.get() : null
+      runtime: sameOwner3 ? host31.state.focusedSessionId.get() : null
     });
   }, true);
   schedule();
@@ -32943,8 +33651,8 @@ function registerSessionTabs(ctx, active3) {
 }
 
 // source/context-meter.js
-import { Tip as Tip2, host as host31, useI18n as useI18n7, useValue as useValue9 } from "@hermes/plugin-sdk";
-import { createElement as h22, useCallback, useEffect as useEffect11, useState as useState15 } from "react";
+import { Tip as Tip2, host as host32, useI18n as useI18n8, useValue as useValue10 } from "@hermes/plugin-sdk";
+import { createElement as h23, useCallback, useEffect as useEffect11, useState as useState15 } from "react";
 function readContext(usage) {
   const used = usage?.context_used;
   const max = usage?.context_max;
@@ -32953,29 +33661,29 @@ function readContext(usage) {
 }
 var modelName = (value2) => String(value2 ?? "").toLowerCase().split("/").at(-1);
 function useContext(inMainComposer) {
-  const session = useValue9(host31.state.focusedSessionId);
-  const owner = useValue9(host31.state.focusedSessionOwner);
-  const primary5 = useValue9(host31.state.activeSessionId);
-  const profile2 = useValue9(host31.state.profile) || "default";
-  const connection2 = useValue9(host31.state.connectionId);
-  const model = useValue9(host31.state.model);
-  const busy = useValue9(host31.state.busy);
-  const gateway = useValue9(host31.state.gateway);
-  const usage = useValue9(host31.state.focusedUsage);
+  const session = useValue10(host32.state.focusedSessionId);
+  const owner = useValue10(host32.state.focusedSessionOwner);
+  const primary5 = useValue10(host32.state.activeSessionId);
+  const profile2 = useValue10(host32.state.profile) || "default";
+  const connection2 = useValue10(host32.state.connectionId);
+  const model = useValue10(host32.state.model);
+  const busy = useValue10(host32.state.busy);
+  const gateway = useValue10(host32.state.gateway);
+  const usage = useValue10(host32.state.focusedUsage);
   const [snapshot, setSnapshot] = useState15(null);
   const sameGateway = !owner || owner.profile === profile2 && (!connection2 || owner.connectionId === connection2);
   const key2 = inMainComposer && session && session === primary5 && sameGateway ? JSON.stringify([owner?.connectionId ?? connection2, profile2, session, model]) : null;
   useEffect11(() => {
     if (!key2 || busy || gateway !== "open") return;
-    const socket = host31.getGateway();
+    const socket = host32.getGateway();
     if (!socket) return;
     let request = 0;
     const refresh = () => {
       const current = ++request;
       void socket.request("session.context_breakdown", { session_id: session }).then((data) => {
-        if (current !== request || host31.getGateway() !== socket) return;
+        if (current !== request || host32.getGateway() !== socket) return;
         if (model && data?.model && modelName(model) !== modelName(data.model)) return;
-        setSnapshot({ key: key2, context: readContext(data), seenUsage: host31.state.focusedUsage.get() });
+        setSnapshot({ key: key2, context: readContext(data), seenUsage: host32.state.focusedUsage.get() });
       }).catch(() => {
       });
     };
@@ -32996,7 +33704,7 @@ function useContext(inMainComposer) {
 }
 var numbers2 = { ru: new Intl.NumberFormat("ru-RU"), en: new Intl.NumberFormat("en-US") };
 function ContextReadout({ context }) {
-  const { locale: locale3 } = useI18n7();
+  const { locale: locale3 } = useI18n8();
   const ru = locale3?.toLowerCase().startsWith("ru");
   const thousands = (tokens) => numbers2[ru ? "ru" : "en"].format(Math.round(tokens / 1e3));
   const percent2 = context.used / context.max * 100;
@@ -33004,19 +33712,19 @@ function ContextReadout({ context }) {
   const full = whole >= 50;
   const detail = ru ? full ? `${whole}% \u0437\u0430\u043F\u043E\u043B\u043D\u0435\u043D\u043E` : `${whole}% \u0438\u0441\u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u043D\u043E (\u043E\u0441\u0442\u0430\u043B\u043E\u0441\u044C ${100 - whole}%)` : full ? `${whole}% full` : `${whole}% used (${100 - whole}% left)`;
   const used = `${context.estimated ? "\u2248" : ""}${thousands(context.used)}`;
-  const label4 = h22(
+  const label4 = h23(
     "div",
     { "data-hcv-context-detail": "" },
-    h22("span", { "data-muted": "" }, ru ? "\u041A\u043E\u043D\u0442\u0435\u043A\u0441\u0442\u043D\u043E\u0435 \u043E\u043A\u043D\u043E:" : "Context window:"),
-    h22("span", full ? { "data-muted": "" } : null, detail),
-    h22("span", null, ru ? `\u0418\u0441\u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u043D\u043E ${used} \u043A / ${thousands(context.max)} \u043A \u0442\u043E\u043A\u0435\u043D\u043E\u0432` : `Used ${used}k / ${thousands(context.max)}k tokens`)
+    h23("span", { "data-muted": "" }, ru ? "\u041A\u043E\u043D\u0442\u0435\u043A\u0441\u0442\u043D\u043E\u0435 \u043E\u043A\u043D\u043E:" : "Context window:"),
+    h23("span", full ? { "data-muted": "" } : null, detail),
+    h23("span", null, ru ? `\u0418\u0441\u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u043D\u043E ${used} \u043A / ${thousands(context.max)} \u043A \u0442\u043E\u043A\u0435\u043D\u043E\u0432` : `Used ${used}k / ${thousands(context.max)}k tokens`)
   );
   const circle = { cx: 6, cy: 6, r: 5, stroke: "currentColor", strokeWidth: 2, fill: "none" };
-  const ring = h22(
+  const ring = h23(
     "svg",
     { width: 12, height: 12, viewBox: "0 0 12 12", "aria-hidden": true },
-    h22("circle", { ...circle, opacity: 0.16 }),
-    h22("circle", {
+    h23("circle", { ...circle, opacity: 0.16 }),
+    h23("circle", {
       ...circle,
       "data-hcv-context-arc": "",
       opacity: Number(percent2 !== 0),
@@ -33027,10 +33735,10 @@ function ContextReadout({ context }) {
       transform: "rotate(-90 6 6)"
     })
   );
-  return h22(
+  return h23(
     Tip2,
     { label: label4, side: "top", align: "center", sideOffset: 4, "data-hcv-context-tip": "" },
-    h22("span", {
+    h23("span", {
       "data-hcv-context-meter": "",
       role: "img",
       tabIndex: 0,
@@ -33045,10 +33753,10 @@ function ContextMeter() {
     setInMainComposer(Boolean(composer?.querySelector('[data-tour="model-pill"]')));
   }, []);
   const context = useContext(inMainComposer);
-  return h22(
+  return h23(
     "span",
     { "data-hcv-context-anchor": "", ref: locate },
-    context ? h22(ContextReadout, { context }) : null
+    context ? h23(ContextReadout, { context }) : null
   );
 }
 function registerContextMeter(ctx, active3) {
@@ -33094,7 +33802,7 @@ function registerContextMeter(ctx, active3) {
         id: "context-meter",
         area: "composer.actions",
         order: 110,
-        render: () => h22(ContextMeter)
+        render: () => h23(ContextMeter)
       });
     } else if (remove) {
       remove();
@@ -33112,20 +33820,20 @@ function registerContextMeter(ctx, active3) {
 }
 
 // source/composer.js
-import { host as host35 } from "@hermes/plugin-sdk";
+import { host as host36 } from "@hermes/plugin-sdk";
 
 // source/queue.js
-import { useI18n as useI18n8 } from "@hermes/plugin-sdk";
-import { createElement as h23, useLayoutEffect as useLayoutEffect6, useRef as useRef9 } from "react";
+import { useI18n as useI18n9 } from "@hermes/plugin-sdk";
+import { createElement as h24, useLayoutEffect as useLayoutEffect7, useRef as useRef10 } from "react";
 
 // source/queue-order.js
-import { host as host32 } from "@hermes/plugin-sdk";
+import { host as host33 } from "@hermes/plugin-sdk";
 var storageKey = "hermes.desktop.composerQueue.v1";
 var dragType = "application/x-hcv-queued-prompt";
 var rowSelector4 = '[data-slot="status-row"]';
 var gripSelector = "[data-hcv-queue-grip]";
 function queueIdentity(dock2, panel2) {
-  const state = host32.state;
+  const state = host33.state;
   const runtime = state.focusedSessionId.get();
   const stored = state.focusedStoredSessionId.get();
   const primary5 = dock2.querySelector('form[data-tour="composer"]');
@@ -33170,7 +33878,7 @@ function readQueue(dock2, panel2) {
     if (new Set(ids).size !== ids.length) return null;
     const server = entries.every((entry) => entry.serverStatus === "queued" && entry.serverControls?.includes("reorder"));
     const local = entries.every((entry) => entry.serverStatus == null);
-    if (!local && !(server && identity.route && typeof host32.requestProfile === "function")) return null;
+    if (!local && !(server && identity.route && typeof host33.requestProfile === "function")) return null;
     return { ...identity, server, key: key2, entries, ids, rows: rows2, queues, raw };
   } catch {
     return null;
@@ -33226,14 +33934,14 @@ function bindQueueOrder(dock2, panel2, t) {
       desired.splice(to, 0, ...desired.splice(from, 1));
       awaitingOwner = true;
       try {
-        const result = await host32.requestProfile(current.route, "prompt.reorder_queued", {
+        const result = await host33.requestProfile(current.route, "prompt.reorder_queued", {
           session_id: current.runtime,
           expected: current.ids,
           desired
         }, 5e3);
         if (!Array.isArray(result?.order) || result.order.length !== desired.length || desired.some((id2, index) => result.order[index] !== id2)) throw new Error("Unconfirmed order");
       } catch {
-        if (!events.signal.aborted) host32.notify?.({ kind: "warning", message: t("queueMoveFailed") });
+        if (!events.signal.aborted) host33.notify?.({ kind: "warning", message: t("queueMoveFailed") });
         return false;
       } finally {
         awaitingOwner = false;
@@ -33310,9 +34018,9 @@ function bindQueueOrder(dock2, panel2, t) {
     });
   }, options);
   const release = [
-    host32.state.busy,
-    host32.state.focusedSessionId,
-    host32.state.focusedStoredSessionId
+    host33.state.busy,
+    host33.state.focusedSessionId,
+    host33.state.focusedStoredSessionId
   ].map((state) => state.listen(sync));
   return {
     add(actions) {
@@ -33364,7 +34072,7 @@ function rowMenu(actions, ctx) {
   popup.dataset.hcvQueueMenu = "";
   popup.setAttribute("role", "menu");
   popup.setAttribute("aria-label", t("queueActions"));
-  const item = (icon8, run) => {
+  const item2 = (icon8, run) => {
     const button6 = menuButton(icon8);
     button6.setAttribute("role", "menuitem");
     button6.tabIndex = -1;
@@ -33375,8 +34083,8 @@ function rowMenu(actions, ctx) {
     popup.append(button6);
     return button6;
   };
-  const editItem = item("queueEdit", () => actions.querySelector(edit2)?.click());
-  const removeItem = item("queueTrash", () => dismiss()?.click());
+  const editItem = item2("queueEdit", () => actions.querySelector(edit2)?.click());
+  const removeItem = item2("queueTrash", () => dismiss()?.click());
   editItem.textContent = t("queueEdit");
   removeItem.textContent = t("queueDelete");
   const items2 = () => Array.from(popup.querySelectorAll("button:not([hidden], :disabled)"));
@@ -33495,9 +34203,9 @@ function rowMenu(actions, ctx) {
   };
 }
 function QueueSurface({ ctx }) {
-  const anchor = useRef9(null);
-  const { locale: locale3 } = useI18n8();
-  useLayoutEffect6(() => {
+  const anchor = useRef10(null);
+  const { locale: locale3 } = useI18n9();
+  useLayoutEffect7(() => {
     const dock2 = anchor.current?.closest('[data-slot="composer-dock"]');
     if (!dock2) return;
     const menus3 = /* @__PURE__ */ new Map();
@@ -33572,7 +34280,7 @@ function QueueSurface({ ctx }) {
       cleanSection();
     };
   }, [ctx, locale3]);
-  return h23("span", { ref: anchor, hidden: true });
+  return h24("span", { ref: anchor, hidden: true });
 }
 function queueStyles(active3) {
   const panel2 = active3 + " [data-hcv-queue]";
@@ -33859,7 +34567,7 @@ function registerQueueAppearance(ctx, active3) {
       remove ??= ctx.register({
         id: "queue-appearance",
         area: "composer.top",
-        render: () => h23(QueueSurface, { ctx })
+        render: () => h24(QueueSurface, { ctx })
       });
     } else if (remove) {
       remove();
@@ -33880,14 +34588,14 @@ function queueingPreference(ctx) {
 }
 
 // source/composer-approval.js
-import { createElement as h24, useCallback as useCallback2, useState as useState16, useSyncExternalStore as useSyncExternalStore4 } from "react";
-import { COMPOSER_AREAS, DropdownMenu as DropdownMenu5, DropdownMenuContent as DropdownMenuContent5, DropdownMenuTrigger as DropdownMenuTrigger5, host as host33 } from "@hermes/plugin-sdk";
+import { createElement as h25, useCallback as useCallback2, useState as useState16, useSyncExternalStore as useSyncExternalStore4 } from "react";
+import { COMPOSER_AREAS, DropdownMenu as DropdownMenu5, DropdownMenuContent as DropdownMenuContent5, DropdownMenuTrigger as DropdownMenuTrigger5, host as host34 } from "@hermes/plugin-sdk";
 var nativeSelector = '[data-slot="statusbar"]';
 function nativeItem(footer2) {
   for (let fiber = committedFiber(footer2); fiber; fiber = fiber.return) {
     const items2 = fiber.memoizedProps?.items;
     if (!Array.isArray(items2)) continue;
-    return items2.find((item) => item.id === "approval-mode" && !item.hidden && item.menuContent);
+    return items2.find((item2) => item2.id === "approval-mode" && !item2.hidden && item2.menuContent);
   }
 }
 function nativeButton2(footer2) {
@@ -33902,40 +34610,40 @@ function ApprovalControl({ subscribe, snapshot, controlChanged }) {
   const locate = useCallback2((node4) => {
     setMain(Boolean(node4?.closest('form[data-slot="composer-root"][data-tour="composer"]:not([data-popped-out])') && !node4.closest("[data-hud-shell]")));
   }, []);
-  const { item, route } = useSyncExternalStore4(subscribe, snapshot);
+  const { item: item2, route } = useSyncExternalStore4(subscribe, snapshot);
   let control4;
-  if (main && item) {
-    const off = Boolean(item.className);
-    control4 = h24(
+  if (main && item2) {
+    const off = Boolean(item2.className);
+    control4 = h25(
       DropdownMenu5,
       { key: route },
-      h24(
+      h25(
         DropdownMenuTrigger5,
         { asChild: true },
-        h24(
+        h25(
           "button",
           {
             ref: controlChanged,
             type: "button",
             "data-hcv-approval": off ? "off" : "",
-            "aria-label": item.title,
-            title: item.title,
-            disabled: item.disabled
+            "aria-label": item2.title,
+            title: item2.title,
+            disabled: item2.disabled
           },
-          h24("span", { "data-hcv-approval-icon": "", "aria-hidden": "true", style: codexIconStyle(off ? "shieldWarning" : "shield") }),
-          h24("span", { "data-hcv-approval-label": "" }, item.label)
+          h25("span", { "data-hcv-approval-icon": "", "aria-hidden": "true", style: codexIconStyle(off ? "shieldWarning" : "shield") }),
+          h25("span", { "data-hcv-approval-label": "" }, item2.label)
         )
       ),
-      h24(DropdownMenuContent5, {
+      h25(DropdownMenuContent5, {
         side: "top",
         align: "start",
         sideOffset: 4,
         "data-hcv-approval-menu": "",
-        "aria-label": item.toggleLabel
-      }, item.menuContent)
+        "aria-label": item2.toggleLabel
+      }, item2.menuContent)
     );
   }
-  return h24("span", { ref: locate, "data-hcv-approval-anchor": "" }, control4);
+  return h25("span", { ref: locate, "data-hcv-approval-anchor": "" }, control4);
 }
 function registerComposerApproval(ctx, active3) {
   const root = document.documentElement;
@@ -33977,7 +34685,7 @@ function registerComposerApproval(ctx, active3) {
       registration ??= ctx.register({
         id: "composer-approval",
         area: COMPOSER_AREAS.leading,
-        render: () => h24(ApprovalControl, { subscribe, snapshot, controlChanged })
+        render: () => h25(ApprovalControl, { subscribe, snapshot, controlChanged })
       });
     } else {
       registration?.();
@@ -33989,11 +34697,11 @@ function registerComposerApproval(ctx, active3) {
       footer2 = nextFooter;
       if (footer2) statusChanges.observe(footer2, { childList: true, characterData: true, subtree: true });
     }
-    const item = footer2 ? nativeItem(footer2) : void 0;
-    const route = JSON.stringify([host33.state.connectionId.get(), host33.state.profile.get()]);
-    markSource(item && footer2 ? nativeButton2(footer2) : void 0);
-    if (item !== current.item || route !== current.route) {
-      current = { item, route };
+    const item2 = footer2 ? nativeItem(footer2) : void 0;
+    const route = JSON.stringify([host34.state.connectionId.get(), host34.state.profile.get()]);
+    markSource(item2 && footer2 ? nativeButton2(footer2) : void 0);
+    if (item2 !== current.item || route !== current.route) {
+      current = { item: item2, route };
       for (const listener of listeners) listener();
     }
   }
@@ -34008,7 +34716,7 @@ function registerComposerApproval(ctx, active3) {
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-pane-hidden"] });
   themeChanges.observe(root, { attributes: true, attributeFilter: ["data-hermes-theme", "lang"] });
   contrast.addEventListener("change", schedule);
-  const unsubscribe = [host33.state.gateway, host33.state.connectionId, host33.state.profile, host33.state.focusedSessionId].map((atom8) => atom8.listen(schedule));
+  const unsubscribe = [host34.state.gateway, host34.state.connectionId, host34.state.profile, host34.state.focusedSessionId].map((atom9) => atom9.listen(schedule));
   ctx.onDispose(() => {
     observer.disconnect();
     statusChanges.disconnect();
@@ -34023,7 +34731,7 @@ function registerComposerApproval(ctx, active3) {
 }
 
 // source/composer-changes.js
-import { host as host34 } from "@hermes/plugin-sdk";
+import { host as host35 } from "@hermes/plugin-sdk";
 var dockSelector = '[data-chat-surface][data-composer-target="main"]:not([data-hud-shell] *, [data-pane-hidden] *, [inert] *) [data-slot="composer-dock"]:not([data-popped-out])';
 var dockMounts = '[data-chat-surface], [data-slot="composer-dock"]';
 var blockingRequests = '[data-slot="tool-approval-card"], [data-slot="clarify-inline"]';
@@ -34156,7 +34864,7 @@ function registerComposerChanges(ctx, active3) {
   const fences = /* @__PURE__ */ new Map();
   const norm = (value2) => String(value2 || "default").trim().toLowerCase();
   const key2 = (connection2, profile2, session) => JSON.stringify([connection2, norm(profile2), session]);
-  const scope4 = () => [host34.state.connectionId.get(), host34.state.profile.get()];
+  const scope4 = () => [host35.state.connectionId.get(), host35.state.profile.get()];
   const eventKey = (event) => {
     if (!event?.session_id || event.replayed || !event.connectionId || !("profile" in event)) return null;
     return key2(event.connectionId, event.profile, event.session_id);
@@ -34236,10 +34944,10 @@ function registerComposerChanges(ctx, active3) {
     currentKey = currentSnapshot = void 0;
   }
   function review(path = null) {
-    const session = host34.state.activeSessionId.get();
+    const session = host35.state.activeSessionId.get();
     const address = key2(...scope4(), session);
     const snapshot = turns.get(address)?.snapshot;
-    if (!snapshot || address !== currentKey || snapshot !== currentSnapshot || !host34.state.busyBySession.get()[session] || !root.matches(active3) || path && !snapshot.files.some((file) => file.path === path)) return;
+    if (!snapshot || address !== currentKey || snapshot !== currentSnapshot || !host35.state.busyBySession.get()[session] || !root.matches(active3) || path && !snapshot.files.some((file) => file.path === path)) return;
     const historyScope = turnHistoryScope();
     if (!historyScope) return;
     closeFiles();
@@ -34289,16 +34997,16 @@ function registerComposerChanges(ctx, active3) {
   });
   function sync() {
     frame2 = 0;
-    const session = host34.state.activeSessionId.get();
+    const session = host35.state.activeSessionId.get();
     const address = key2(...scope4(), session);
     const snapshot = turns.get(address)?.snapshot;
     const hasChanges = Boolean(snapshot?.added || snapshot?.removed);
-    if (hasChanges && !stopBusy) stopBusy = host34.state.busyBySession.listen(onBusyChange);
+    if (hasChanges && !stopBusy) stopBusy = host35.state.busyBySession.listen(onBusyChange);
     if (!hasChanges && stopBusy) {
       stopBusy();
       stopBusy = void 0;
     }
-    busy = hasChanges && Boolean(host34.state.busyBySession.get()[session]);
+    busy = hasChanges && Boolean(host35.state.busyBySession.get()[session]);
     if (busy !== watchingDock) {
       watchingDock = busy;
       if (busy) observer.observe(root, {
@@ -34347,11 +35055,11 @@ function registerComposerChanges(ctx, active3) {
     if (!frame2) frame2 = requestAnimationFrame(sync);
   };
   function turnChanged(address) {
-    if (address === key2(...scope4(), host34.state.activeSessionId.get())) schedule();
+    if (address === key2(...scope4(), host35.state.activeSessionId.get())) schedule();
   }
   function onBusyChange() {
-    const session = host34.state.activeSessionId.get();
-    if (busy !== Boolean(host34.state.busyBySession.get()[session])) schedule();
+    const session = host35.state.activeSessionId.get();
+    if (busy !== Boolean(host35.state.busyBySession.get()[session])) schedule();
   }
   ctx.onEvent("message.start", (event) => {
     const address = eventKey(event);
@@ -34414,7 +35122,7 @@ function registerComposerChanges(ctx, active3) {
       return [...record2.removedNodes].some((node4) => node4 === rail2 || node4.contains?.(rail2)) || movedElementMatches(record2, dockMounts);
     })) schedule();
   });
-  const stops = [host34.state.activeSessionId, host34.state.connectionId, host34.state.profile].map((atom8) => atom8.listen(schedule));
+  const stops = [host35.state.activeSessionId, host35.state.connectionId, host35.state.profile].map((atom9) => atom9.listen(schedule));
   contrast.addEventListener("change", schedule);
   ctx.onDispose(() => {
     cancelAnimationFrame(frame2);
@@ -34430,7 +35138,8 @@ function registerComposerChanges(ctx, active3) {
 
 // source/composer-layout.js
 function registerComposerLayout(ctx, active3) {
-  const dock2 = `${active3} [data-slot="composer-dock"]:not([data-popped-out], [data-hud-shell] *)`;
+  const dockSelector2 = '[data-slot="composer-dock"]:not([data-popped-out], [data-hud-shell] *)';
+  const dock2 = `${active3} ${dockSelector2}`;
   const surface5 = `${dock2} [data-slot="composer-surface"]`;
   const fallback = `${active3} [data-chat-surface]:not([data-hud-shell] *) .composer-fallback-surface`;
   const statusSection = '[data-slot="status-stack-section"]';
@@ -34440,9 +35149,14 @@ function registerComposerLayout(ctx, active3) {
   const consentIcon = '[data-slot="status-row"] > .status-row-icon > .codicon-graph';
   const consentSection = `${statusSection}:has(> ${consentIcon})`;
   const consent = `${dock2} ${consentSection} > [data-slot="status-row"]`;
-  const consentDrawer = `${dock2} > .status-drawer:is(:has([data-slot="status-stack-content"] > ${statusSection}:only-child > ${consentIcon}), :has([data-slot="status-stack-content"] > ${statusSection}:first-child > ${consentIcon}):has([data-slot="status-stack-content"] > ${statusSection}:last-child:nth-child(2) > ${subagentRoster}))`;
+  const primaryDock = `${active3}:not([data-hcv-agent-profile]) ${dockSelector2}`;
+  const agentDock = `${active3}[data-hcv-agent-profile] ${dockSelector2}`;
+  const stackSection = `[data-slot="status-stack-content"] > ${statusSection}`;
+  const consentOnly = `:is(:has(${stackSection}:only-child > ${consentIcon}), :has(${stackSection}:first-child > ${consentIcon}):has(${stackSection}:nth-child(2):last-child > ${subagentRoster}))`;
+  const hiddenDrawer = `${agentDock}${consentOnly}:not(:has(.coding-status-bar))`;
+  const consentDrawer = `${primaryDock} > .status-drawer${consentOnly}`;
   const attachedComposer = `${consentDrawer}:not([data-collapsed]) + [data-slot="composer-root"]`;
-  const draftConsentDock = `${dock2}:has(> [data-hcv-draft-bar] + .status-drawer:not([data-collapsed])):is(:has(> .status-drawer [data-slot="status-stack-content"] > ${statusSection}:only-child > ${consentIcon}), :has(> .status-drawer [data-slot="status-stack-content"] > ${statusSection}:first-child > ${consentIcon}):has(> .status-drawer [data-slot="status-stack-content"] > ${statusSection}:last-child:nth-child(2) > ${subagentRoster}))`;
+  const draftConsentDock = `${primaryDock}:has(> [data-hcv-draft-bar] + .status-drawer:not([data-collapsed]))${consentOnly}`;
   const backing = "> .pointer-events-none.absolute.inset-0.-z-10[aria-hidden]";
   const input = '[class~="[grid-area:input]"]';
   const leading = '[class~="[grid-area:menu]"]';
@@ -34461,6 +35175,13 @@ function registerComposerLayout(ctx, active3) {
   const sheet = document.createElement("style");
   sheet.setAttribute("data-hcv-composer-layout", "");
   sheet.textContent = `
+    /* A named agent must not move the editor for a per-profile usage offer.
+       The Settings control and the primary profile's native choice stay intact.
+       Keep the drawer for any other visible section or coding status. */
+    ${agentDock} ${consentSection},
+    ${agentDock} [data-slot="composer-status-stack"]${consentOnly},
+    ${hiddenDrawer} > .status-drawer,
+    ${hiddenDrawer} [data-slot="status-drawer-toggle"],
     /* The owner uses the summary for subagents; keep the native data alive. */
     ${dock2} [data-slot="status-stack-content"] > ${statusSection}:has(> ${subagentRoster}),
     ${dock2} [data-slot="composer-status-stack"]:has(${onlySubagents}),
@@ -34779,13 +35500,13 @@ var russianGroups = {
   Options: "\u0412\u0430\u0440\u0438\u0430\u043D\u0442\u044B"
 };
 function isBusy(form) {
-  const focused = host35.state.focusedSessionId.get();
+  const focused = host36.state.focusedSessionId.get();
   if (form.dataset.tour === "composer") {
-    const primary5 = host35.state.activeSessionId.get();
-    return primary5 === focused ? host35.state.busy.get() : host35.state.busyBySession.get()[primary5] === true;
+    const primary5 = host36.state.activeSessionId.get();
+    return primary5 === focused ? host36.state.busy.get() : host36.state.busyBySession.get()[primary5] === true;
   }
   const target = form.closest("[data-floating-composer-target]")?.dataset.floatingComposerTarget ?? form.closest("[data-composer-target]")?.dataset.composerTarget;
-  return target === `tile:${host35.state.focusedStoredSessionId.get()}` && host35.state.busy.get();
+  return target === `tile:${host36.state.focusedStoredSessionId.get()}` && host36.state.busy.get();
 }
 function isSlashCommand(input, text7) {
   if (/^\/[^\s/]*(?:\s|$)/.test(text7.trimStart())) return true;
@@ -35038,7 +35759,7 @@ function registerComposer(ctx, active3) {
 }
 
 // source/model-speed.js
-import { host as host36, queryClient } from "@hermes/plugin-sdk";
+import { host as host37, queryClient } from "@hermes/plugin-sdk";
 
 // source/antigravity-catalog.js
 var levels = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
@@ -35283,9 +36004,9 @@ function registerModelSpeed(ctx, active3) {
       }
       const current = native2 && menuModel(label4);
       const provider = codexProvider(query);
-      const pending = provider?.hcv_catalog === "pending";
+      const pending2 = provider?.hcv_catalog === "pending";
       const caps = provider?.capabilities?.[retry.model];
-      if (native2 && (!current || current.model !== retry.model || current.provider !== "openai-codex") || !pending && (!native2 || provider?.hcv_catalog || caps?.fast !== false || caps.ultrafast !== false) || menu.querySelector(speedOption)) {
+      if (native2 && (!current || current.model !== retry.model || current.provider !== "openai-codex") || !pending2 && (!native2 || provider?.hcv_catalog || caps?.fast !== false || caps.ultrafast !== false) || menu.querySelector(speedOption)) {
         stopCatalogRetry(menu);
         return;
       }
@@ -35485,7 +36206,7 @@ function registerModelSpeed(ctx, active3) {
         };
         const atoms = [view.$model, view.$provider, view.$reasoningEffort, view.$reasoningEffortWire, view.$fast, view.$serviceTier, view.$runtimeId];
         plannerLabels.set(view, { update });
-        const subscriptions2 = atoms.filter((atom8) => typeof atom8?.listen === "function").map((atom8) => atom8.listen(update));
+        const subscriptions2 = atoms.filter((atom9) => typeof atom9?.listen === "function").map((atom9) => atom9.listen(update));
         views.set(view, [...subscriptions2, () => plannerLabels.delete(view), () => pendingPresets.delete(view)]);
       }
       restorePick(view, button6);
@@ -35769,9 +36490,9 @@ function registerModelSpeed(ctx, active3) {
       pendingPresets.delete(sessionView(event.target));
     }
     if (!event.target.closest('[role="switch"]') && (event.type === "click" || ["Enter", " "].includes(event.key))) {
-      const item = event.target.closest('[data-slot="dropdown-menu-item"]');
-      const toggle2 = item?.querySelector(':scope > [role="switch"]:not([aria-label])');
-      if (toggle2 && !item.hasAttribute("data-disabled")) {
+      const item2 = event.target.closest('[data-slot="dropdown-menu-item"]');
+      const toggle2 = item2?.querySelector(':scope > [role="switch"]:not([aria-label])');
+      if (toggle2 && !item2.hasAttribute("data-disabled")) {
         event.preventDefault();
         event.stopPropagation();
         toggle2.click();
@@ -35791,11 +36512,11 @@ function registerModelSpeed(ctx, active3) {
     const standard = event.target.closest(`${standardSpeed}:not([aria-disabled="true"])`);
     const option = event.target.closest(speedOption);
     if (!standard && !option && event.type === "keydown" && event.key === "ArrowDown") {
-      const item = event.target.closest('[role^="menuitem"]');
-      const nextStandard = item?.parentElement?.querySelector(`:scope > ${standardSpeed}:not([aria-disabled="true"])`);
+      const item2 = event.target.closest('[role^="menuitem"]');
+      const nextStandard = item2?.parentElement?.querySelector(`:scope > ${standardSpeed}:not([aria-disabled="true"])`);
       let previous = nextStandard?.previousElementSibling;
       while (previous && !previous.matches('[role^="menuitem"]')) previous = previous.previousElementSibling;
-      if (previous === item) {
+      if (previous === item2) {
         event.preventDefault();
         event.stopPropagation();
         nextStandard.focus();
@@ -35895,7 +36616,7 @@ function registerModelSpeed(ctx, active3) {
   }
   const theme2 = new MutationObserver((records) => refreshTheme(records.some((record2) => record2.attributeName === "lang")));
   theme2.observe(root, { attributes: true, attributeFilter: ["data-hermes-theme", "lang"] });
-  const subscriptions = [host36.state.profile, host36.state.connectionId].map((atom8) => atom8.listen(() => {
+  const subscriptions = [host37.state.profile, host37.state.connectionId].map((atom9) => atom9.listen(() => {
     pendingPresets.clear();
     queueAll();
   }));
@@ -36047,7 +36768,7 @@ function registerModelSpeed(ctx, active3) {
 }
 
 // source/antigravity-menu.js
-import { host as host37, queryClient as queryClient2 } from "@hermes/plugin-sdk";
+import { host as host38, queryClient as queryClient2 } from "@hermes/plugin-sdk";
 var catalogMenu = '[data-slot="dropdown-menu-content"]:has(> [data-slot="dropdown-menu-search"])';
 var menuSurface = ':is([data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"])';
 var openMenu = menuSurface + '[data-state="open"]';
@@ -36072,7 +36793,7 @@ var optionsProps = (node4) => findProps(node4, (props) => providerMatches(props?
 var effortOf = (node4) => findProps(node4, (props) => typeof props?.value === "string")?.value;
 function ownerOf(props) {
   const profile2 = props?.profile?.trim() || "default";
-  const connectionId = props?.ownerConnectionId || host37.state.connectionId.get();
+  const connectionId = props?.ownerConnectionId || host38.state.connectionId.get();
   return { profile: profile2, connectionId, key: JSON.stringify([connectionId || "", profile2]) };
 }
 function storedModels(key2) {
@@ -36240,13 +36961,13 @@ function registerAntigravityMenu(ctx, active3) {
     });
     return entry.catalog;
   }
-  function decorateOptions(menu, props, group2, controller, pending, routeKey) {
+  function decorateOptions(menu, props, group2, controller, pending2, routeKey) {
     const radios = menu.querySelector(radioGroup);
     if (!group2 || group2.kind === "model") {
       if (!radios && group2) return;
       for (const node4 of menu.children) if (node4.hasAttribute("data-slot")) mark2(node4, hide, "");
       const ru = root.lang.startsWith("ru");
-      const message = group2 ? ru ? "\u041D\u0435\u0442 \u043D\u0430\u0441\u0442\u0440\u043E\u0435\u043A" : "No settings" : pending ? ru ? "\u0417\u0430\u0433\u0440\u0443\u0437\u043A\u0430 \u043A\u0430\u0442\u0430\u043B\u043E\u0433\u0430\u2026" : "Loading catalog\u2026" : ru ? "\u041A\u0430\u0442\u0430\u043B\u043E\u0433 Antigravity \u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u0435\u043D" : "Antigravity catalog unavailable";
+      const message = group2 ? ru ? "\u041D\u0435\u0442 \u043D\u0430\u0441\u0442\u0440\u043E\u0435\u043A" : "No settings" : pending2 ? ru ? "\u0417\u0430\u0433\u0440\u0443\u0437\u043A\u0430 \u043A\u0430\u0442\u0430\u043B\u043E\u0433\u0430\u2026" : "Loading catalog\u2026" : ru ? "\u041A\u0430\u0442\u0430\u043B\u043E\u0433 Antigravity \u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u0435\u043D" : "Antigravity catalog unavailable";
       let notice2 = notices2.get(menu);
       if (!notice2) {
         notice2 = document.createElement("div");
@@ -36460,7 +37181,7 @@ function registerAntigravityMenu(ctx, active3) {
   const theme2 = new MutationObserver(refreshTheme);
   theme2.observe(root, { attributes: true, attributeFilter: ["data-hermes-theme"] });
   refreshTheme();
-  const stopOwner = [host37.state.connectionId, host37.state.profile].map((atom8) => atom8.listen(() => {
+  const stopOwner = [host38.state.connectionId, host38.state.profile].map((atom9) => atom9.listen(() => {
     selections.clear();
     if (menus3.size) schedule();
   }));
@@ -36492,7 +37213,7 @@ function registerAntigravityMenu(ctx, active3) {
 }
 
 // source/turn-control.js
-import { host as host38 } from "@hermes/plugin-sdk";
+import { host as host39 } from "@hermes/plugin-sdk";
 
 // source/turn-control-native.js
 function nativeBubbleStop(button6, readFiber) {
@@ -36550,7 +37271,7 @@ function targetFor(surface5) {
   if (!native2) return null;
   const { view, nativeOwner } = native2;
   const runtimeId = view.$runtimeId.get(), storedId = view.$storedId.get();
-  const focusedOwner = host38.state.focusedSessionId.get() === runtimeId && host38.state.focusedStoredSessionId.get() === storedId ? host38.state.focusedSessionOwner.get() : null;
+  const focusedOwner = host39.state.focusedSessionId.get() === runtimeId && host39.state.focusedStoredSessionId.get() === storedId ? host39.state.focusedSessionOwner.get() : null;
   if (nativeOwner && focusedOwner && (nativeOwner.connectionId !== focusedOwner.connectionId || nativeOwner.profile !== focusedOwner.profile)) return null;
   const owner = nativeOwner || focusedOwner;
   const target = { ...owner, runtimeId, storedId, view, surface: surface5 };
@@ -36586,13 +37307,13 @@ function registerTurnControl(ctx, active3, turnTimeline) {
       attempt.rowId ??= bindSavedPrompt(target, attempt);
       history2.record(target, attempt);
     },
-    request: (target, method, params) => host38.requestProfile({
+    request: (target, method, params) => host39.requestProfile({
       connectionId: target.connectionId,
       profile: target.profile,
       targetProfile: target.profile
     }, method, params, 75e3)
   });
-  const fail = () => host38.notify({ id: "hcv-turn-control", kind: "error", message: words5().failed });
+  const fail = () => host39.notify({ id: "hcv-turn-control", kind: "error", message: words5().failed });
   const queueNote = "turn-held-local-v1";
   let queueModule, stopQueueWatch;
   const getQueue = () => queueModule ??= queueBridge().catch((error) => {
@@ -36610,7 +37331,7 @@ function registerTurnControl(ctx, active3, turnTimeline) {
   if (readHeld().size) void getQueue().catch(fail);
   function linkQueue(park, entries2, queues, parked) {
     const held = readHeld();
-    const ids = (key2) => entries2(key2).filter((item) => !item.serverStatus).map((item) => item.id);
+    const ids = (key2) => entries2(key2).filter((item2) => !item2.serverStatus).map((item2) => item2.id);
     const save = () => {
       try {
         if (held.size) ctx.storage?.set(queueNote, [...held]);
@@ -36632,12 +37353,12 @@ function registerTurnControl(ctx, active3, turnTimeline) {
       }
       save();
     }
-    let pending = false;
+    let pending2 = false;
     const refresh = () => {
-      if (!held.size || pending) return;
-      pending = true;
+      if (!held.size || pending2) return;
+      pending2 = true;
       queueMicrotask(() => {
-        pending = false;
+        pending2 = false;
         if (disposed) return;
         const local = new Set([...held.values()].flat());
         held.clear();
@@ -36705,7 +37426,7 @@ function registerTurnControl(ctx, active3, turnTimeline) {
     const keys = [...queueKeys(current)].filter((key2) => bridge.entries(key2).some((entry) => !entry.serverStatus));
     if (keys.length > 1 || keys.length && !bridge.park(keys[0])) throw new Error("Could not hold local queue");
     if (keys.length && !bridge.durable) {
-      host38.notify({ id: "hcv-turn-volatile-queue", kind: "warning", message: words5().volatile });
+      host39.notify({ id: "hcv-turn-volatile-queue", kind: "warning", message: words5().volatile });
     }
     return control4.stop(target, attempt);
   }
@@ -36785,16 +37506,16 @@ function registerTurnControl(ctx, active3, turnTimeline) {
       entry.nativeButton = masked;
     }
     const { action, path } = entry;
-    const pending = phase === "stopping" || phase === "resuming";
-    const title = words5()[pending ? phase : mode];
+    const pending2 = phase === "stopping" || phase === "resuming";
+    const title = words5()[pending2 ? phase : mode];
     if (action.dataset.hcvTurnComposerAction !== mode) action.dataset.hcvTurnComposerAction = mode;
     if (action.title !== title) action.title = title;
     if (action.getAttribute("aria-label") !== title) action.setAttribute("aria-label", title);
-    if (action.hasAttribute("aria-busy") !== pending) {
-      if (pending) action.setAttribute("aria-busy", "true");
+    if (action.hasAttribute("aria-busy") !== pending2) {
+      if (pending2) action.setAttribute("aria-busy", "true");
       else action.removeAttribute("aria-busy");
     }
-    if (action.disabled !== pending) action.disabled = pending;
+    if (action.disabled !== pending2) action.disabled = pending2;
     if (path.getAttribute("d") !== actionPaths[mode]) path.setAttribute("d", actionPaths[mode]);
     if (anchor.nextElementSibling !== action) anchor.after(action);
   }
@@ -36835,7 +37556,7 @@ function registerTurnControl(ctx, active3, turnTimeline) {
         const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
         icon8.append(path);
         action.append(icon8);
-        const viewStops = [target.view.$runtimeId, target.view.$storedId, target.view.$busy].filter((atom8) => typeof atom8?.listen === "function").map((atom8) => atom8.listen(schedule));
+        const viewStops = [target.view.$runtimeId, target.view.$storedId, target.view.$busy].filter((atom9) => typeof atom9?.listen === "function").map((atom9) => atom9.listen(schedule));
         entry = { form, target, key: key2, panel: panel2, label: label5, button: button6, action, path, viewStops };
         entries.set(surface5, entry);
         action.addEventListener("click", (event) => {
@@ -36876,13 +37597,13 @@ function registerTurnControl(ctx, active3, turnTimeline) {
       const labels13 = words5();
       syncAction(entry, phase, nativeButton3);
       const hidden3 = phase !== "unknown" && phase !== "recovery";
-      const pending = Boolean(state?.pending);
-      const resolve = state?.receipt?.remaining?.some((item) => item.kind === "resolve_unknown");
+      const pending2 = Boolean(state?.pending);
+      const resolve = state?.receipt?.remaining?.some((item2) => item2.kind === "resolve_unknown");
       const label4 = hidden3 ? "" : resolve ? labels13.resolve : phase === "recovery" ? labels13.recovery : state?.lastAction === "resume" ? labels13.resumeUnknown : labels13.unknown;
       if (entry.panel.hidden !== hidden3) entry.panel.hidden = hidden3;
       if (entry.label.textContent !== label4) entry.label.textContent = label4;
       if (entry.button.hidden !== hidden3) entry.button.hidden = hidden3;
-      if (entry.button.disabled !== pending) entry.button.disabled = pending;
+      if (entry.button.disabled !== pending2) entry.button.disabled = pending2;
       if (entry.button.textContent !== labels13.checkState) entry.button.textContent = labels13.checkState;
       if (!entry.panel.isConnected) form.prepend(entry.panel);
       if (surface5.getAttribute("data-hcv-turn-control") !== phase) surface5.setAttribute("data-hcv-turn-control", phase);
@@ -36913,7 +37634,7 @@ function registerTurnControl(ctx, active3, turnTimeline) {
     "connectionId",
     "profile",
     "gateway"
-  ].map((key2) => host38.state[key2]?.listen(schedule)).filter(Boolean);
+  ].map((key2) => host39.state[key2]?.listen(schedule)).filter(Boolean);
   ctx.onEvent("message.complete", (event) => {
     if (event.replayed || event.payload?.status !== "interrupted") return;
     for (const { target } of entries.values()) {
@@ -37050,14 +37771,14 @@ function registerSystemTurnNotices(ctx, active3, history2, {
     if (raw !== original || block2?.textContent !== text7.data || !element7.contains(block2)) return;
     rememberDiagnostic(block2, present);
   }
-  const pending = /* @__PURE__ */ new Set();
+  const pending2 = /* @__PURE__ */ new Set();
   let all = false;
   function requestSync() {
     if (disposed || frame2) return;
     frame2 = requestAnimationFrame(() => {
       frame2 = 0;
-      const targets = all ? null : new Set(pending);
-      pending.clear();
+      const targets = all ? null : new Set(pending2);
+      pending2.clear();
       all = false;
       sync(targets);
     });
@@ -37170,19 +37891,19 @@ function registerSystemTurnNotices(ctx, active3, history2, {
         const parent = record2.target.parentElement;
         if (!known && !systemTurnNoticeText(record2.target.data) && !(diagnostics.size && parent?.closest(`[${diagnosticMarker}]`))) continue;
         const owner = parent?.closest(rootSelector);
-        if (owner) pending.add(owner);
+        if (owner) pending2.add(owner);
       } else {
         removed ||= record2.removedNodes.length > 0;
         const owner = record2.target.closest?.(rootSelector);
-        if (owner) pending.add(owner);
+        if (owner) pending2.add(owner);
         for (const node4 of record2.addedNodes) {
           if (node4.nodeType !== Node.ELEMENT_NODE || !node4.isConnected) continue;
-          if (node4.matches(rootSelector)) pending.add(node4);
-          if (node4.firstElementChild) for (const nested of node4.querySelectorAll(rootSelector)) pending.add(nested);
+          if (node4.matches(rootSelector)) pending2.add(node4);
+          if (node4.firstElementChild) for (const nested of node4.querySelectorAll(rootSelector)) pending2.add(nested);
         }
       }
     }
-    if (pending.size || removed && (diagnostics.size || changes2.size)) requestSync();
+    if (pending2.size || removed && (diagnostics.size || changes2.size)) requestSync();
   });
   content3.observe(document.body, { childList: true, subtree: true, characterData: true });
   const appearance = new MutationObserver(schedule);
@@ -37206,7 +37927,7 @@ function registerSystemTurnNotices(ctx, active3, history2, {
     stopHistory?.();
     clear();
     completions.clear();
-    pending.clear();
+    pending2.clear();
   });
   sync();
 }
@@ -37402,32 +38123,32 @@ function registerZoomBanner(ctx, active3, themeName2) {
 }
 
 // source/usage-page.js
-import { createElement as h27, Fragment as Fragment3, useEffect as useEffect13, useId as useId5, useRef as useRef11, useState as useState18 } from "react";
-import { host as host39, useValue as useValue10 } from "@hermes/plugin-sdk";
+import { createElement as h28, Fragment as Fragment3, useEffect as useEffect13, useId as useId5, useRef as useRef12, useState as useState18 } from "react";
+import { host as host40, useValue as useValue11 } from "@hermes/plugin-sdk";
 
 // source/usage-group-select.js
-import { createElement as h25 } from "react";
+import { createElement as h26 } from "react";
 import { DropdownMenu as DropdownMenu6, DropdownMenuContent as DropdownMenuContent6, DropdownMenuItem as DropdownMenuItem5, DropdownMenuTrigger as DropdownMenuTrigger6 } from "@hermes/plugin-sdk";
 function UsageGroupSelect({ value: value2, onChange, labels: labels13, label: label4 }) {
   const keys = ["feature", "model", "surface", "trigger"];
-  return h25(
+  return h26(
     DropdownMenu6,
     { modal: false },
-    h25(
+    h26(
       DropdownMenuTrigger6,
       { asChild: true },
-      h25(
+      h26(
         "button",
         { type: "button", "data-u-group-trigger": "", "aria-label": `${label4}: ${labels13[value2]}` },
-        h25("span", null, labels13[value2]),
-        h25(
+        h26("span", null, labels13[value2]),
+        h26(
           "svg",
           { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true" },
-          h25("path", { d: "m4 6 4 4 4-4", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" })
+          h26("path", { d: "m4 6 4 4 4-4", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" })
         )
       )
     ),
-    h25(
+    h26(
       DropdownMenuContent6,
       {
         align: "start",
@@ -37436,7 +38157,7 @@ function UsageGroupSelect({ value: value2, onChange, labels: labels13, label: la
         "data-hcv-usage-group-menu": "",
         "aria-label": label4
       },
-      keys.map((key2) => h25(
+      keys.map((key2) => h26(
         DropdownMenuItem5,
         {
           key: key2,
@@ -37446,11 +38167,11 @@ function UsageGroupSelect({ value: value2, onChange, labels: labels13, label: la
           textValue: labels13[key2],
           onSelect: () => onChange(key2)
         },
-        h25("span", null, labels13[key2]),
-        value2 === key2 && h25(
+        h26("span", null, labels13[key2]),
+        value2 === key2 && h26(
           "svg",
           { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true" },
-          h25("path", { d: "m3.5 8 3 3 6-6", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round", strokeLinejoin: "round" })
+          h26("path", { d: "m3.5 8 3 3 6-6", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round", strokeLinejoin: "round" })
         )
       ))
     )
@@ -37458,7 +38179,7 @@ function UsageGroupSelect({ value: value2, onChange, labels: labels13, label: la
 }
 
 // source/usage-history-chart.js
-import { createElement as h26, useEffect as useEffect12, useLayoutEffect as useLayoutEffect7, useRef as useRef10, useState as useState17 } from "react";
+import { createElement as h27, useEffect as useEffect12, useLayoutEffect as useLayoutEffect8, useRef as useRef11, useState as useState17 } from "react";
 var palette = ["#66b5ff", "#f59a56", "#74d58b", "#f08fc0", "#aa91ef", "#5acbc2", "#e6c767", "#aaa"];
 var locale = () => typeof document !== "undefined" && document.documentElement.lang.toLowerCase().startsWith("ru") ? "ru-RU" : "en-US";
 function finiteValue(value2) {
@@ -37518,10 +38239,10 @@ function historyChartModel(history2, group2, aggregateHistory2, selectedIndex = 
   return { days, categories, stackedCategories, active: active3, incomplete: !complete, max: Math.max(0, ...days.map((day) => day.total)) };
 }
 function Arrow({ direction }) {
-  return h26(
+  return h27(
     "svg",
     { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true" },
-    h26("path", {
+    h27("path", {
       d: direction === "previous" ? "M10 3.5 5.5 8 10 12.5" : "M6 3.5 10.5 8 6 12.5",
       stroke: "currentColor",
       strokeWidth: 1.6,
@@ -37536,8 +38257,8 @@ function UsageHistoryCard({ history: history2, group: group2, offset, onOffsetCh
   const [pinned, setPinned] = useState17(null);
   const [tabStop, setTabStop] = useState17(0);
   const [transition, setTransition] = useState17(null);
-  const dayRefs = useRef10([]);
-  const previousHistory = useRef10(history2);
+  const dayRefs = useRef11([]);
+  const previousHistory = useRef11(history2);
   const periodKey = `${history2?.start_date || ""}/${history2?.end_date || ""}`;
   useEffect12(() => {
     setHovered(null);
@@ -37545,7 +38266,7 @@ function UsageHistoryCard({ history: history2, group: group2, offset, onOffsetCh
     setPinned(null);
     setTabStop(0);
   }, [history2, group2]);
-  useLayoutEffect7(() => {
+  useLayoutEffect8(() => {
     const direction = historyTransition(previousHistory.current, history2);
     previousHistory.current = history2;
     setTransition(direction ? { periodKey, direction } : null);
@@ -37574,39 +38295,39 @@ function UsageHistoryCard({ history: history2, group: group2, offset, onOffsetCh
     dayRefs.current[target]?.focus();
   };
   const ticks = model ? [.../* @__PURE__ */ new Set([0, Math.floor((model.days.length - 1) / 2), model.days.length - 1])] : [];
-  return h26(
+  return h27(
     "div",
     { "data-u-card": "", "data-u-history-card": "" },
-    h26(
+    h27(
       "div",
       { "data-u-history-heading": "" },
-      h26("span", null, heading),
-      h26(
+      h27("span", null, heading),
+      h27(
         "div",
         { "data-u-history-navigation": "" },
-        h26("button", {
+        h27("button", {
           type: "button",
           "data-u-history-arrow": "",
           "aria-label": t.previous,
           onClick: () => onOffsetChange(offset + 1)
-        }, h26(Arrow, { direction: "previous" })),
-        h26("button", {
+        }, h27(Arrow, { direction: "previous" })),
+        h27("button", {
           type: "button",
           "data-u-history-arrow": "",
           "aria-label": t.next,
           disabled: offset <= 0,
           onClick: () => onOffsetChange(Math.max(0, offset - 1))
-        }, h26(Arrow, { direction: "next" }))
+        }, h27(Arrow, { direction: "next" }))
       )
     ),
-    !model ? h26("div", { "data-u-history-unavailable": "", role: "status" }, isEmpty ? emptyMessage : t.chartUnavailable) : h26(
+    !model ? h27("div", { "data-u-history-unavailable": "", role: "status" }, isEmpty ? emptyMessage : t.chartUnavailable) : h27(
       "div",
       {
         key: periodKey,
         "data-u-history-body": "",
         "data-u-history-enter": transition?.periodKey === periodKey ? transition.direction : void 0
       },
-      h26(
+      h27(
         "div",
         {
           "data-u-history-plot": "",
@@ -37618,7 +38339,7 @@ function UsageHistoryCard({ history: history2, group: group2, offset, onOffsetCh
         },
         model.days.map((day, index) => {
           const label4 = !day.available ? t.unavailable : day.complete ? percent2(day.total) : t.incomplete;
-          return h26(
+          return h27(
             "button",
             {
               key: `${group2}-${history2.start_date}-${history2.end_date}-${day.date || "day"}-${index}`,
@@ -37641,14 +38362,14 @@ function UsageHistoryCard({ history: history2, group: group2, offset, onOffsetCh
               onKeyDown: (event) => moveFocus(event, index),
               onClick: () => setPinned((previous) => previous === index ? null : index)
             },
-            h26(
+            h27(
               "span",
               {
                 "data-u-history-bar": "",
                 "aria-hidden": "true",
                 style: { height: model.max > 0 ? `${day.total / model.max * 100}%` : "0%" }
               },
-              model.stackedCategories.map((category) => h26("span", { key: category.name, style: {
+              model.stackedCategories.map((category) => h27("span", { key: category.name, style: {
                 backgroundColor: category.color,
                 height: day.total > 0 ? `${(day.values.get(category.name) || 0) / day.total * 100}%` : "0%"
               } }))
@@ -37656,18 +38377,18 @@ function UsageHistoryCard({ history: history2, group: group2, offset, onOffsetCh
           );
         })
       ),
-      h26(
+      h27(
         "div",
         { "data-u-history-dates": "", "aria-hidden": "true", style: { gridTemplateColumns: `repeat(${model.days.length}, minmax(0, 1fr))` } },
-        ticks.map((index) => h26("span", { key: index, style: { gridColumn: index + 1 } }, dateLabel4(model.days[index].date)))
+        ticks.map((index) => h27("span", { key: index, style: { gridColumn: index + 1 } }, dateLabel4(model.days[index].date)))
       ),
-      model.incomplete && h26("p", { "data-u-history-incomplete": "" }, t.incomplete),
-      model.categories.length ? h26("div", { "data-u-history-legend": "" }, model.categories.map((category) => h26(
+      model.incomplete && h27("p", { "data-u-history-incomplete": "" }, t.incomplete),
+      model.categories.length ? h27("div", { "data-u-history-legend": "" }, model.categories.map((category) => h27(
         "div",
         { key: category.name, "data-u-history-legend-item": "", style: { "--u-history-color": category.color } },
-        h26("span", null, valueName2(category.name, group2)),
-        h26("strong", null, historyShare(category.share))
-      ))) : !model.incomplete && h26("div", { "data-u-history-unavailable": "" }, emptyMessage)
+        h27("span", null, valueName2(category.name, group2)),
+        h27("strong", null, historyShare(category.share))
+      ))) : !model.incomplete && h27("div", { "data-u-history-unavailable": "" }, emptyMessage)
     )
   );
 }
@@ -38032,45 +38753,45 @@ function useResource(ctx, path, localScope, expected, enabled2, revision, preser
 function State({ state, retry }) {
   const t = copy12();
   if (state.status === "ready") return null;
-  return h27(
+  return h28(
     "div",
     { "data-u-card": "", "data-u-pad": "", role: "status" },
     state.status === "loading" ? t.loading : state.status === "mismatch" ? t.mismatch : t.error,
-    state.status !== "loading" && h27(
+    state.status !== "loading" && h28(
       "div",
       { style: { marginTop: 12 } },
-      h27("button", { type: "button", "data-u-button": "", onClick: retry }, t.retry)
+      h28("button", { type: "button", "data-u-button": "", onClick: retry }, t.retry)
     )
   );
 }
-var Section = ({ title, hint, children, kind, action }) => h27(
+var Section = ({ title, hint, children, kind, action }) => h28(
   "section",
   { "data-u-section": "", "data-u-kind": kind },
-  action ? h27("div", { "data-u-section-heading": "" }, h27("h2", null, title), action) : h27("h2", null, title),
-  hint && h27("p", null, hint),
+  action ? h28("div", { "data-u-section-heading": "" }, h28("h2", null, title), action) : h28("h2", null, title),
+  hint && h28("p", null, hint),
   children
 );
 function Limits({ overview }) {
   const t = copy12();
   const windows = Array.isArray(overview?.account?.windows) ? overview.account.windows : [];
-  return h27(
+  return h28(
     Section,
     { title: t.limits, hint: t.limitsHint, kind: "limits" },
-    h27("div", { "data-u-card": "" }, windows.length ? windows.map((w, i) => {
+    h28("div", { "data-u-card": "" }, windows.length ? windows.map((w, i) => {
       const used = numeric(w.used_percent);
       const remain = used === null ? null : Math.max(0, Math.min(100, 100 - used));
       const text7 = /week|недел/i.test(w.label || "") ? t.weekly : /session|5.?hour|5.?h/i.test(w.label || "") ? t.five : w.label || t.unknown;
-      return h27(
+      return h28(
         "div",
         { "data-u-pad": "", key: i },
-        h27("h3", null, text7),
-        h27(
+        h28("h3", null, text7),
+        h28(
           "div",
           { "data-u-row": "", "data-u-muted": "", "data-u-small": "" },
-          h27("span", null, t.resetIn + ": " + until(w.reset_at || w.resets_at)),
-          h27("span", null, t.left + " " + percent(remain))
+          h28("span", null, t.resetIn + ": " + until(w.reset_at || w.resets_at)),
+          h28("span", null, t.left + " " + percent(remain))
         ),
-        h27(
+        h28(
           "div",
           {
             "data-u-meter": "",
@@ -38080,14 +38801,14 @@ function Limits({ overview }) {
             "aria-valuemax": 100,
             ...remain === null ? {} : { "aria-valuenow": remain }
           },
-          h27("span", { style: { width: (remain ?? 0) + "%" } })
+          h28("span", { style: { width: (remain ?? 0) + "%" } })
         )
       );
-    }) : h27("div", { "data-u-pad": "", "data-u-muted": "" }, t.unavailable))
+    }) : h28("div", { "data-u-pad": "", "data-u-muted": "" }, t.unavailable))
   );
 }
 function ResetDialog({ ctx, prepared, onClose, onResult, scopeKey: scopeKey3, currentScope: currentScope2, profile: profile2 }) {
-  const t = copy12(), dialog3 = useRef11(null), busy = useRef11(false);
+  const t = copy12(), dialog3 = useRef12(null), busy = useRef12(false);
   const [working, setWorking] = useState18(false);
   useEffect13(() => {
     const el2 = dialog3.current;
@@ -38117,7 +38838,7 @@ function ResetDialog({ ctx, prepared, onClose, onResult, scopeKey: scopeKey3, cu
       onResult("unknown", prepared.credit_id);
     }
   }
-  return h27(
+  return h28(
     "dialog",
     {
       ref: dialog3,
@@ -38127,16 +38848,16 @@ function ResetDialog({ ctx, prepared, onClose, onResult, scopeKey: scopeKey3, cu
       },
       "aria-labelledby": "hcv-usage-reset-title"
     },
-    h27("h2", { id: "hcv-usage-reset-title" }, t.confirmTitle),
-    h27("p", { style: { marginTop: 10 }, "data-u-muted": "" }, t.confirmText),
-    h27("p", { style: { marginTop: 12 } }, t.confirmAccount + ": " + profile2),
-    h27("p", { style: { marginTop: 4 } }, t.confirmReset + ": " + resetTitle(prepared.credit)),
-    prepared.credit?.expires_at && h27("p", { "data-u-muted": "", "data-u-small": "" }, t.expires + " " + dateLabel3(prepared.credit.expires_at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })),
-    h27(
+    h28("h2", { id: "hcv-usage-reset-title" }, t.confirmTitle),
+    h28("p", { style: { marginTop: 10 }, "data-u-muted": "" }, t.confirmText),
+    h28("p", { style: { marginTop: 12 } }, t.confirmAccount + ": " + profile2),
+    h28("p", { style: { marginTop: 4 } }, t.confirmReset + ": " + resetTitle(prepared.credit)),
+    prepared.credit?.expires_at && h28("p", { "data-u-muted": "", "data-u-small": "" }, t.expires + " " + dateLabel3(prepared.credit.expires_at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })),
+    h28(
       "div",
       { "data-u-actions": "" },
-      h27("button", { type: "button", "data-u-button": "", disabled: working, onClick: onClose }, t.cancel),
-      h27("button", { type: "button", "data-u-button": "primary", disabled: working, onClick: confirm }, working ? t.processing : t.confirm)
+      h28("button", { type: "button", "data-u-button": "", disabled: working, onClick: onClose }, t.cancel),
+      h28("button", { type: "button", "data-u-button": "primary", disabled: working, onClick: confirm }, working ? t.processing : t.confirm)
     )
   );
 }
@@ -38148,7 +38869,7 @@ function Overview({ ctx, data, scopeKey: scopeKey3, currentScope: currentScope2,
   const [settingValue, setSettingValue] = useState18(null);
   const resets = Array.isArray(data?.resets) ? data.resets : null;
   const notice2 = message || (resets?.some((credit) => resetBlocked(credit.id)) ? t.resetUnknown : "");
-  const pending = data?.assistant_pending;
+  const pending2 = data?.assistant_pending;
   const assistantEnabled = settingValue ?? data?.assistant_enabled === true;
   useEffect13(() => {
     onBusyChange(Boolean(preparing || prepared || settingBusy));
@@ -38199,28 +38920,28 @@ function Overview({ ctx, data, scopeKey: scopeKey3, currentScope: currentScope2,
       reload();
     }
   }
-  return h27(
+  return h28(
     "div",
     { "data-u-overview": "" },
-    h27(Limits, { overview: data }),
-    h27(
+    h28(Limits, { overview: data }),
+    h28(
       "section",
       { "data-u-section": "", "data-u-kind": "allow" },
-      h27(
+      h28(
         "div",
         { "data-u-card": "", "data-u-pad": "", "data-u-row": "" },
-        h27(
+        h28(
           "div",
           null,
-          h27("h3", null, t.allow),
-          h27(
+          h28("h3", null, t.allow),
+          h28(
             "p",
             { "data-u-muted": "", "data-u-small": "", style: { marginTop: 4 } },
             data.assistant_available ? t.allowHint : t.allowUnavailable
           ),
-          settingError && h27("p", { "data-u-error": "", role: "status" }, settingError)
+          settingError && h28("p", { "data-u-error": "", role: "status" }, settingError)
         ),
-        h27("button", {
+        h28("button", {
           type: "button",
           role: "switch",
           "aria-checked": assistantEnabled,
@@ -38231,80 +38952,80 @@ function Overview({ ctx, data, scopeKey: scopeKey3, currentScope: currentScope2,
         })
       )
     ),
-    data.assistant_available && assistantEnabled && pending?.id && pending?.credit_id && resets?.some((credit) => credit.id === pending.credit_id) && h27(
+    data.assistant_available && assistantEnabled && pending2?.id && pending2?.credit_id && resets?.some((credit) => credit.id === pending2.credit_id) && h28(
       "section",
       { "data-u-section": "", "data-u-kind": "pending" },
-      h27(
+      h28(
         "div",
         { "data-u-card": "", "data-u-pad": "", "data-u-row": "" },
-        h27("div", null, h27("h3", null, t.requested), h27("p", { "data-u-muted": "", "data-u-small": "", style: { marginTop: 4 } }, t.requestedHint)),
-        h27("button", {
+        h28("div", null, h28("h3", null, t.requested), h28("p", { "data-u-muted": "", "data-u-small": "", style: { marginTop: 4 } }, t.requestedHint)),
+        h28("button", {
           type: "button",
           "data-u-button": "",
-          disabled: !!preparing || resetBlocked(pending.credit_id),
-          onClick: () => prepare({ id: pending.credit_id }, pending.id)
+          disabled: !!preparing || resetBlocked(pending2.credit_id),
+          onClick: () => prepare({ id: pending2.credit_id }, pending2.id)
         }, t.reviewRequest)
       )
     ),
-    h27(
+    h28(
       Section,
       { title: t.resets, hint: t.resetsHint, kind: "resets" },
-      h27(
+      h28(
         "div",
         { "data-u-card": "" },
-        resets && h27("div", { "data-u-reset-count": "" }, h27("span", null, t.available, " ", h27("span", null, resets.length))),
-        resets?.length ? resets.map((credit, i) => h27(
+        resets && h28("div", { "data-u-reset-count": "" }, h28("span", null, t.available, " ", h28("span", null, resets.length))),
+        resets?.length ? resets.map((credit, i) => h28(
           "div",
           { "data-u-row": "", "data-u-pad": "", key: credit.id || i },
-          h27(
+          h28(
             "div",
             null,
-            h27("h3", null, resetTitle(credit)),
-            credit.expires_at && h27("div", { "data-u-muted": "", "data-u-small": "" }, t.expires + " " + dateLabel3(credit.expires_at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))
+            h28("h3", null, resetTitle(credit)),
+            credit.expires_at && h28("div", { "data-u-muted": "", "data-u-small": "" }, t.expires + " " + dateLabel3(credit.expires_at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))
           ),
-          h27("button", {
+          h28("button", {
             type: "button",
             "data-u-button": "",
             disabled: !!preparing || resetBlocked(credit.id) || !credit.id,
             onClick: () => prepare(credit)
           }, preparing === credit.id ? t.processing : t.reset)
-        )) : h27("div", { "data-u-pad": "", "data-u-muted": "" }, resets ? t.noResets : t.unavailable)
+        )) : h28("div", { "data-u-pad": "", "data-u-muted": "" }, resets ? t.noResets : t.unavailable)
       ),
-      notice2 && h27("p", { role: "status", "data-u-error": notice2 !== t.resetDone ? "" : void 0 }, notice2)
+      notice2 && h28("p", { role: "status", "data-u-error": notice2 !== t.resetDone ? "" : void 0 }, notice2)
     ),
-    h27(
+    h28(
       Section,
       { title: t.credits, hint: t.creditsHint, kind: "credits" },
-      h27(
+      h28(
         "div",
         { "data-u-card": "", "data-u-pad": "" },
-        h27("h3", null, isRu() ? `\u041E\u0441\u0442\u0430\u043B\u043E\u0441\u044C ${formatAmount(data?.account?.credits_balance, 0)} \u043A\u0440\u0435\u0434\u0438\u0442\u043E\u0432` : `${formatAmount(data?.account?.credits_balance, 0)} credits remaining`),
-        h27("p", { "data-u-muted": "", "data-u-small": "" }, t.balance)
+        h28("h3", null, isRu() ? `\u041E\u0441\u0442\u0430\u043B\u043E\u0441\u044C ${formatAmount(data?.account?.credits_balance, 0)} \u043A\u0440\u0435\u0434\u0438\u0442\u043E\u0432` : `${formatAmount(data?.account?.credits_balance, 0)} credits remaining`),
+        h28("p", { "data-u-muted": "", "data-u-small": "" }, t.balance)
       )
     ),
-    prepared && h27(ResetDialog, { ctx, prepared, onClose: () => setPrepared(null), onResult: result, scopeKey: scopeKey3, currentScope: currentScope2, profile: profile2 })
+    prepared && h28(ResetDialog, { ctx, prepared, onClose: () => setPrepared(null), onResult: result, scopeKey: scopeKey3, currentScope: currentScope2, profile: profile2 })
   );
 }
 function GroupSelect({ value: value2, onChange }) {
   const t = copy12();
-  return h27(UsageGroupSelect, { value: value2, onChange, label: isRu() ? "\u0413\u0440\u0443\u043F\u043F\u0438\u0440\u043E\u0432\u043A\u0430" : "Group by", labels: t });
+  return h28(UsageGroupSelect, { value: value2, onChange, label: isRu() ? "\u0413\u0440\u0443\u043F\u043F\u0438\u0440\u043E\u0432\u043A\u0430" : "Group by", labels: t });
 }
 function History({ ctx, localScope, expected, revision, reload }) {
   const t = copy12(), [days, setDays] = useState18(7), [offset, setOffset] = useState18(0), [group2, setGroup] = useState18("feature");
   const resource = useResource(ctx, `/history?days=${days}&offset=${offset}`, localScope, expected, !!expected, revision, true);
-  return h27(
+  return h28(
     Section,
     { title: t.history, hint: t.historyHint },
-    h27(
+    h28(
       "div",
       { "data-u-controls": "" },
-      h27("div", { "data-u-segment": "" }, [7, 30].map((n) => h27("button", { type: "button", key: n, "aria-pressed": days === n, onClick: () => {
+      h28("div", { "data-u-segment": "" }, [7, 30].map((n) => h28("button", { type: "button", key: n, "aria-pressed": days === n, onClick: () => {
         setDays(n);
         setOffset(0);
       } }, n === 7 ? t.seven : t.thirty))),
-      h27(GroupSelect, { value: group2, onChange: setGroup })
+      h28(GroupSelect, { value: group2, onChange: setGroup })
     ),
-    ["ready", "refreshing"].includes(resource.status) ? h27(UsageHistoryCard, {
+    ["ready", "refreshing"].includes(resource.status) ? h28(UsageHistoryCard, {
       history: resource.data,
       group: group2,
       offset,
@@ -38314,24 +39035,24 @@ function History({ ctx, localScope, expected, revision, reload }) {
       valueName,
       percent,
       dateLabel: dateLabel3
-    }) : h27(State, { state: resource, retry: reload })
+    }) : h28(State, { state: resource, retry: reload })
   );
 }
 function Breakdown({ usage, sessionId, profile: profile2 }) {
   const t = copy12();
   const rows2 = [["model", t.models], ["reasoning_effort", t.effort], ["speed", t.speed]];
   const [error, setError] = useState18(false);
-  return h27(
+  return h28(
     "div",
     { "data-u-details": "" },
-    h27("dl", null, rows2.map(([dimension, title]) => {
+    h28("dl", null, rows2.map(([dimension, title]) => {
       const groups2 = groupUsage(usage, dimension);
-      return h27(Fragment3, { key: dimension }, h27("dt", null, title), h27("dd", null, groups2.length ? groups2.map((item, i) => h27("span", { key: i, style: { display: "inline-block", marginRight: 18 } }, valueName(item.name, dimension), item.share === null ? "" : " " + percent(item.share))) : t.noBreakdown));
+      return h28(Fragment3, { key: dimension }, h28("dt", null, title), h28("dd", null, groups2.length ? groups2.map((item2, i) => h28("span", { key: i, style: { display: "inline-block", marginRight: 18 } }, valueName(item2.name, dimension), item2.share === null ? "" : " " + percent(item2.share))) : t.noBreakdown));
     })),
-    h27("button", { type: "button", "data-u-link": "", onClick: () => {
-      Promise.resolve(host39.openSession(sessionId, { profile: profile2 })).catch(() => setError(true));
+    h28("button", { type: "button", "data-u-link": "", onClick: () => {
+      Promise.resolve(host40.openSession(sessionId, { profile: profile2 })).catch(() => setError(true));
     } }, t.open + " \u2197"),
-    error && h27("span", { "data-u-error": "", role: "status" }, t.openError)
+    error && h28("span", { "data-u-error": "", role: "status" }, t.openError)
   );
 }
 function chatOmissionNotice(data) {
@@ -38346,42 +39067,42 @@ function TopChats({ ctx, localScope, expected, revision, reload, profile: profil
   rows2.sort((a, b) => rank(b) - rank(a));
   const displayed = showAll ? rows2 : rows2.slice(0, 5);
   const notice2 = chatOmissionNotice(resource.data);
-  return h27(
+  return h28(
     Section,
     { title: t.chats, hint: t.chatsHint },
-    resource.status === "ready" ? h27(
+    resource.status === "ready" ? h28(
       Fragment3,
       null,
-      h27("div", { "data-u-card": "" }, rows2.length ? h27(
+      h28("div", { "data-u-card": "" }, rows2.length ? h28(
         "table",
         { "data-u-table": "" },
-        h27("thead", null, h27("tr", null, h27("th", null, t.chat), h27("th", null, t.weeklyPercent), h27("th", null, t.usedCredits))),
-        h27("tbody", null, displayed.map((row6, i) => {
+        h28("thead", null, h28("tr", null, h28("th", null, t.chat), h28("th", null, t.weeklyPercent), h28("th", null, t.usedCredits))),
+        h28("tbody", null, displayed.map((row6, i) => {
           const usage = row6.usage?.data_status === "unavailable" ? null : row6.usage;
           const open = expanded2 === row6.id;
-          return h27(
+          return h28(
             Fragment3,
             { key: row6.id || i },
-            h27(
+            h28(
               "tr",
               null,
-              h27("td", null, h27(
+              h28("td", null, h28(
                 "button",
                 { type: "button", "data-u-disclose": "", "aria-expanded": open, onClick: () => setExpanded(open ? null : row6.id) },
-                h27("span", { "aria-hidden": true }, open ? "\u2304" : "\u203A"),
-                h27("span", null, row6.title || t.chat, usage?.data_status === "partial" && h27("span", { "data-u-chat-note": "" }, t.chatPartial))
+                h28("span", { "aria-hidden": true }, open ? "\u2304" : "\u203A"),
+                h28("span", null, row6.title || t.chat, usage?.data_status === "partial" && h28("span", { "data-u-chat-note": "" }, t.chatPartial))
               )),
-              h27("td", null, percent(usage?.weekly_limit_percent)),
-              h27("td", null, formatAmount(usage?.balance_usage_credits))
+              h28("td", null, percent(usage?.weekly_limit_percent)),
+              h28("td", null, formatAmount(usage?.balance_usage_credits))
             ),
-            open && h27("tr", null, h27("td", { colSpan: 3 }, h27(Breakdown, { usage, sessionId: row6.id, profile: profile2 })))
+            open && h28("tr", null, h28("td", { colSpan: 3 }, h28(Breakdown, { usage, sessionId: row6.id, profile: profile2 })))
           );
         }))
-      ) : h27("div", { "data-u-pad": "", "data-u-muted": "" }, notice2 || t.noChats)),
-      rows2.length > 5 && h27("button", { type: "button", "data-u-button": "", style: { marginTop: 12 }, onClick: () => setShowAll(!showAll) }, showAll ? t.less : t.more),
-      rows2.length > 0 && notice2 && h27("p", { "data-u-muted": "", "data-u-small": "" }, notice2),
-      resource.data.data_as_of && h27("p", { "data-u-muted": "", "data-u-small": "" }, t.asOf + " " + dateLabel3(resource.data.data_as_of, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC", timeZoneName: "short" }))
-    ) : h27(State, { state: resource, retry: reload })
+      ) : h28("div", { "data-u-pad": "", "data-u-muted": "" }, notice2 || t.noChats)),
+      rows2.length > 5 && h28("button", { type: "button", "data-u-button": "", style: { marginTop: 12 }, onClick: () => setShowAll(!showAll) }, showAll ? t.less : t.more),
+      rows2.length > 0 && notice2 && h28("p", { "data-u-muted": "", "data-u-small": "" }, notice2),
+      resource.data.data_as_of && h28("p", { "data-u-muted": "", "data-u-small": "" }, t.asOf + " " + dateLabel3(resource.data.data_as_of, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC", timeZoneName: "short" }))
+    ) : h28(State, { state: resource, retry: reload })
   );
 }
 function PlanHistory({ ctx, localScope, expected, revision, reload }) {
@@ -38389,64 +39110,64 @@ function PlanHistory({ ctx, localScope, expected, revision, reload }) {
   const resource = useResource(ctx, "/plan-history", localScope, expected, !!expected, revision);
   const periods = Array.isArray(resource.data?.periods) ? resource.data.periods.filter((p) => p.window_minutes === 10080) : [];
   const dimension = { feature: "thread_source", model: "model", surface: "surface", trigger: "turn_trigger" }[group2];
-  return h27(
+  return h28(
     Section,
-    { title: t.planHistory, hint: t.planHint, action: h27(GroupSelect, { value: group2, onChange: setGroup }) },
-    resource.status === "ready" && (resource.data.approximate === true || resource.data.coverage_complete === false) && h27("p", { "data-u-muted": "", "data-u-small": "" }, t.planPartial),
-    resource.status === "ready" && resource.data.data_as_of && h27(
+    { title: t.planHistory, hint: t.planHint, action: h28(GroupSelect, { value: group2, onChange: setGroup }) },
+    resource.status === "ready" && (resource.data.approximate === true || resource.data.coverage_complete === false) && h28("p", { "data-u-muted": "", "data-u-small": "" }, t.planPartial),
+    resource.status === "ready" && resource.data.data_as_of && h28(
       "p",
       { "data-u-muted": "", "data-u-small": "" },
       t.asOf + " " + dateLabel3(resource.data.data_as_of, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC", timeZoneName: "short" })
     ),
-    h27("h3", { "data-u-plan-heading": "" }, t.weeklyLimits),
-    resource.status === "ready" ? h27("div", { "data-u-card": "" }, periods.length ? h27(
+    h28("h3", { "data-u-plan-heading": "" }, t.weeklyLimits),
+    resource.status === "ready" ? h28("div", { "data-u-card": "" }, periods.length ? h28(
       "table",
       { "data-u-table": "" },
-      h27("thead", null, h27("tr", null, h27("th", null, t.period), h27("th", null, t.used))),
-      h27("tbody", null, periods.map((p, i) => {
+      h28("thead", null, h28("tr", null, h28("th", null, t.period), h28("th", null, t.used))),
+      h28("tbody", null, periods.map((p, i) => {
         const open = expanded2 === (p.id || i);
         const groups2 = Array.isArray(p.breakdowns) ? p.breakdowns.find((b) => b.dimension === dimension)?.rows : null;
         const bp = numeric(p.used_basis_points);
-        return h27(
+        return h28(
           Fragment3,
           { key: p.id || i },
-          h27(
+          h28(
             "tr",
             null,
-            h27("td", null, h27(
+            h28("td", null, h28(
               "button",
               { type: "button", "data-u-disclose": "", "aria-expanded": open, onClick: () => setExpanded(open ? null : p.id || i) },
               dateLabel3(p.starts_at) + " - " + dateLabel3(p.ends_at),
-              h27("span", { "aria-hidden": true }, open ? "\u2304" : "\u203A")
+              h28("span", { "aria-hidden": true }, open ? "\u2304" : "\u203A")
             )),
-            h27("td", null, percent(bp === null ? null : bp / 100))
+            h28("td", null, percent(bp === null ? null : bp / 100))
           ),
-          open && h27("tr", null, h27(
+          open && h28("tr", null, h28(
             "td",
             { colSpan: 2 },
-            h27(
+            h28(
               "div",
               { "data-u-details": "" },
-              (!p.accounting_complete || resource.data.approximate) && h27("span", { "data-u-muted": "", "data-u-small": "" }, t.incomplete),
-              Array.isArray(groups2) ? mergePlanBreakdown(groups2, group2).map((item, j) => {
-                const n = numeric(item.basis_points);
-                return h27("div", { key: j, "data-u-row": "" }, h27("span", { "data-u-muted": "" }, valueName(item.key, group2)), h27("span", null, percent(n === null ? null : n / 100)));
-              }) : h27("span", { "data-u-muted": "" }, t.noBreakdown)
+              (!p.accounting_complete || resource.data.approximate) && h28("span", { "data-u-muted": "", "data-u-small": "" }, t.incomplete),
+              Array.isArray(groups2) ? mergePlanBreakdown(groups2, group2).map((item2, j) => {
+                const n = numeric(item2.basis_points);
+                return h28("div", { key: j, "data-u-row": "" }, h28("span", { "data-u-muted": "" }, valueName(item2.key, group2)), h28("span", null, percent(n === null ? null : n / 100)));
+              }) : h28("span", { "data-u-muted": "" }, t.noBreakdown)
             )
           ))
         );
       }))
-    ) : h27("div", { "data-u-pad": "", "data-u-muted": "" }, t.noPlan)) : h27(State, { state: resource, retry: reload })
+    ) : h28("div", { "data-u-pad": "", "data-u-muted": "" }, t.noPlan)) : h28(State, { state: resource, retry: reload })
   );
 }
 function UsagePage({ ctx }) {
-  const t = copy12(), profile2 = useValue10(host39.state.profile), connection2 = useValue10(host39.state.connectionId);
+  const t = copy12(), profile2 = useValue11(host40.state.profile), connection2 = useValue11(host40.state.connectionId);
   const localScope = JSON.stringify([connection2 || null, profile2 || "default"]);
-  const currentScope2 = () => JSON.stringify([host39.state.connectionId.get() || null, host39.state.profile.get() || "default"]);
+  const currentScope2 = () => JSON.stringify([host40.state.connectionId.get() || null, host40.state.profile.get() || "default"]);
   const [tab, setTab] = useState18("overview"), [revision, setRevision] = useState18(0);
-  const [overviewRevision, setOverviewRevision] = useState18(0), actionBusy = useRef11(false);
-  const windowVisible = useRef11(false), refreshOnIdle = useRef11(false);
-  const onBusyChange = useRef11((value2) => {
+  const [overviewRevision, setOverviewRevision] = useState18(0), actionBusy = useRef12(false);
+  const windowVisible = useRef12(false), refreshOnIdle = useRef12(false);
+  const onBusyChange = useRef12((value2) => {
     actionBusy.current = value2;
     if (!value2 && refreshOnIdle.current) queueMicrotask(() => {
       if (!actionBusy.current && windowVisible.current && refreshOnIdle.current) {
@@ -38457,7 +39178,7 @@ function UsagePage({ ctx }) {
   }).current;
   const tabBase = useId5();
   const overview = useResource(ctx, "/overview", localScope, null, true, revision + ":" + overviewRevision, true);
-  const overviewPending = useRef11(true);
+  const overviewPending = useRef12(true);
   useEffect13(() => {
     overviewPending.current = overview.status === "loading" || overview.status === "refreshing";
   }, [overview.status]);
@@ -38526,18 +39247,18 @@ function UsagePage({ ctx }) {
     setTab(next);
     document.getElementById(tabBase + "-" + next)?.focus();
   }
-  return h27(
+  return h28(
     "div",
     { "data-hcv-usage-page": "", key: localScope },
-    h27(
+    h28(
       "p",
       { "data-u-muted": "", "data-u-small": "", style: { marginBottom: 12 } },
       (isRu() ? "\u0410\u043A\u0442\u0438\u0432\u043D\u044B\u0439 \u043F\u0440\u043E\u0444\u0438\u043B\u044C Hermes: " : "Active Hermes profile: ") + (profile2 || "default")
     ),
-    h27(
+    h28(
       "div",
       { "data-u-tabs": "", role: "tablist", "aria-label": isRu() ? "\u0418\u0441\u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u043D\u0438\u0435" : "Usage", onKeyDown: keyTabs },
-      ["overview", "analytics"].map((key2) => h27("button", {
+      ["overview", "analytics"].map((key2) => h28("button", {
         type: "button",
         id: tabBase + "-" + key2,
         key: key2,
@@ -38549,10 +39270,10 @@ function UsagePage({ ctx }) {
         onClick: () => setTab(key2)
       }, t[key2]))
     ),
-    h27(
+    h28(
       "div",
       { id: tabBase + "-panel", role: "tabpanel", "aria-labelledby": tabBase + "-" + tab },
-      !overviewReady ? h27(State, { state: overview, retry: reload }) : tab === "overview" ? h27(Overview, {
+      !overviewReady ? h28(State, { state: overview, retry: reload }) : tab === "overview" ? h28(Overview, {
         key: expected,
         ctx,
         data: overview.data,
@@ -38563,22 +39284,22 @@ function UsagePage({ ctx }) {
         profile: profile2 || "default",
         resetBlocked,
         blockReset
-      }) : h27(
+      }) : h28(
         Fragment3,
         null,
-        h27(History, { ctx, localScope, expected, revision, reload }),
-        h27(TopChats, { ctx, localScope, expected, revision, reload, profile: profile2 }),
-        h27(PlanHistory, { ctx, localScope, expected, revision, reload })
+        h28(History, { ctx, localScope, expected, revision, reload }),
+        h28(TopChats, { ctx, localScope, expected, revision, reload, profile: profile2 }),
+        h28(PlanHistory, { ctx, localScope, expected, revision, reload })
       )
     )
   );
 }
 function registerUsagePage(ctx) {
-  ctx.registerSettingsPage?.({ id: "usage", title: isRu() ? "\u0418\u0441\u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u043D\u0438\u0435" : "Usage", icon: "dashboard", render: () => h27(UsagePage, { ctx }) });
+  ctx.registerSettingsPage?.({ id: "usage", title: isRu() ? "\u0418\u0441\u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u043D\u0438\u0435" : "Usage", icon: "dashboard", render: () => h28(UsagePage, { ctx }) });
 }
 
 // source/usage-nav.js
-import { host as host40, pluginSettingsHref } from "@hermes/plugin-sdk";
+import { host as host41, pluginSettingsHref } from "@hermes/plugin-sdk";
 var gauge = `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8.00122 1.47461C8.75515 1.47463 9.48307 1.59081 10.1672 1.80664C10.4438 1.89388 10.5972 2.18931 10.51 2.46582C10.4228 2.74215 10.1282 2.89554 9.85181 2.80859C9.26859 2.62459 8.64681 2.52541 8.00122 2.52539C4.60867 2.52539 1.85864 5.27542 1.85864 8.66797C1.8587 10.2884 2.48561 11.7614 3.51099 12.8594C3.70857 13.0713 3.69728 13.4037 3.4856 13.6016C3.27377 13.7994 2.94134 13.7878 2.74341 13.5762C1.54365 12.2914 0.807916 10.5649 0.807861 8.66797C0.807861 4.69552 4.02877 1.47461 8.00122 1.47461Z" fill="currentColor"/><path d="M14.2219 6.20605C14.499 6.12104 14.7931 6.27662 14.8782 6.55371C15.0836 7.22275 15.1936 7.93312 15.1936 8.66797C15.1936 10.5648 14.4588 12.2914 13.259 13.5762C13.0611 13.7879 12.7287 13.7994 12.5168 13.6016C12.3051 13.4037 12.2938 13.0713 12.4915 12.8594C13.5168 11.7614 14.1437 10.2884 14.1438 8.66797C14.1438 8.03884 14.0493 7.43252 13.8743 6.8623C13.7892 6.58519 13.9449 6.29124 14.2219 6.20605Z" fill="currentColor"/><path fill-rule="evenodd" clip-rule="evenodd" d="M11.8665 4.08203C12.0714 3.87724 12.4046 3.87721 12.6096 4.08203C12.8143 4.28693 12.8141 4.61924 12.6096 4.82422L9.77368 7.65918C9.94335 7.95688 10.0413 8.30086 10.0413 8.66797C10.0411 9.79469 9.12794 10.7079 8.00122 10.708C6.8744 10.708 5.96032 9.79476 5.96021 8.66797C5.96021 7.54108 6.87433 6.62695 8.00122 6.62695C8.37948 6.62699 8.73272 6.73163 9.03638 6.91113L11.8665 4.08203ZM8.00122 7.67773C7.45423 7.67773 7.01099 8.12098 7.01099 8.66797C7.0111 9.21486 7.4543 9.6582 8.00122 9.6582C8.54804 9.65809 8.99134 9.21479 8.99146 8.66797C8.99146 8.12105 8.54811 7.67785 8.00122 7.67773Z" fill="currentColor"/></svg>`;
 var href = () => pluginSettingsHref("hermes-codex-visual:usage");
 var selected = () => {
@@ -38594,7 +39315,7 @@ function makeButton(kind) {
   button6.dataset.hcvUsageNav = kind;
   button6.dataset.tour = "hcv-usage-nav";
   button6.innerHTML = gauge + '<span class="min-w-0 flex-1 truncate"></span>';
-  button6.addEventListener("click", () => host40.navigate(href()));
+  button6.addEventListener("click", () => host41.navigate(href()));
   return button6;
 }
 function registerUsageNavigation(ctx, active3) {
@@ -39144,7 +39865,7 @@ var id = "hermes-codex-visual";
 var marker5 = `data-${id}`;
 var themeName = "codex-workspace";
 var active2 = `:root[${marker5}][data-hermes-theme="${themeName}"]`;
-var sidebar5 = `${active2} [data-slot="sidebar"][data-tour="sessions-sidebar"]`;
+var sidebar6 = `${active2} [data-slot="sidebar"][data-tour="sessions-sidebar"]`;
 var chat2 = `${active2} [data-chat-surface]`;
 var dock = `${chat2} [data-slot="composer-dock"]`;
 var composerSurface = `${dock} [data-slot="composer-surface"]`;
@@ -39239,22 +39960,22 @@ function paletteVariables({ errorInk, ...colors }) {
 }
 var newChatLabel = '[data-tour="sidebar-nav-new-session"]';
 var chevron = "svg.tabler-icon-chevron-down";
-var sidebarMenuButton = `${sidebar5} [data-sidebar="menu-button"]`;
+var sidebarMenuButton = `${sidebar6} [data-sidebar="menu-button"]`;
 var sidebarNav = `${sidebarMenuButton}[data-hcv-sidebar-nav]`;
 var sidebarFill = `${sidebarNav} > [data-hcv-sidebar-fill]`;
 var navButton = (name) => `${sidebarMenuButton}:has(> [data-tour="sidebar-nav-${name}"])`;
 var localizedNewChat = `${navButton("new-session")}:is(:lang(ru), :lang(en))`;
 var titleButton = `${active2} [data-titlebar-cluster] button[data-size="icon-titlebar"]`;
 var foldOnly = `${composerSurface} button:has(> ${chevron}):not(:has(> :not(${chevron})))`;
-var sidebarChatRow2 = `${sidebar5} ${sidebarSessionRow}`;
+var sidebarChatRow2 = `${sidebar6} ${sidebarSessionRow}`;
 var runningDot = '[role="status"]:is([class~="bg-(--ui-accent)"], [class~="border-(--ui-accent)"])';
 var unreadDot = '[role="status"][class~="bg-(--ui-success)"]';
 var trailingDot = `:is(${runningDot}, ${unreadDot})`;
 var busyRowState = `:has(${runningDot})`;
 var unreadRowState = `:has(${unreadDot})`;
 var activeSidebarChatRow = `${sidebarChatRow2}:is(${busyRowState}, ${unreadRowState})`;
-var sidebarStatus = `${sidebar5} [data-hcv-project-status]:not([hidden])`;
-var sidebarWorking = `${sidebar5} [data-hcv-project-status="working"]:not([hidden])`;
+var sidebarStatus = `${sidebar6} [data-hcv-project-status]:not([hidden])`;
+var sidebarWorking = `${sidebar6} [data-hcv-project-status="working"]:not([hidden])`;
 var workingChatIcon = `${sidebarChatRow2}${busyRowState}::after`;
 var changedFiles = `${chat2} [data-slot="aui_changed-files"]`;
 var fileSummary = `${changedFiles}[data-hcv-file-card]`;
@@ -39349,7 +40070,7 @@ var styles7 = `
   }
 
   ${active2} :is([data-sidebar="menu-button"], [data-slot="pane-tab"], [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-sub-trigger"], [data-slot="dropdown-menu-radio-item"], [data-slot="dropdown-menu-checkbox-item"], [data-tour="overlay-nav"] button),
-  ${sidebar5} .row-hover {
+  ${sidebar6} .row-hover {
     border-radius: 8px;
   }
 
@@ -39444,7 +40165,7 @@ var styles7 = `
     animation: hcv-sidebar-spin 2s steps(60, end) infinite;
   }
   ${workingChatIcon} { inset-inline-end: 8px; }
-  ${sidebar5} [data-hcv-project-status="unread"]:not([hidden])::before {
+  ${sidebar6} [data-hcv-project-status="unread"]:not([hidden])::before {
     content: ''; inline-size: 7px; block-size: 7px; border-radius: 50%; background: var(--hcv-unread);
   }
   ${sidebarChatRow2}${unreadRowState}:not(${busyRowState})::after {
@@ -39898,6 +40619,7 @@ var plugin_default = {
     registerChatApproval(ctx, active2);
     registerChatTables(ctx, active2);
     registerReviewProposals(ctx, active2);
+    registerProfileSwitch(ctx, active2);
     registerActivityCenter(ctx, active2);
     registerInterface(ctx, active2);
     registerDesktopPages(ctx, active2);
@@ -39930,7 +40652,7 @@ var plugin_default = {
     registerInterfaceCopy(ctx, active2, registerTooltips(ctx, active2));
     if (ctx.files) {
       void ctx.files.writeText(ctx.files.dataFolder, "loaded-version.json", JSON.stringify({
-        version: "0.15.147",
+        version: "0.15.148",
         theme: root.dataset.hermesTheme,
         loadedAt: (/* @__PURE__ */ new Date()).toISOString()
       }) + "\n");

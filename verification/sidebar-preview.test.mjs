@@ -11,11 +11,18 @@ const source = name => readFileSync(new URL('../source/' + name + '.js', import.
   .replace(/^import \{[^}]+\} from [^\n]+\n/gm, '').replace(/^export /gm, '')
 const fixture = html => new JSDOM(html, { runScripts: 'outside-only', url: 'http://localhost/' }).window
 
+function loadChrome(window) {
+  Object.assign(window, {
+    codexIconStyle: () => ({}), sidebarHeaderEvent: 'sidebar-mounted',
+    atom: value => ({ get: () => value, set: next => { value = next } }),
+  })
+  window.eval(source('chrome') + '\nwindow.setup = attachSidebarHeader; window.copy = sidebarCopy; window.view = viewCommands')
+}
+
 test('sidebar search and notifications follow locale changes on the mounted header', () => {
   const window = fixture('<main><div data-panel-header></div></main>')
   try {
-    Object.assign(window, { codexIconStyle: () => ({}), sidebarHeaderEvent: 'sidebar-mounted' })
-    window.eval(source('chrome') + '\nwindow.setup = attachSidebarHeader; window.copy = sidebarCopy')
+    loadChrome(window)
     const group = window.document.querySelector('main')
     let lang = 'en'
     const header = window.setup(group, key => window.copy[lang][key])
@@ -30,6 +37,122 @@ test('sidebar search and notifications follow locale changes on the mounted head
     }
     header.remove()
   } finally { window.close() }
+})
+
+test('View forwards native layout clicks with modifiers and only offers available tools', () => {
+  const window = fixture('<div data-titlebar-cluster="right">' +
+    '<button data-size="icon-titlebar" aria-label="Layout editor"><span class="codicon-layout"></span></button>' +
+    '<button data-size="icon-titlebar" aria-label="Settings"><span class="codicon-settings-gear"></span></button>' +
+    '</div>')
+  try {
+    loadChrome(window)
+    const clicks = []
+    const button = window.document.querySelector('button')
+    button.addEventListener('click', event => clicks.push([event.ctrlKey, event.metaKey]))
+    const commands = () => window.view({ right: 'Right', summary: 'Summary' }, {}, [])
+    for (const [ctrlKey, metaKey] of [[false, false], [true, false], [false, true]]) {
+      const [[label, select, , , props]] = commands()
+      assert.equal(label, 'Layout editor')
+      props.onClickCapture({ ctrlKey, metaKey })
+      select()
+    }
+    assert.deepEqual(clicks, [[false, false], [true, false], [false, true]])
+    button.remove()
+    const remaining = commands()
+    assert.deepEqual(Array.from(remaining, ([label]) => label), ['Right', 'Summary'])
+    assert(remaining.every(([, , disabled]) => disabled))
+  } finally { window.close() }
+})
+
+test('deferred View commands target replacement controls and skip a disabled layout reset', () => {
+  const window = fixture('<div data-titlebar-cluster="right">' +
+    '<button data-size="icon-titlebar" aria-label="Layout"><span class="codicon-layout"></span></button>' +
+    '<button data-tour="right-pane-toggle"></button><button data-hcv-context-toggle></button></div>')
+  try {
+    loadChrome(window)
+    const toolbar = window.document.querySelector('div')
+    const clicks = []
+    const controls = () => {
+      const buttons = Array.from(toolbar.children)
+      buttons[1].getClientRects = () => [{}]
+      return buttons
+    }
+    const old = controls()
+    const menu = new Map(Array.from(window.view({ right: 'Right', summary: 'Summary' }, {}, []),
+      ([label, run, , , props]) => [label, { run, props }]))
+    for (const button of old) {
+      button.addEventListener('click', () => clicks.push('stale'))
+      button.replaceWith(button.cloneNode(true))
+    }
+    const current = controls()
+    current.forEach((button, index) => button.addEventListener('click', event => clicks.push([index, event.ctrlKey])))
+    menu.get('Layout').props.onClickCapture({ ctrlKey: true })
+    for (const name of ['Layout', 'Right', 'Summary']) menu.get(name).run()
+    current[0].disabled = true
+    menu.get('Layout').run()
+    assert.deepEqual(clicks, [[0, true], [1, false], [2, false]])
+  } finally { window.close() }
+})
+
+test('project commands expire on refresh, failed lookup and return to the same folder', async () => {
+  const window = fixture('<main></main>')
+  const { act, createElement, useEffect, useMemo, useState } = require('react')
+  const globals = { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true }
+  const previous = Object.getOwnPropertyDescriptors(globalThis)
+  let root
+  const pending = [], calls = []
+  const api = {
+    revision: 0,
+    actions: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+    run: async item => { calls.push(item.id) },
+  }
+  let latest, commands = []
+  const copy = {}
+  const render = cwd => act(async () => { root.render(createElement(Commands, { cwd })) })
+  function Commands({ cwd }) {
+    latest = window.useCommands(cwd, api, copy)
+    return null
+  }
+  try {
+    Object.assign(globalThis, globals)
+    root = require('react-dom/client').createRoot(window.document.querySelector('main'))
+    Object.assign(window, { useEffect, useMemo, useState, useValue: value => value,
+      viewProjectActions: { get: () => commands, set: value => { commands = value } } })
+    window.eval(source('workspace-card') + '\nwindow.useCommands = useProjectActions')
+    await render('A')
+    await act(async () => pending.shift().resolve([{ id: 'old' }]))
+    const old = commands[0]
+    api.revision++
+    await render('A')
+    assert.equal(latest, null)
+    await act(async () => pending.shift().reject(new Error('offline')))
+    assert.equal(commands.length, 0)
+    assert.equal(latest, null)
+    api.revision++
+    await render('A')
+    await act(async () => pending.shift().resolve([{ id: 'intermediate' }]))
+    const intermediate = latest.named[0]
+    await render('B')
+    await render('A')
+    assert.equal(latest, null)
+    await act(async () => pending.shift().resolve([{ id: 'wrong folder' }]))
+    assert.equal(commands.length, 0)
+    await act(async () => pending.shift().resolve([{ id: 'current' }, { id: 'setup' }]))
+    assert.equal(commands.length, 1)
+    old.run()
+    intermediate.run()
+    commands[0].run()
+    assert.deepEqual(calls, ['current'])
+  } finally {
+    try { await act(async () => root?.unmount()) } finally {
+      for (const key of Object.keys(globals)) {
+        if (previous[key]) Object.defineProperty(globalThis, key, previous[key])
+        else delete globalThis[key]
+      }
+      window.close()
+    }
+  }
+  assert.equal(commands.length, 0)
 })
 
 function preview(session) {

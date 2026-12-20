@@ -1395,6 +1395,8 @@ const { app } = require('electron')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const desktop = process.env.HERMES_VISUAL_DESKTOP
+// Silence every test renderer, including pop-outs, before Hermes starts.
+app.on('web-contents-created', (_event, contents) => contents.setAudioMuted(true))
 app.setAsDefaultProtocolClient = () => false
 app.getAppPath = () => desktop
 if (app.setAsDefaultProtocolClient() !== false) throw new Error('Protocol registration is not isolated')
@@ -1474,6 +1476,8 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
       await page.addInitScript(() => localStorage.setItem('hermes-onboarding-skipped-v1', '1'))
     }
     await page.addInitScript(({ showTerminal, collapseOldDate, renameRightTile, showDatedProjectChats, dockFilesOnRight, enableMarkdownPlugin }) => {
+      // Hermes also uses this preference to mark native notifications as silent.
+      localStorage.setItem('hermes.desktop.hapticsMuted', 'true')
       localStorage.setItem('hermes-desktop-mode-v1', 'dark')
       if (enableMarkdownPlugin) {
         localStorage.setItem('hermes.desktop.pluginDecisions.v2', JSON.stringify({ 'hermes-codex-visual': true }))
@@ -1574,6 +1578,9 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
     await page.setViewportSize({ width: 1440, height: 920 })
     if (activityParityFocus) console.log('Reloaded activity fixture')
     await waitForChatReady(page, 180000)
+    assert.equal(await page.evaluate(() => localStorage.getItem('hermes.desktop.hapticsMuted')), 'true')
+    assert.ok(await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().every(win => win.webContents.isAudioMuted())), 'Test window audio must be muted')
     if (pinnedRuntimeAudit && sidebarActivityFocus) {
       // Initial exchanges are checked only for the named sidebar scenario.
       await expect.poll(() => mcpInitialMethods.filter(x => x === 'initialize').length >= 2
@@ -1611,6 +1618,20 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
       page.locator(`[data-tour="sidebar-nav-${name}"]`).locator('xpath=ancestor::button[1]')
     const projectChat = (title) => page.locator('[data-sessions-project] button[data-slot="row-button"]')
       .filter({ has: page.getByText(title, { exact: true }) })
+    // Both Recents and Projects are valid initial layouts. Open the fixture
+    // project only when needed, without navigating away from the new chat.
+    const revealProjectChat = async title => {
+      const chat = projectChat(title).first()
+      if (await chat.isVisible()) return
+      const flat = page.locator('[data-sessions-mode="flat"] [data-hcv-show-projects]:visible')
+      const collapsed = page.locator('[data-hcv-projects-header] [data-hcv-section-toggle][aria-expanded="false"]:visible')
+      const project = page.locator('[data-hcv-project-name]:visible').filter({ hasText: /^Тестовый проект$/ }).first()
+      await expect(flat.or(collapsed).or(project).or(chat).filter({ visible: true }).first()).toBeVisible({ timeout: 20000 })
+      if (await flat.isVisible()) await flat.click()
+      else if (await collapsed.isVisible()) await collapsed.click()
+      if (!await chat.isVisible() && await project.getAttribute('aria-expanded') === 'false') await project.click()
+      await expect(chat).toBeVisible({ timeout: 20000 })
+    }
     const marker = page.locator('html[data-hermes-codex-visual]')
     const sheet = page.locator('style[data-hermes-codex-visual]')
     const root = page.locator('html')
@@ -2104,6 +2125,7 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
         return
       }
       if (newChatWelcomeFocus) {
+        await revealProjectChat('Ревью интерфейса')
         const { verifyNewChatWelcome } = await import('./new-chat-welcome.spec-helper.mjs')
         const results = await verifyNewChatWelcome({ page, expect, screenshot, projectChat, projectFolder, reply: MOCK_REPLY, openThemeSettings, closeSettings, themeCard })
         results.runtime = { electron: runtime.electron, renderer: identity.appVersion }
@@ -2171,6 +2193,7 @@ import(pathToFileURL(path.join(desktop, 'dist', 'electron-main.mjs')).href).catc
         await page.getByText(/^(Тёмная|Темная|Dark)$/, { exact: true }).first().click()
         await themeCard('Codex').click()
         await closeSettings()
+        await revealProjectChat('Проверка каталога')
         await projectChat('Проверка каталога').click()
         const results = agentLegacyFocus ? {} : await agentLifecycle.verifyAgentLifecycle({ page, expect, projectChat, screenshot, projectFolder, fixture: agentLifecycleFixture })
         if (agentLegacyFocus || process.env.HERMES_VISUAL_LEGACY_AGENTS === '1') {

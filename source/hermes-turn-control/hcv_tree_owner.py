@@ -373,7 +373,8 @@ async def continue_tree(connection, ref, params):
         await _cancel_old_notifications(connection, ref)
         pending = list_session_admissions(authority.db, session_id=sid)
         head = next((row for row in pending if row['status'] == 'queued'), None)
-        request_id = head['request_id'] if head is not None else 'hcv-tree-continue-' + checkpoint_id + '-' + str(checkpoint.get('resume_attempt', 0))
+        previous_attempt = checkpoint.get('resume_attempt', 0)
+        request_id = head['request_id'] if head is not None else 'hcv-tree-continue-' + checkpoint_id + '-' + str(previous_attempt)
         _state(authority)['continue'][sid] = {'checkpoint_id': checkpoint_id, 'request_id': request_id}
         try:
             if head is None:
@@ -388,7 +389,10 @@ async def continue_tree(connection, ref, params):
                 if value and value.get('checkpoint_id') == checkpoint_id and value['state'] == 'resumed':
                     result = _public(authority, sid, {**value, 'invalidated_by_new_turn': False})
                     return result
-                if value and value.get('checkpoint_id') == checkpoint_id and value.get('resume_error'):
+                # The drain can only start after we yield. Its previous
+                # pre-dispatch failure must not revoke this attempt's permit.
+                if (value and value.get('checkpoint_id') == checkpoint_id and value.get('resume_error')
+                        and value.get('resume_attempt', 0) > previous_attempt):
                     raise RuntimeStoreError('tree_control_unconfirmed', detail=value['resume_error'])
                 from hermes_state_runtime import get_session_admission
                 row = get_session_admission(authority.db, admission_id=admission_id)

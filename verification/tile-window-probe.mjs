@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
+import { toggleSummary } from './view-menu.spec-helper.mjs'
 
 const referenceDesktop = fs.realpathSync(process.env.HERMES_VISUAL_FIXTURE_DESKTOP)
 const resolveDesktop = createRequire(path.join(referenceDesktop, 'package.json')).resolve
@@ -150,9 +151,9 @@ db.append_message(child,'assistant',result)
 }
 
 async function ensureSummary(page) {
-  const toggle=page.locator('[data-hcv-context-toggle]:visible')
+  const toggle=page.locator('[data-hcv-context-toggle]')
   await expect(toggle).toHaveCount(1,{timeout:30000})
-  if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click()
+  if(await toggle.getAttribute('aria-expanded')!=='true')await toggleSummary(page)
   const card=page.locator('[data-hcv-context-card]:visible')
   await expect(card).toBeVisible({timeout:20000})
   return card

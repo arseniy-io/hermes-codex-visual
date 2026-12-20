@@ -117,3 +117,58 @@ def test_managed_nested_reservation_restores_exact_parent_before_leaf(tmp_path, 
         finally:
             restored_leaf.close()
             restored_parent.close()
+
+
+def test_continue_tree_retries_preparation_error_once_through_the_owner_queue():
+    from gateway import hcv_tree_owner as owner
+    from test_canonical_owner import case
+    from tui_gateway.hcv_stop_tree import TreeControl
+
+    async def run():
+        with case() as (authority, actor, ref, connection, checkpoint):
+            starts, workers = [], []
+            def children(value):
+                if value['resume_attempt'] == 1:
+                    raise ValueError('Child provider unavailable')
+                starts.append('child')
+                return [{'stored_id': 'child'}]
+            adapter = SimpleNamespace(
+                tip=lambda: checkpoint['stopped_tip'], root_running=lambda: False,
+                fence=lambda value: None, unfence=lambda value: None,
+                resume_children=children, resume_root=lambda value: starts.append('root'))
+            controller = TreeControl(owner._store(authority), adapter)
+            params = {'checkpoint_id': checkpoint['checkpoint_id']}
+
+            async def drain(row):
+                # The native scheduler creates a task. It first runs after
+                # continue_tree yields, while the previous error is still on disk.
+                assert not owner.claim_paused(authority, ref)
+                claim = rt.claim_session_input(authority.db, epoch=authority.epoch,
+                                               session_id='root', head=row['admission_id'])
+                assert owner.managed_bootstrap(authority, ref, claim)['checkpoint_id'] == params['checkpoint_id']
+                try:
+                    controller.resume(checkpoint['owner'], params['checkpoint_id'])
+                    outcome = 'completed'
+                except ValueError:
+                    outcome = 'failed'
+                rt.settle_session_input(authority.db, epoch=authority.epoch, admission_id=claim['admission_id'],
+                                        generation=claim['generation'], outcome=outcome)
+
+            authority.on_submit = lambda row: workers.append(asyncio.create_task(drain(row)))
+            with unittest.TestCase().assertRaises(rt.RuntimeStoreError):
+                await owner.continue_tree(connection, ref, params)
+            await workers[0]
+            failed = owner._read(authority, 'root')
+            assert failed['state'] == 'stopped' and failed['resume_error'] == 'Child provider unavailable'
+            assert failed['resume_attempt'] == 1 and not starts and owner.claim_paused(authority, ref)
+            replies = await asyncio.gather(owner.continue_tree(connection, ref, params),
+                                           owner.continue_tree(connection, ref, params))
+            await asyncio.gather(*workers)
+            assert all(reply['state'] == 'resumed' for reply in replies)
+            assert starts == ['child', 'root'] and authority.submits == 2
+            saved = owner._read(authority, 'root')
+            assert saved['resume_attempt'] == 2 and 'resume_error' not in saved
+            assert not rt.list_session_admissions(authority.db, session_id='root')
+            assert owner.human_revision(authority, 'root') == checkpoint['stopped_tip']['human_sequence']
+
+    asyncio.run(asyncio.wait_for(run(), timeout=5))

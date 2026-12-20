@@ -1,3 +1,5 @@
+import { toggleSummary } from './view-menu.spec-helper.mjs'
+
 const noFill = 'rgba(0, 0, 0, 0)'
 const darkHover = 'rgba(255, 255, 255, 0.08)'
 
@@ -107,23 +109,26 @@ export async function verifyControlHover({ page, expect, screenshot, search, bel
     expect(results.rightPanel.idle.background).toMatch(/\/ 0\.05\)$/)
     expect(results.rightPanel.hover.background).toMatch(/\/ 0\.1\)$/)
   }
-  await moveAway()
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  await moveAway()
-  await compareRound('summary', toggle, { size: 28, motion: '0s' })
-  await expect(page.locator('[data-slot="tooltip-content"]:visible').filter({ hasText: 'Показать сводку' })).toBeVisible()
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  await moveAway()
-  await expect(toggle).toHaveCSS('background-color', noFill)
-  await toggle.hover()
-  await expect(toggle).toHaveCSS('background-color', darkHover)
-  results.summary.openHover = await styleOf(toggle)
-  await moveAway()
-  await expect(toggle).toHaveCSS('background-color', noFill)
-  results.summary.openRest = await styleOf(toggle)
+  const panelLabel = openPanel ? 'Скрыть правую панель' : 'Показать правую панель'
+  await expect(page.locator('[data-slot="tooltip-content"]:visible').filter({ hasText: panelLabel })).toBeVisible()
+  await expect(toggle).toBeHidden()
   await screenshot('hover-titlebar.png')
+  await moveAway()
+
+  const card = page.locator('[data-hcv-context-card]')
+  await card.getByRole('button', { name: 'Действия со сводкой', exact: true }).click()
+  const hide = page.locator('[data-hcv-summary-menu]').getByRole('menuitem', { name: 'Скрыть сводку', exact: true })
+  await hide.hover()
+  await expect(hide).toHaveAttribute('data-highlighted', '')
+  results.summary = { hideHover: await styleOf(hide) }
+  await hide.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(card).toBeHidden()
+  await expect(page.locator('[data-hcv-menu-button="view"]')).toBeFocused()
+  await toggleSummary(page)
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(card).toBeVisible()
+  await moveAway()
 
   await compareRound('microphone', mic)
   await moveAway()

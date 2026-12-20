@@ -13,6 +13,7 @@ import { registerChatActivity } from './chat-activity.js'
 import { registerChatApproval } from './chat-approval.js'
 import { registerChatTables } from './chat-tables.js'
 import { registerReviewProposals } from './review-proposals.js'
+import { registerProfileSwitch } from './profile-switch.js'
 import { registerActivityCenter } from './activity-center.js'
 import { registerSubagents } from './subagents.js'
 import { registerDraftSetup } from './draft-setup.js'
@@ -830,6 +831,7 @@ export default {
     registerChatApproval(ctx, active)
     registerChatTables(ctx, active)
     registerReviewProposals(ctx, active)
+    registerProfileSwitch(ctx, active)
     registerActivityCenter(ctx, active)
     registerInterface(ctx, active)
     registerDesktopPages(ctx, active)

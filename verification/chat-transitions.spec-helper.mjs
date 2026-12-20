@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { verifyChatTransitionTabs } from './chat-transition-tabs.spec-helper.mjs'
+import { toggleSummary } from './view-menu.spec-helper.mjs'
 
 const viewportSelector = '[data-chat-surface]:not([data-pane-hidden] *, [hidden] *) [data-slot="aui_thread-viewport"]'
 const overlaySelector = '[data-overlay-surface]'
@@ -18,7 +19,7 @@ export async function verifyChatTransitions({ page, expect, sidebar, navigation,
   const routeBefore = await page.evaluate(() => location.hash)
   const bottomDistance = () => viewport.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)
   const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-  const summary = page.locator('[data-hcv-context-toggle]:visible')
+  const summary = page.locator('[data-hcv-context-toggle]')
   await expect(summary).toHaveAttribute('aria-expanded', 'true')
 
   async function goToBottom() {
@@ -214,10 +215,10 @@ export async function verifyChatTransitions({ page, expect, sidebar, navigation,
   const padding = () => viewport.evaluate(node => parseFloat(getComputedStyle(node).paddingRight))
   await measure('summary/reopen/reading', async () => {
     const initial = await padding()
-    await summary.click()
+    await toggleSummary(page)
     await expect(summary).toHaveAttribute('aria-expanded', 'false')
     await expect.poll(padding).toBe(0)
-    await summary.click()
+    await toggleSummary(page)
     await expect(summary).toHaveAttribute('aria-expanded', 'true')
     await expect.poll(padding).toBe(initial)
   }, { settledOnly: true })

@@ -50,8 +50,29 @@ export async function verifyShellSurfaces({ app, page, expect, screenshot, proje
   const observed = {}
   await expect(footer).toBeVisible()
   await expect(profiles).toBeVisible()
+  // The seeded Cron job and project belong to the local default profile.
+  const home = profiles.locator('button[data-connection-id="local"][aria-label^="default"]').first()
+  await expect(home).toBeVisible({ timeout: 15000 })
+  if (await home.getAttribute('aria-pressed') !== 'true') await home.click()
+  await expect(home).toHaveAttribute('aria-pressed', 'true')
+  if (!before) {
+    const disclosure = footer.locator('[data-hcv-status-toggle]')
+    const items = footer.locator('[data-hcv-status-items]')
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+    await expect(items).toBeHidden()
+    const position = await disclosure.boundingBox()
+    await disclosure.press('Enter')
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+    await expect(items).toBeVisible()
+    assert.deepEqual(await disclosure.boundingBox(), position)
+    await disclosure.press('Space')
+    await expect(items).toBeHidden()
+    assert.deepEqual(await disclosure.boundingBox(), position)
+    await disclosure.click()
+  }
   await expect(gateway).toBeVisible()
   await expect(device).toBeVisible()
+  await screenshot('shell-status-expanded.png')
   const cron = page.getByRole('button', { name: 'Cron-задачи', exact: true }).first()
   if (await cron.getAttribute('aria-expanded') === 'false') await cron.click()
   await expect(page.getByText('Проверка Cron в боковой панели', { exact: true }).first()).toBeVisible()
@@ -119,8 +140,10 @@ export async function verifyShellSurfaces({ app, page, expect, screenshot, proje
     await expect(files).toBeVisible()
   }
 
+  const recent = page.locator('[data-hcv-recents-toggle]')
+  if (await recent.getAttribute('aria-expanded') === 'false') await recent.click()
   fixture.hold()
-  await page.getByText('Чат без папки', { exact: true }).click()
+  await page.getByRole('button', { name: 'Чат без папки', exact: true }).click()
   await expect(openFolder).toBeVisible()
   const label = files.getByText('Проект не открыт', { exact: true })
   observed.empty = { label: await paint(label), button: await paint(openFolder) }
@@ -191,6 +214,7 @@ export async function verifyShellSurfaces({ app, page, expect, screenshot, proje
     observed.reviewEmpty = await paint(label)
   }
   await screenshot('changes-panel.png')
+  console.log('Shell surface measurements', JSON.stringify(observed))
 
   if (!before) {
     await page.setViewportSize({ width: 620, height: 760 })
@@ -203,7 +227,8 @@ export async function verifyShellSurfaces({ app, page, expect, screenshot, proje
     assert.equal(observed.footer.radius, '7px')
     assert.equal(observed.device.radius, '7px')
     assert.equal(observed.profiles.radius, '7px')
-    assert.equal(observed.gateway.radius, '7px')
+    // Inside the popup the reconnect action is round, unlike the footer trigger.
+    assert.equal(observed.gateway.radius, '999px')
     assert.equal(observed.tree.radius, '8px')
     if (observed.review) assert.equal(observed.review.radius, '8px')
     if (observed.reviewEmpty) assert.equal(observed.reviewEmpty.transform, 'none')
@@ -215,5 +240,4 @@ export async function verifyShellSurfaces({ app, page, expect, screenshot, proje
     assert.equal(observed.empty.label.transform, 'none')
     assert.equal(observed.empty.button.radius, '999px')
   }
-  console.log('Shell surface measurements', JSON.stringify(observed))
 }

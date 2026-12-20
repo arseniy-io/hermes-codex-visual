@@ -2,7 +2,7 @@ import { mountCSS, mountStyle } from './style-scope.js'
 import { createElement as h, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
-  host, TITLEBAR_AREAS, useI18n, useTheme,
+  atom, host, TITLEBAR_AREAS, useI18n, useTheme, useValue,
 } from '@hermes/plugin-sdk'
 import { codexIconStyle, codexIconRules, codexMask, codexReference as codex } from './codex-reference.js'
 import { attachProjects, projectSidebarStyles } from './sidebar-projects.js'
@@ -26,6 +26,19 @@ const flatSelector = '[data-sessions-mode="flat"]:has(button > .codicon-list-fil
 const newChatSelector = `${sideSelector} button:has(> [data-tour="sidebar-nav-new-session"])`
 const selectedTerminal = '[data-tree-tab="terminal"][aria-selected="true"]'
 export const toolbarOffsetEvent = 'hcv:toolbar-offset'
+export const viewProjectActions = atom([])
+
+// These are Hermes's own titlebar buttons. Use the same selectors for the
+// menu and the compact toolbar so a changed host control stays reachable.
+const viewTools = [
+  ['layout'],
+  ['comment-discussion', 'view.toggleHud', 'mod+shift+h'],
+  ['arrow-swap', 'view.flipPanes', 'mod+\\'],
+].map(([glyph, action, shortcut]) => ({
+  layout: glyph === 'layout',
+  selector: `[data-titlebar-cluster] > button[data-size="icon-titlebar"]:has(.codicon-${glyph})[aria-label]`,
+  shortcut: action && windowMenuShortcut(action, shortcut),
+}))
 
 const russianPlurals = new Intl.PluralRules('ru')
 const sidebarCopy = {
@@ -97,6 +110,12 @@ function WindowMenus({ menus, label }) {
   const menuOpen = current !== null
 
   useLayoutEffect(() => {
+    const root = document.documentElement
+    root.setAttribute('data-hcv-view-menu', '')
+    return () => root.removeAttribute('data-hcv-view-menu')
+  }, [])
+
+  useLayoutEffect(() => {
     if (!menuOpen) return
     const root = document.documentElement
     root.setAttribute('data-hcv-window-menu-open', '')
@@ -137,7 +156,7 @@ function WindowMenus({ menus, label }) {
       h(DropdownMenuTrigger, { asChild: true }, h('button', {
         type: 'button',
         ref: node => { if (node) triggers.current.set(id, node); else triggers.current.delete(id) },
-        'data-hcv-menu-button': '',
+        'data-hcv-menu-button': id,
         onPointerEnter: (event) => {
           if (event.pointerType === 'mouse' && !event.buttons && openMenu.current && openMenu.current !== id) show(id)
         },
@@ -158,28 +177,99 @@ function WindowMenus({ menus, label }) {
         onInteractOutside: (event) => {
           if (event.target.closest?.('[data-hcv-menu-button]')) event.preventDefault()
         },
-      }, items.map(([title, run, disabled, shortcut], position) => title === null
-        ? h(DropdownMenuSeparator, { key: position })
-        : h(DropdownMenuItem, {
-          key: title,
-          textValue: title,
-          disabled: typeof disabled === 'function' ? disabled() : disabled,
-          onSelect: () => setTimeout(run, 0),
-        },
-        h('span', { 'data-hcv-window-menu-label': '' }, title),
-        shortcut && h('span', { 'data-hcv-window-menu-shortcut': '', 'aria-hidden': true }, shortcut()),
-        ))),
+      }, id === 'view' ? h(ViewMenuItems, { items }) : menuRows(items)),
     )
   }))
+}
+
+function menuRows(items) {
+  return items.map(([title, run, disabled, shortcut, options], position) => title === null
+    ? h(DropdownMenuSeparator, { key: position })
+    : h(DropdownMenuItem, {
+      key: title,
+      textValue: title,
+      ...options,
+      disabled: typeof disabled === 'function' ? disabled() : disabled,
+      onSelect: () => setTimeout(run, 0),
+    },
+    options?.['aria-checked'] && icon('check'),
+    h('span', { 'data-hcv-window-menu-label': '' }, title),
+    shortcut && h('span', { 'data-hcv-window-menu-shortcut': '', 'aria-hidden': true }, shortcut()),
+    ))
+}
+
+const rightToolbar = '[data-titlebar-cluster="right"]'
+const paneButton = '[data-tour="right-pane-toggle"]'
+const summaryButton = '[data-hcv-context-toggle]'
+
+// Only the open popup needs project commands. Subscribing WindowChrome would
+// also rerender its recent chats and project rows on every command refresh.
+function ViewMenuItems({ items }) {
+  const actions = useValue(viewProjectActions)
+  const [, refresh] = useState(0)
+  useLayoutEffect(() => {
+    const toolbar = document.querySelector(rightToolbar)
+    if (!toolbar) return
+    // Resizing or using a shortcut can replace these buttons while View is
+    // open. Observe only the toolbar's direct children and the two switches.
+    const observer = new MutationObserver(() => refresh(value => value + 1))
+    observer.observe(toolbar, { childList: true })
+    for (const control of toolbar.querySelectorAll(`${paneButton}, ${summaryButton}, [data-hcv-right-mirror]`)) {
+      observer.observe(control, { attributeFilter: ['aria-expanded', 'aria-label', 'data-hcv-right-open'] })
+    }
+    return () => observer.disconnect()
+  })
+  return menuRows(items(actions))
 }
 
 function windowMenuShortcut(action, fallback) {
   return () => keybindLabel(action, fallback, '+')
 }
 
+// The menu releases focus before the deferred command runs. Hermes can
+// replace a native control in that interval.
+function viewCommands(text, titlebar, actions) {
+  const rows = []
+  for (const { selector, shortcut, layout } of viewTools) {
+    const button = document.querySelector(selector)
+    if (!button) continue
+    // Hermes also exposes reset via Ctrl/Command-click on the layout editor.
+    // Radix's later select event no longer carries the pointer modifiers.
+    let reset
+    const options = layout ? {
+      title: titlebar?.layoutEditorTitle?.(/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'),
+      onClickCapture: ({ ctrlKey, metaKey }) => {
+        if (ctrlKey || metaKey) reset = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey, metaKey })
+      },
+    } : undefined
+    const select = () => {
+      const current = button.isConnected && button.matches(selector) ? button : document.querySelector(selector)
+      if (!current || current.disabled) return
+      if (reset) current.dispatchEvent(reset)
+      else current.click()
+    }
+    rows.push([button.getAttribute('aria-label'), select, button.disabled, shortcut, options])
+  }
+  const findRight = () => visibleControl(paneButton, document.querySelector(rightToolbar) || document)
+  const right = findRight()
+  const mirror = right?.closest('[data-hcv-right-mirror]')
+  const rightOpen = mirror ? mirror.hasAttribute('data-hcv-right-open') :
+    Boolean(titlebar?.hideRightSidebar && right?.getAttribute('aria-label')?.startsWith(titlebar.hideRightSidebar))
+  const summary = document.querySelector(summaryButton)
+  if (rows.length) rows.push([null])
+  const check = value => ({ role: 'menuitemcheckbox', 'aria-checked': value })
+  rows.push([text.right, () => findRight()?.click(), !right, windowMenuShortcut('view.toggleRightSidebar', 'mod+j'), check(rightOpen)],
+    [text.summary, () => document.querySelector(summaryButton)?.click(), !summary, null, check(summary?.getAttribute('aria-expanded') === 'true')])
+  if (actions.length) {
+    rows.push([null])
+    for (const action of actions) rows.push([action.label, action.run, false, null, { key: 'project:' + action.id, title: action.label }])
+  }
+  return rows
+}
+
 function WindowChrome({ themeName, recentRows, projectRows, sessionTabs }) {
   const selected = useTheme().themeName === themeName
-  const { locale } = useI18n()
+  const { locale, t } = useI18n()
   const [historyState, setHistoryState] = useState({ back: false, forward: false })
   const [singleTab, setSingleTab] = useState(null)
   useEffect(() => sessionTabs?.single.subscribe(setSingleTab), [sessionTabs])
@@ -201,13 +291,13 @@ function WindowChrome({ themeName, recentRows, projectRows, sessionTabs }) {
     menu: 'Меню окна', file: 'Файл', newChat: 'Новый чат', projectFiles: 'Файлы проекта', settings: 'Настройки',
     edit: 'Правка', undo: 'Отменить ввод', redo: 'Повторить ввод', selectAll: 'Выделить текст ввода',
     view: 'Вид', sessions: 'Сеансы', bots: 'Боты', grouping: 'Группировка проектов и чатов', right: 'Правая панель',
-    singleTab: singleTab ? 'Скрыть одну вкладку' : 'Показать одну вкладку',
+    summary: 'Сводка', singleTab: singleTab ? 'Скрыть одну вкладку' : 'Показать одну вкладку',
     help: 'Справка', about: 'О программе', back: 'Назад', forward: 'Вперёд',
   } : {
     menu: 'Window menu', file: 'File', newChat: 'New chat', projectFiles: 'Project files', settings: 'Settings',
     edit: 'Edit', undo: 'Undo typing', redo: 'Redo typing', selectAll: 'Select input text',
     view: 'View', sessions: 'Sessions', bots: 'Bots', grouping: 'Group projects and chats', right: 'Right sidebar',
-    singleTab: singleTab ? 'Hide single tab' : 'Show single tab',
+    summary: 'Summary', singleTab: singleTab ? 'Hide single tab' : 'Show single tab',
     help: 'Help', about: 'About', back: 'Back', forward: 'Forward',
   }
   const menus = [
@@ -223,10 +313,10 @@ function WindowChrome({ themeName, recentRows, projectRows, sessionTabs }) {
       [null],
       [text.selectAll, () => edit('selectAll')],
     ]],
-    ['view', text.view, [[text.sessions, () => host.revealPane('sessions')], [text.bots, () => host.revealPane('hermes-bots:pane')], [null],
+    ['view', text.view, projectActions => [[text.sessions, () => host.revealPane('sessions')], [text.bots, () => host.revealPane('hermes-bots:pane')], [null],
       [text.grouping, openGrouping, () => !visibleControl(filterSelector)],
       ...(singleTab === null ? [] : [[text.singleTab, sessionTabs.toggleSingle]]),
-      [text.right, () => visibleControl('[data-tour="right-pane-toggle"]')?.click(), false, windowMenuShortcut('view.toggleRightSidebar', 'mod+j')]]],
+      [null], ...viewCommands(text, t?.titlebar, projectActions)]],
     ['help', text.help, [[text.about, () => host.navigate('/settings?tab=about')]]],
   ]
   return h(Fragment, null,
@@ -858,9 +948,15 @@ function registerSidebar(ctx, active, recentRows, projectRows, sessionTabs) {
     const property = '--hcv-sidebar-right-offset'
     const style = document.documentElement.style
     const offset = value > 0 ? `${value}px` : ''
-    if (style.getPropertyValue(property) === offset) return
+    const previous = style.getPropertyValue(property)
+    if (previous === offset) return
     if (offset) style.setProperty(property, offset)
     else style.removeProperty(property)
+    // A swap moves the controls without resizing them. Refresh the native
+    // spacers once when the sidebar changes sides, not on every drag.
+    if (Boolean(previous) !== Boolean(offset)) {
+      window.dispatchEvent(new CustomEvent('hermes:titlebar-chrome-changed'))
+    }
     window.dispatchEvent(new Event(toolbarOffsetEvent))
   }
   const sync = () => {
@@ -1045,6 +1141,14 @@ export function registerWorkspaceChrome(ctx, themeName, sessionTabs) {
   }
   const shell = `${active}[data-hcv-window-chrome]`
   const workspace = '[data-tree-group="grp-main"][data-window-top]:not([data-pane-host])'
+  const routines = '[data-tree-tab="hermes-bots:routines"]'
+  const routineStrip = `[data-zone-tabstrip] > [role="tablist"] > ${routines}[aria-selected="true"]`
+  const toolGroup = '[data-tree-group][data-window-top]:not([data-hcv-sidebar-shell], [data-tree-group="grp-main"])'
+  const schedule = `${toolGroup}:has(> [data-panel-header] > ${routineStrip})`
+  // Files can move to a new group. Match the visible native panel only.
+  const filePanel = 'aside[class~="before:pointer-events-none"][class~="pt-(--titlebar-height)"]'
+  const files = `${toolGroup}:has(> [data-zone-body] > div > div:not([data-pane-hidden]) > div > ${filePanel})`
+  const dock = `:is(${schedule}, ${files})`
   const side = `${shell} [data-hcv-sidebar-shell]`
   const sidebarTrack = `${active} [data-tree-split].flex-row > div[data-hcv-sidebar-track][style*="min-width: 237px"]`
   const sidebarStrip = `${active} :is([data-hcv-sidebar-shell] > [data-panel-header] [data-zone-tabstrip], [data-zone-tabstrip="grp-sessions"])`
@@ -1065,7 +1169,7 @@ export function registerWorkspaceChrome(ctx, themeName, sessionTabs) {
   const windowBar = `${shell} [data-hcv-window-menu]`
   const windowButton = `${windowBar} [data-hcv-menu-button]`
   const windowPopup = `${shell} [data-slot="dropdown-menu-content"][data-hcv-window-menu-content]`
-  const windowItem = `${windowPopup} > [role="menuitem"]`
+  const windowItem = `${windowPopup} > :is([role="menuitem"], [role="menuitemcheckbox"])`
   const recentRows = createRecentRows()
   const projectRows = createProjectRows()
   const stylesheet = element('style', { 'data-hcv-chrome-styles': '' })
@@ -1100,16 +1204,54 @@ export function registerWorkspaceChrome(ctx, themeName, sessionTabs) {
   @media (prefers-reduced-motion: no-preference) {
     ${sidebarRow} ${rowMore} { transition: opacity 120ms var(--hcv-ease), color 120ms var(--hcv-ease), background-color 120ms var(--hcv-ease); }
   }
+  /* The narrow native layout also needs a shrinking tab and an empty state
+     that can wrap within the splitter's minimum width. */
+  ${active} ${schedule} {
+    & ${routineStrip}:only-child {
+      flex: 1 1 0;
+      min-inline-size: 0;
+      min-block-size: 0;
+      max-block-size: 100%;
+    }
+    & [data-zone-body] .px-3.pt-3:empty { padding: 0; }
+    & [data-zone-body] .pt-3.pb-2:has(> [data-bot-face]) {
+      padding-block: 6px 10px;
+      padding-inline: min(12px, 5%);
+      column-gap: min(8px, 4%);
+    }
+    /* The active tab already names the schedule. Keep the bot and its action. */
+    & [data-bot-face] + div > .tracking-wider.uppercase { display: none; }
+    & [data-zone-body] .grid.text-center {
+      container-type: inline-size;
+      grid-template-columns: minmax(0, 1fr);
+      min-block-size: 0;
+      padding: 8px clamp(6px, 50% - 60px, 16px);
+      overflow-wrap: anywhere;
+      text-wrap: balance;
+      overflow-y: auto;
+    }
+    & [data-zone-body] .grid.text-center > div { max-inline-size: 100%; }
+    & [data-zone-body] .grid.text-center p.text-sm { font-size: clamp(12px, 10cqi, 14px); }
+    & [data-zone-body] .grid.text-center p.text-xs { color: var(--hcv-muted); }
+    @container (width < 140px) {
+      & [data-zone-body] .grid.text-center > div { gap: 6px; }
+      & [data-zone-body] .grid.text-center p.text-xs { line-height: 16px; }
+    }
+    & [data-zone-body] .grid.text-center button {
+      min-block-size: 30px;
+      padding-inline: 12px;
+      border-radius: 999px;
+    }
+  }
 }
 @media (forced-colors: none) and (min-width: 800px) and (min-height: 480px) {
   ${shell} [data-contrib-shell] { background-color: var(--hcv-sidebar); }
   ${shell} [data-tree-split="spl-root"] { padding-block-start: var(--hcv-window-menu-height); }
-  ${shell} ${workspace} {
+  ${shell} ${workspace}, ${shell} ${dock} {
     background-color: var(--hcv-chat);
-    border-start-start-radius: 12px;
-    border-end-start-radius: 12px;
+    border-radius: 12px;
   }
-  ${shell} ${workspace}::after {
+  ${shell} ${workspace}::after, ${shell} ${dock}::after {
     content: "";
     position: absolute;
     inset: 0;
@@ -1123,14 +1265,91 @@ export function registerWorkspaceChrome(ctx, themeName, sessionTabs) {
   ${shell} [data-tree-split].flex-row > div > [role="separator"]:not(:hover):has(+ ${workspace}) > span:first-child {
     opacity: 0;
   }
+  /* Keep the native resize tracks and their hit areas. Only the surfaces
+     inside the tracks are inset. The whole dock clips its own corners. */
+  ${shell} ${dock} { margin-inline-start: 6px; }
+  @container style(--hcv-sidebar-right-offset) {
+    ${shell} ${dock} { margin-inline: 0 6px; }
+  }
+  ${shell} ${dock} > [data-panel-header] {
+    block-size: 48px !important;
+    background: transparent;
+  }
+  ${shell} ${files} ${filePanel} {
+    background-color: var(--hcv-chat);
+    border-radius: 0;
+    border-inline: 0;
+  }
+  ${shell} [data-tree-group][data-window-top]:has(> div > [role="tablist"] > ${routines}[data-vertical]) {
+    background-color: var(--hcv-sidebar);
+    padding-block-start: 48px !important;
+  }
+  /* Hermes reserves the width of the right controls on each group. Its
+     built-in wrap threshold leaves too little room for a localized title.
+     Use the full row below the controls only where they actually overlap. */
+  ${shell} ${schedule} {
+    & > [data-panel-header] {
+      block-size: 86px !important;
+    }
+    & > [data-panel-header] > [data-window-drag-handle] {
+      flex: 1;
+      block-size: 40px !important;
+    }
+    @container style(--panel-titlebar-right: 0px) {
+      & > [data-panel-header] { block-size: 48px !important; }
+      & > [data-panel-header] > [data-window-drag-handle] { block-size: 8px !important; }
+    }
+    & > [data-panel-header] > [data-zone-tabstrip] {
+      position: absolute;
+      inset: auto 6px 9px 8px;
+      block-size: 30px;
+      background: transparent;
+      -webkit-app-region: no-drag;
+    }
+    & [data-zone-tabstrip] > button {
+      inline-size: 24px;
+      block-size: 24px;
+      margin-inline: 4px 0;
+      border-radius: 7px;
+    }
+    & ${routineStrip} {
+      --pane-tab-close-width: 26px;
+      margin-inline: 0;
+      padding-inline: 10px var(--pane-tab-close-width);
+      block-size: 30px;
+      min-block-size: 30px;
+      max-block-size: 30px;
+      max-inline-size: 220px;
+      color: var(--hcv-text);
+      background-color: var(--hcv-selected);
+      box-shadow: inset 0 0 0 .5px var(--hcv-hairline);
+    }
+    & ${routines} > .pane-tab-content > span:last-child {
+      margin: 0;
+      padding: 0;
+    }
+    & ${routines} .pane-tab-content .truncate { font: 430 13px/18px var(--hcv-ui-font); }
+    & ${routines} > span:last-child { opacity: 1; pointer-events: auto; }
+    & ${routines} > span > button {
+      align-self: center;
+      block-size: 22px;
+      inline-size: 22px;
+      margin-inline-end: 4px;
+      border-radius: 6px;
+    }
+    & ${routines} > span > button:hover { background-color: var(--hcv-hover); }
+  }
   ${shell} [data-titlebar-cluster="left"] {
     inset-inline-start: 6px;
     inset-block-start: 4px;
     gap: 6px;
   }
   ${shell} [data-titlebar-cluster="right"] {
-    inset-block-start: calc(var(--hcv-window-menu-height) + 12px);
+    inset-block-start: calc(var(--hcv-window-menu-height) + 10px);
     right: calc(13px + var(--hcv-sidebar-right-offset, 0px));
+  }
+  ${shell}[data-hcv-view-menu] :is(${viewTools.map(tool => tool.selector).join(', ')}, [data-hcv-context-toggle], [data-hcv-project-actions]) {
+    display: none !important;
   }
   ${shell} [data-hcv-history] { order: -1; display: flex; align-items: center; gap: 6px; }
   ${chromeButton} {
@@ -1198,15 +1417,21 @@ export function registerWorkspaceChrome(ctx, themeName, sessionTabs) {
     ${windowButton} { border-radius: 10px; corner-shape: superellipse(1.5); }
   }
 
+  /* The empty drag strip still exists when Hermes hides all chat tabs. */
+  ${shell} ${workspace} > [data-panel-header] { background: var(--hcv-chat); }
   ${shell} ${workspace} > [data-panel-header]:has([data-zone-tabstrip]),
   ${shell} ${workspace}[data-hcv-workspace-chat] > [data-panel-header] {
     block-size: 48px !important;
     align-items: center;
-    background: var(--hcv-chat);
-    padding-inline: 20px 168px;
+    padding-inline: 20px 84px;
   }
-  ${shell} [data-tree-group="grp-main"] > [data-panel-header]:has([data-zone-tabstrip]) > [style*="--panel-titlebar-left"] {
+  /* The custom header already reserves space for the controls with padding.
+     Stale native spacers can otherwise hide the active tab after a resize. */
+  ${shell} ${workspace} > [data-panel-header]:has([data-zone-tabstrip]) > :is([style*="--panel-titlebar-left"], [style*="--panel-titlebar-right"]) {
     inline-size: 0 !important;
+  }
+  ${shell} ${workspace} > [data-panel-header]:has([data-zone-tabstrip]) > [data-window-drag-handle] {
+    flex: 0 1 48px;
   }
   /* Hermes writes the cluster widths on the group for the two header
      spacers. Keep changes out of the transcript and its parked panes. */
@@ -1407,8 +1632,14 @@ export function registerWorkspaceChrome(ctx, themeName, sessionTabs) {
     margin-inline: 0;
     padding-inline: 7px;
   }
+  /* Keep the same width, with equal insets around the label. Offset the
+     Segoe UI baseline optically without shifting the hit area. */
+  ${sidebarTab}:is([data-tree-tab="sessions"], [data-tree-tab="hermes-bots:pane"]) {
+    padding-inline: 9px;
+    padding-block-end: 2px;
+  }
   ${sidebarTab} > .pane-tab-content,
-  ${sidebarTab} > .pane-tab-content > :has(> .truncate) { margin-inline: 0; padding-inline: 0; }
+  ${sidebarTab} > .pane-tab-content > span:last-child { margin-inline: 0; padding-inline: 0; }
   ${sidebarTab} .pane-tab-content .truncate { font-size: 12px; line-height: 16px; }
   ${sidebarTab}[data-closeable] { --pane-tab-close-width: 16px; padding-inline-end: 17px; }
   ${sidebarTab}[data-closeable]:hover > .pane-tab-content { mask-image: none; }
@@ -1455,7 +1686,21 @@ export function registerWorkspaceChrome(ctx, themeName, sessionTabs) {
     animation: none;
     user-select: none;
   }
-  ${windowPopup}[data-hcv-window-menu-content="view"] { min-inline-size: min(300px, var(--hcv-window-max)); }
+  ${windowPopup}[data-hcv-window-menu-content="view"] {
+    min-inline-size: min(300px, var(--hcv-window-max));
+    max-block-size: min(calc(100vh - 12px), var(--radix-dropdown-menu-content-available-height, 100vh));
+    overflow-y: auto;
+  }
+  ${windowPopup}[data-hcv-window-menu-content="view"] > :is([role="menuitem"], [role="menuitemcheckbox"]) {
+    position: relative;
+    padding-inline-start: 26px;
+  }
+  ${windowItem} [data-hcv-icon="check"] {
+    position: absolute;
+    inset-inline-start: 6px;
+    inline-size: 14px;
+    block-size: 14px;
+  }
   ${windowItem} {
     flex: none;
     min-block-size: 28px;

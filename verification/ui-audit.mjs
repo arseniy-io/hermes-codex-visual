@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { codexMask } from '../source/codex-reference.js'
+import { toggleSummary } from './view-menu.spec-helper.mjs'
 
 const overlay = '[data-overlay-surface]'
 const raised = '[data-glass-raised]'
@@ -507,8 +508,10 @@ export async function runUiAudit({ page, expect, screenshot, themeCard, openThem
   await expect(projectTrigger).toBeFocused()
   verified.menuCloseUsesHostUnmount = !menuMotion[1]
   const summaryToggle = page.locator('[data-hcv-context-toggle]')
-  await summaryToggle.hover()
-  const tooltip = page.locator(tip).filter({ hasText: /Скрыть сводку|Hide summary/i })
+  await expect(summaryToggle).toBeHidden()
+  const rightPanel = page.locator('[data-tour="right-pane-toggle"]:visible')
+  await rightPanel.hover()
+  const tooltip = page.locator(tip).filter({ hasText: await rightPanel.getAttribute('aria-label') })
   await expect(tooltip).toBeVisible()
   const tooltipStyle = await state(tooltip)
   await cdp.send('Animation.setPlaybackRate', { playbackRate: .1 })
@@ -522,7 +525,7 @@ export async function runUiAudit({ page, expect, screenshot, themeCard, openThem
 
   const summary = page.locator('[data-hcv-context-card]')
   await cdp.send('Animation.setPlaybackRate', { playbackRate: .1 })
-  await summaryToggle.click()
+  await toggleSummary(page)
   await expect(summaryToggle).toHaveAttribute('aria-expanded', 'false')
   await expect(summary).toHaveAttribute('aria-hidden', 'true')
   verified.summaryExit = await summary.evaluate((el) => el.getAnimations().map(animation => [
@@ -530,7 +533,7 @@ export async function runUiAudit({ page, expect, screenshot, themeCard, openThem
   ]))
   await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 })
   await expect(summary).toBeHidden()
-  await summaryToggle.click()
+  await toggleSummary(page)
   await expect(summary).toBeVisible()
   await expect(summaryToggle).toHaveAttribute('aria-expanded', 'true')
 
@@ -591,6 +594,6 @@ export async function runUiAudit({ page, expect, screenshot, themeCard, openThem
     assert.notEqual(selectedStyle.background, 'rgba(0, 0, 0, 0)')
     assert.equal(tooltipStyle.radius, '20px')
     assert.deepEqual([tooltipStyle.duration, tooltipExit?.duration], ['0.15s', '0.15s'])
-    assert(verified.summaryExit.some(([property, duration]) => property === 'transform' && duration === 300))
+    assert(verified.summaryExit.some(([property, duration]) => property === '--hcv-summary-progress' && duration === 300))
   }
 }

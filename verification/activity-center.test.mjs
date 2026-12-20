@@ -64,10 +64,11 @@ function setup(rest, { pretendToBeVisual = false } = {}) {
   } }
 }
 
-test('unknown queue is ?, then the global button shows readable pending without a chat', async () => {
+test('unknown count stays hidden until the profile queue is available', async () => {
   const query = deferred(), e = setup(() => query.promise)
   try {
-    assert.equal(document.querySelector('[data-hcv-activity-count]').textContent, '?')
+    assert.equal(document.querySelector('[data-hcv-activity-count]').textContent, '')
+    assert.equal(document.querySelector('[data-hcv-activity-count]').hidden, true)
     query.resolve(snapshot())
     await flush()
     assert.equal(document.querySelector('[data-hcv-activity-count]').textContent, '2')
@@ -79,6 +80,186 @@ test('unknown queue is ?, then the global button shows readable pending without 
     await flush()
     assert(e.model().open)
     assert.equal(e.calls.every(call => !('session_id' in (call.options?.body || {}))), true)
+  } finally { e.cleanup() }
+})
+
+test('only an explicit local click enables the shared plugin and reads back this agent queue', async () => {
+  let configured = false
+  const e = setup(() => {
+    if (!configured) throw new Error('404: Plugin not found')
+    return snapshot([memory], 'agent-queue')
+  })
+  const requests = []
+  try {
+    window.hermesDesktop = {
+      getConnectionConfig: async () => ({ mode: 'local' }),
+      api: async options => {
+        requests.push(options)
+        if (!options.method) return { plugins: { enabled: ['other'], disabled: ['blocked'] }, display: { language: 'ru' } }
+        configured = true
+        return { ok: true }
+      },
+    }
+    host.state.profile.set('agent')
+    await flush()
+    e.controller.open()
+    await flush()
+    assert.equal(requests.length, 0)
+    assert.match(JSON.stringify(e.view()), /Включить плагин для агента/)
+    await Promise.all([e.controller.enablePlugin(), e.controller.enablePlugin()])
+    await flush()
+    assert.equal(requests.length, 2)
+    assert.ok(requests.every(input => input.connectionId === 'local' && input.profile === 'agent'))
+    assert.equal(requests[1].method, 'PUT')
+    assert.deepEqual(requests[1].body, { profile: 'agent', config: { plugins: { enabled: ['other', 'hermes-codex-visual'] } } })
+    assert.equal(e.model().snapshot.scope, 'agent-queue')
+    assert.equal(e.model().busy, null)
+  } finally { e.cleanup() }
+})
+
+test('no config changes for explicit denial, invalid config, remote, closed or changed profile', async () => {
+  const e = setup(() => { throw new Error('404: Plugin not found') })
+  let config, reads = 0, writes = 0
+  try {
+    window.hermesDesktop = {
+      getConnectionConfig: async () => ({ mode: 'local' }),
+      api: async options => {
+        if (options.method) { writes++; return { ok: true } }
+        reads++
+        return config
+      },
+    }
+    host.state.profile.set('agent')
+    await flush()
+    await e.controller.enablePlugin()
+    assert.equal(reads, 0)
+    e.controller.open()
+    await flush()
+    for (config of [null, { plugins: { enabled: 3 } }, { plugins: { disabled: ['hermes-codex-visual'] } }]) {
+      await e.controller.enablePlugin()
+    }
+    assert.equal(reads, 3)
+    assert.match(JSON.stringify(e.view()), /отключён/)
+    host.state.profile.set('unconfigured')
+    await flush()
+    e.controller.open()
+    await flush()
+    const query = deferred()
+    config = query.promise
+    const action = e.controller.enablePlugin()
+    await flush()
+    assert.equal(reads, 4)
+    host.state.profile.set('another')
+    query.resolve({})
+    await action
+    await flush()
+    host.state.connectionId.set('remote')
+    await flush()
+    e.controller.open()
+    await flush()
+    await e.controller.enablePlugin()
+    assert.equal(reads, 4)
+    assert.equal(writes, 0)
+  } finally { e.cleanup() }
+})
+
+test('a closed dialog cannot write settings after reopening while the config read was pending', async () => {
+  const e = setup(() => { throw new Error('404: Plugin not found') })
+  const config = deferred()
+  let writes = 0, reads = 0
+  try {
+    window.hermesDesktop = {
+      getConnectionConfig: async () => ({ mode: 'local' }),
+      api: async options => {
+        if (options.method) { writes++; return { ok: true } }
+        reads++
+        return config.promise
+      },
+    }
+    host.state.profile.set('agent')
+    await flush()
+    e.controller.open()
+    await flush()
+    const first = e.controller.enablePlugin()
+    await flush()
+    assert.equal(reads, 1)
+    e.controller.close()
+    e.controller.open()
+    config.resolve({})
+    await first
+    await flush()
+    assert.equal(writes, 0)
+    assert.equal(e.model().busy, null)
+  } finally { e.cleanup() }
+})
+
+for (const state of ['enabled', 'disabled', 'just-enabled']) {
+  test('missing activity after ' + state + ' does not offer an ineffective toggle', async () => {
+    let ready = false, writes = 0
+    const e = setup(() => {
+      if (!ready) throw new Error('404: Plugin not found')
+      return snapshot([], 'agent')
+    })
+    try {
+      window.hermesDesktop = {
+        getConnectionConfig: async () => ({ mode: 'local' }),
+        api: async options => {
+          if (options.method) { writes++; return { ok: true } }
+          return state === 'just-enabled' ? {} : { plugins: { [state]: ['hermes-codex-visual'] } }
+        },
+      }
+      host.state.profile.set('agent')
+      await flush()
+      e.controller.open()
+      await flush()
+      await e.controller.enablePlugin()
+      await flush()
+      assert.equal(writes, state === 'just-enabled' ? 1 : 0)
+      const view = JSON.stringify(e.view())
+      assert.doesNotMatch(view, /Включить плагин для агента/)
+      assert.match(view, state === 'disabled' ? /отключён/ : /уже включён/)
+      assert.match(view, /Повторить/)
+      e.controller.close()
+      e.controller.open()
+      await flush()
+      assert.doesNotMatch(JSON.stringify(e.view()), /Включить плагин для агента/)
+      ready = true
+      await e.controller.refresh(true)
+      assert.equal(e.model().listStatus, 'ready')
+    } finally { e.cleanup() }
+  })
+}
+
+test('profile queue missing vs offline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let behavior = 'missing'
+  const e = setup(() => {
+    if (behavior === 'missing') throw new Error('404: {"detail":"Plugin not found"}')
+    if (behavior === 'lost') throw new Error('gateway timeout')
+    return snapshot([memory], 'scope-recovered')
+  }, { pretendToBeVisual: true })
+  try {
+    await flush()
+    const requests = e.calls.length
+    for (let i = 0; i < 3; i++) {
+      t.mock.timers.tick(10001)
+      await flush()
+    }
+    console.log('polls per 30s', e.calls.length - requests)
+    assert.equal(e.calls.length, requests)
+    assert.equal(e.model().listStatus, 'missing')
+    e.controller.open()
+    await flush()
+    assert.match(JSON.stringify(e.view()), /включите Hermes Codex Visual/)
+    assert.doesNotMatch(JSON.stringify(e.view()), /Нет предложений|data-hcv-activity-nav/)
+    behavior = 'lost'
+    await e.controller.refresh(true)
+    assert.equal(e.model().listStatus, 'error')
+    behavior = 'ok'
+    t.mock.timers.tick(10001)
+    await flush()
+    assert.equal(e.model().snapshot.scope, 'scope-recovered')
+    assert.equal(document.querySelector('[data-hcv-activity-count]').textContent, '1')
   } finally { e.cleanup() }
 })
 
@@ -229,7 +410,8 @@ test('invalid records keep the count unknown; stale detail does not enable a dec
   const e = setup(route => route === '/activity' ? snapshot([skill], 'scope-default', 1) : { ...detail(), version: 'changed' })
   try {
     await flush()
-    assert.equal(document.querySelector('[data-hcv-activity-count]').textContent, '?')
+    assert.equal(document.querySelector('[data-hcv-activity-count]').textContent, '')
+    assert.equal(document.querySelector('[data-hcv-activity-count]').hidden, true)
     await e.controller.inspect(skill)
     assert.equal(e.model().detail, null)
     await e.controller.decide('reject')
@@ -249,7 +431,8 @@ test('disconnect clears a loaded preview even when the gateway object is reused'
     assert.equal(e.model().snapshot, null)
     assert.equal(e.model().detail, null)
     assert.equal(e.model().open, false)
-    assert.equal(document.querySelector('[data-hcv-activity-count]').textContent, '?')
+    assert.equal(document.querySelector('[data-hcv-activity-count]').textContent, '')
+    assert.equal(document.querySelector('[data-hcv-activity-count]').hidden, true)
     const before = e.calls.length
     await e.controller.decide('approve')
     await e.controller.refresh(true)
@@ -296,8 +479,8 @@ test('refresh leaves an unchanged activity button and badge intact', async () =>
     invalid = 1
     await e.controller.refresh()
     await flush()
-    assert.equal(badge.textContent, '?')
-    assert.equal(badge.hidden, false)
+    assert.equal(badge.textContent, '')
+    assert.equal(badge.hidden, true)
     assert.equal(badge.dataset.hcvActivityUnknown, 'true')
     assert.equal(button.getAttribute('aria-label'), 'Активность: Некоторые записи очереди не удалось прочитать.')
     assert.equal(button.title, 'Активность: Некоторые записи очереди не удалось прочитать.')

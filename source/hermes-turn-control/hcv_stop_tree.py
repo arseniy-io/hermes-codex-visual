@@ -355,6 +355,7 @@ class NativeTreeAdapter:
         return store_compression_ids(database, self.root_id) if database is not None else [self.root_id]
 
     def snapshot(self):
+        from tools.delegate_tree_resume import route_fingerprint
         result = []
         for record in self._records():
             child = record.get("agent")
@@ -383,6 +384,7 @@ class NativeTreeAdapter:
                            "delegation_id": record.get('delegation_id') or getattr(child, '_delegation_id', None),
                            "compression_ids": compression_ids,
                            "model": getattr(child, "model", None),
+                           "route_fingerprint": route_fingerprint(child),
                            "provider": getattr(child, "provider", None), "cwd": get_session_cwd(task_id),
                            "profile_home": _home(getattr(child, '_hcv_execution_profile_home', None) or getattr(child, "_delegate_profile_home", None) or self.profile_home),
                            "process_owners": sorted({str(x) for x in getattr(child, "_process_owner_task_ids", ())

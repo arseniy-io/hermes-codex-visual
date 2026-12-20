@@ -60,6 +60,7 @@ export function makeCommentaryFixture() {
     const state = enabled ? 'ON' : 'OFF'
     return {
       enabled, prompt: 'HCV_COMMENTARY_' + state,
+      callId: 'call_hcv_commentary_' + state,
       interim: 'Starting the fixture file check ' + state + '.',
       final: 'Finished the fixture file check ' + state + '.',
       response: Promise.withResolvers(),
@@ -75,11 +76,12 @@ export function makeCommentaryFixture() {
       const result = round.find(message => message.role === 'tool')
       if (result) {
         turn.toolResult = result.content
-        turn.replayedComment = round.some(message => message.role === 'assistant' && message.content?.includes?.(turn.interim))
+        turn.replay = round
         await turn.response.promise
         respond(turn.final, [])
       } else {
-        respond(turn.interim, [{ name: 'read_file', args: { path: filename, offset: turn.enabled ? 2 : 1 } }])
+        turn.history = request.messages.slice(0, index)
+        respond(turn.interim, [{ id: turn.callId, name: 'read_file', args: { path: filename, offset: turn.enabled ? 2 : 1 } }])
       }
       return true
     },
@@ -87,7 +89,20 @@ export function makeCommentaryFixture() {
   }
 }
 
-async function verifyCommentaryTurn({ page, expect, waitForChatReady }, state) {
+function verifyCommentaryReplay(messages, state) {
+  const owners = messages.filter(message => message.role === 'assistant' && message.content?.includes?.(state.interim))
+  assert.equal(owners.length, 1, 'Model must receive the comment exactly once for ' + state.prompt)
+  const calls = owners[0].tool_calls
+  assert.equal(calls?.length, 1)
+  assert.equal(calls[0].id, state.callId)
+  assert.equal(calls[0].function.name, 'read_file')
+  const results = messages.filter(message => message.role === 'tool' && message.tool_call_id === state.callId)
+  assert.equal(results.length, 1)
+  assert.equal(results[0].content, state.toolResult)
+  assert.ok(messages.indexOf(results[0]) > messages.indexOf(owners[0]))
+}
+
+async function verifyCommentaryTurn({ page, expect, waitForChatReady }, state, previous) {
   const composer = await waitForChatReady(page, 15000)
   await composer.fill(state.prompt)
   await composer.press('Enter')
@@ -100,7 +115,12 @@ async function verifyCommentaryTurn({ page, expect, waitForChatReady }, state) {
     const result = JSON.parse(state.toolResult)
     assert.match(result.content ?? '', /HCV_COMMENTARY_TOOL_DATA/,
       'The first round must complete the native read_file tool: ' + (result.error || 'missing fixture content'))
-    assert.equal(state.replayedComment, state.enabled, 'Model replay must respect the commentary switch')
+    verifyCommentaryReplay(state.replay, state)
+    if (previous) {
+      verifyCommentaryReplay(state.history, previous)
+      assert.ok(state.history.some(message => message.role === 'user' && message.content === previous.prompt))
+      assert.ok(state.history.some(message => message.role === 'assistant' && message.content === previous.final))
+    }
     await expect(final).toHaveCount(0)
     if (state.enabled) await expect(interim).toBeVisible()
     else await expect(interim).toHaveCount(0)
@@ -159,7 +179,7 @@ async function verifyCommentarySetting({ page, expect, screenshot, sandbox, comm
   await expect(toggle).toBeChecked()
   await close()
   if (commentaryFixture) {
-    await verifyCommentaryTurn({ page, expect, waitForChatReady }, commentaryFixture.turns[1])
+    await verifyCommentaryTurn({ page, expect, waitForChatReady }, commentaryFixture.turns[1], commentaryFixture.turns[0])
     await page.reload({ waitUntil: 'domcontentloaded' })
     for (const state of commentaryFixture.turns) {
       const chat = page.locator('[data-chat-surface][data-composer-target="main"]:visible')
@@ -188,6 +208,12 @@ export async function verifyActivityCenter({
   const nativeMessagesBefore = await page.locator('[data-slot="aui_system-message-root"]').count()
   const buttonRadii = {}
   const measureButtons = async state => {
+    const paint = await panel.evaluate(el => {
+      const css = getComputedStyle(el)
+      return [css.backgroundColor, css.boxShadow, css.padding]
+    })
+    assert.match(paint[0], /^rgb\(/, 'Activity needs an opaque surface')
+    assert.deepEqual(paint.slice(1), ['none', '0px'], 'The backdrop does not style the dialog')
     const buttons = await panel.locator('[data-slot="button"]').evaluateAll(nodes => nodes.map(node => ({
       label: node.textContent.trim(), radius: getComputedStyle(node).borderRadius,
     })))
@@ -507,12 +533,14 @@ export async function verifyActivityFailureUi({ app, page, expect }) {
     await app.evaluate(() => { globalThis.__hcvActivityFixture.behavior = 'error' })
     await panel.getByRole('button', { name: 'Обновить', exact: true }).click()
     await expect(panel.getByText(/Не удалось проверить очередь/)).toBeVisible()
-    await expect(button.locator('[data-hcv-activity-count]')).toHaveText('?')
+    await expect(button.locator('[data-hcv-activity-count]')).toBeHidden()
+    await expect(button.locator('[data-hcv-activity-count]')).toHaveText('')
     await app.evaluate(() => { globalThis.__hcvActivityFixture.behavior = 'ready'; globalThis.__hcvActivityFixture.invalid = 1; globalThis.__hcvActivityFixture.items = [] })
     await panel.getByRole('button', { name: 'Повторить', exact: true }).click()
     await expect(panel.getByText('Некоторые записи очереди не удалось прочитать.', { exact: true })).toBeVisible()
     await expect(panel.getByText('Нет предложений, ожидающих решения.', { exact: true })).toHaveCount(0)
-    await expect(button.locator('[data-hcv-activity-count]')).toHaveText('?')
+    await expect(button.locator('[data-hcv-activity-count]')).toBeHidden()
+    await expect(button.locator('[data-hcv-activity-count]')).toHaveText('')
     await page.keyboard.press('Escape')
   } finally { await restoreActivityUiFixture(app) }
 }

@@ -109,7 +109,11 @@ function startNativeMenu(source, anchor, decorate) {
     frame = 0
     if (!anchor.isConnected || !source.isConnected) return dispose(true)
     if (menu && (!menu.isConnected || menu.dataset.state !== 'open')) {
-      if (document.activeElement === source) anchor.focus({ preventScroll: true })
+      // When the status controls are collapsed the native trigger cannot
+      // receive focus. Do not steal it from a new dialog or another control.
+      const focused = document.activeElement
+      if (focused === source || (source.closest('[data-hcv-status-items][inert]') &&
+          (focused === document.body || menu.contains(focused)))) anchor.focus({ preventScroll: true })
       return dispose()
     }
     if (!menu) {

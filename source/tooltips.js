@@ -23,8 +23,45 @@ const editor = 'iframe, webview, svg, math, [data-terminal], .cm-editor, [conten
 const hint = ':is(kbd, span.ms-2.opacity-55:last-child)'
 const mic = `[data-slot="composer-surface"] ${hubSelector}`
 
+const toolbar = '[data-titlebar-cluster="right"] button[data-size="icon-titlebar"]'
+const toolbarTip = 'data-hcv-toolbar-tip'
+
+// Share one observer for the last native trigger, including timeline ticks.
+function followNativeTips(ctx, active, { tick, tipMarker }) {
+  const triggers = `${tick}, ${active}[data-hcv-window-chrome] ${toolbar}`
+  let trigger, openTip, marker
+  const description = new MutationObserver(syncTip)
+  function syncTip() {
+    const id = trigger?.getAttribute('aria-describedby')
+    const next = id && trigger.matches(triggers) ? document.getElementById(id)?.closest(radix) : null
+    if (next === openTip) return
+    openTip?.removeAttribute(marker)
+    openTip = next
+    marker = trigger.matches(toolbar) ? toolbarTip : tipMarker
+    openTip?.setAttribute(marker, '')
+  }
+
+  function follow(event) {
+    if (event.pointerType === 'touch') return
+    const next = event.target.closest?.(triggers)
+    if (!next || next === trigger) return
+    description.disconnect()
+    trigger = next
+    description.observe(trigger, { attributes: true, attributeFilter: ['aria-describedby'] })
+    syncTip()
+  }
+
+  // The native tooltip still owns the delay, focus, dismissal and text.
+  ctx.onDispose(() => {
+    description.disconnect()
+    openTip?.removeAttribute(marker)
+  })
+  return follow
+}
+
 export function registerTooltips(ctx, active) {
-  registerThreadTimeline(ctx, active)
+  const timeline = registerThreadTimeline(ctx, active)
+  const follow = timeline && followNativeTips(ctx, active, timeline)
   const surfaces = tooltipSurfaces.split(', ').map(s => `${active} ${s}`).join(',\n  ')
   mountCSS(ctx, 'data-hcv-tooltip-style', `
 @media (forced-colors: none) {
@@ -79,6 +116,27 @@ export function registerTooltips(ctx, active) {
     pointer-events: none;
     user-select: none;
   }
+}
+@media (forced-colors: none) and (min-width: 800px) and (min-height: 480px) {
+  /* Use the free title bar above the controls, clear of the native Windows
+     caption buttons. A long layout shortcut fits without covering the tab. */
+  ${active}[data-hcv-window-chrome] ${toolbar}[aria-describedby] { anchor-name: --hcv-title-tool; }
+  ${active}[data-hcv-window-chrome] [data-hcv-window-menu] { anchor-name: --hcv-title-menu; }
+  ${active}[data-hcv-window-chrome] [data-radix-popper-content-wrapper]:has(> [${toolbarTip}]) {
+    position-anchor: --hcv-title-tool;
+    inset: 3px max(152px, anchor(right)) auto calc(anchor(--hcv-title-menu right, 0px) + 6px) !important;
+    display: flex;
+    justify-content: safe flex-end;
+    min-inline-size: 0 !important;
+    transform: none !important;
+    pointer-events: none;
+  }
+  ${active} ${radix}[${toolbarTip}] {
+    flex: none;
+    inline-size: max-content;
+    max-inline-size: min(440px, calc(100vw - 180px));
+  }
+  ${active} [${toolbarTip}] [data-slot="tooltip-arrow"] { display: none !important; }
 }
 `, { surface: `${tooltipSurfaces}, [data-hcv-video]`, retainAfterFirstUse: true })
 
@@ -140,6 +198,7 @@ export function registerTooltips(ctx, active) {
   function open(event, keyboard = false) {
     const target = event.target
     if (!(target instanceof Element) || !root.matches(active) || colors.matches) return
+    follow?.(event)
     if (!keyboard && event.pointerType !== 'mouse' && event.pointerType !== 'pen') return
     if (keyboard && !target.matches(':focus-visible')) return
     if (current?.anchor.contains(target)) return

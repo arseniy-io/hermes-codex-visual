@@ -189,6 +189,53 @@ function readCard(card, cardIndex) {
   })
 }
 
+// A synchronous managed worker can stop without returning either child ID.
+// Match the backend's verified receipt by delegation and task, never by goal.
+function bindSavedContinuations(rowsByCard, history, scope) {
+  const surfaces = new Map()
+  for (const [card, rows] of rowsByCard) {
+    const node = card.closest(surface)
+    if (!surfaces.has(node)) surfaces.set(node, [])
+    surfaces.get(node).push(...rows)
+  }
+  for (const [node, rows] of surfaces) {
+    if (!rows.some(row => row.status === 'interrupted')) continue
+    const main = node.matches(primary)
+    const saved = history?.forSurface?.(node) || (main && history?.current?.())
+    if (!Array.isArray(saved?.receipts) || saved.complete === false) continue
+    const owner = main ? saved.owner : tileTurnHistoryTarget(node)
+    const expected = main ? scope : owner && JSON.stringify([owner.connectionId, owner.profile, owner.runtimeId || owner.sessionId])
+    if (!expected || saved.scope !== expected || !owner?.sessionId || saved.requestedSessionId !== owner.sessionId) continue
+    const claims = saved.receipts.flatMap(item => {
+      const receipt = canonicalAgentReceipt(item?.row_id, saved.receipts)
+      return receipt ? receipt.agents.map(agent => ({ delegation: receipt.delegation_id, agent })) : []
+    })
+    for (const { delegation, agent } of claims) {
+      const id = agent.subagent_id, child = tidy(agent.child_session_id), index = agent.task_index
+      if (agent.status !== 'interrupted' || !final(agent.resumed_status) || !child ||
+          child === owner.sessionId || child === owner.runtimeId || !Number.isSafeInteger(index) || index < 0 ||
+          !/^hcv-resume-\S+$/.test(tidy(agent.resumed_delegation_id)) || delegation === agent.resumed_delegation_id) continue
+      const sameTask = row => row.delegationId === delegation && row.taskIndex === index
+      const matches = rows.filter(sameTask)
+      if (matches.length !== 1 || claims.filter(other => other.agent.subagent_id === id ||
+          other.delegation === delegation && other.agent.task_index === index).length !== 1) continue
+      const [row] = matches
+      if (row.status !== 'interrupted' || row.subagentId && row.subagentId !== id ||
+          row.childSession && row.childSession !== child || rows.some(other => other !== row && other.subagentId === id)) continue
+      row.id = row.subagentId = id
+      row.childSession = child
+      row.lifecycleChild = true
+      row.resumedStatus = agent.resumed_status
+    }
+  }
+}
+
+// Keep the original interruption in activity rows. A live continuation has
+// already replaced its predecessor in the roster before this projection.
+function rosterAgent(row) {
+  return row.status === 'interrupted' && row.resumedStatus ? { ...row, status: row.resumedStatus } : row
+}
+
 function applyStoredReceipts(nodes, rowsByCard, markReceipt, historyForSurface) {
   // The async dispatch result only records "dispatched". Hermes writes the
   // actual outcome as a system result later, including the original goals.
@@ -1022,6 +1069,7 @@ export function registerSubagents(ctx, active, history) {
       indexInTurn.set(turn, index + 1)
       rowsByCard.set(card, readCard(card, index))
     }
+    bindSavedContinuations(rowsByCard, history, scope)
     // Match live statuses first. A receipt that contradicts a final live
     // outcome must not be joined to that card merely because goals match.
     for (const [card, entries] of rowsByCard) {
@@ -1211,6 +1259,8 @@ export function registerSubagents(ctx, active, history) {
         for (const [id, claim] of byWorker) {
           if (!claim) continue
           const { receipt, metadata } = claim
+          // A continuation annotates an existing tool row, never a second worker.
+          if (metadata.resumed_delegation_id || metadata.resumed_status) continue
           const child = tidy(metadata.child_session_id)
           if (child && (child === bucket.target.sessionId || child === bucket.target.runtimeId)) continue
           const previous = bucket.agents.get(id)
@@ -1233,7 +1283,7 @@ export function registerSubagents(ctx, active, history) {
         next.displayName = nameFor(registry, next, lang)
         bucket.agents.set(next.id, next)
       }
-      nextTiles.set(node, { scope, target: bucket.target, agents: [...bucket.agents.values()], lang, dark })
+      nextTiles.set(node, { scope, target: bucket.target, agents: [...bucket.agents.values()].map(rosterAgent), lang, dark })
     }
     tiles.set(nextTiles)
     for (const node of tileSnapshots.keys()) if (!tileRows.has(node)) tileSnapshots.delete(node)
@@ -1281,7 +1331,8 @@ export function registerSubagents(ctx, active, history) {
       childVisibility?.unobserve(target)
       identityTargets.delete(target)
     }
-    const signature = scope + activitySignature(agents, lang, dark)
+    const rosterAgents = agents.map(rosterAgent)
+    const signature = scope + activitySignature(rosterAgents, lang, dark)
     const prior = roster.get().agents
     if (signature !== rosterSignature || agents.some((agent, i) => {
       const old = prior[i]
@@ -1295,7 +1346,7 @@ export function registerSubagents(ctx, active, history) {
         agent.receiptButton !== old.receiptButton
     })) {
       rosterSignature = signature
-      roster.set({ scope, agents, lang, dark })
+      roster.set({ scope, agents: rosterAgents, lang, dark })
     }
   }
 

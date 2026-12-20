@@ -14,28 +14,43 @@
  
 --- a/agent/stream_delivery.py
 +++ b/agent/stream_delivery.py
-@@ -24,6 +24,20 @@
+@@ -24,6 +24,18 @@
      a history load; ``finish_text_response`` publishes the one row the user gets
      (``publish_held_final_row``). The key never reaches the wire: the model's context and its cached
      prefix are unchanged."""
 +    if getattr(agent, "_hcv_quiet_commentary", False) is True:
++        # Presentation flags only. The canonical row must also survive compaction,
++        # provider switches and fresh Codex threads that read content directly.
++        flags = {}
 +        if commentary_items(assistant_msg):
-+            # The native Responses items stay available for exact replay.
-+            assistant_msg["display_metadata"] = {
-+                **(assistant_msg.get("display_metadata") or {}), COMMENTARY_WITHHELD: True,
-+            }
-+        calls = assistant_msg.get("tool_calls") or []
-+        if calls:
-+            from agent.turn_tool_round import _LINE_IS_REPLY_TOOLS
-+
-+            if any(call["function"]["name"] not in _LINE_IS_REPLY_TOOLS for call in calls):
-+                # Retain the tool row, native reasoning and provider-specific replay blocks.
-+                assistant_msg["content"] = ""
-+                return assistant_msg
++            flags[COMMENTARY_WITHHELD] = True
++        if assistant_msg.get("tool_calls") and assistant_msg.get("content"):
++            # Even a housekeeping reply is persisted as a separate final
++            # when its empty follow-up makes it the accepted answer.
++            flags["hcv_interim_content"] = True
++        if flags:
++            assistant_msg["display_metadata"] = {**(assistant_msg.get("display_metadata") or {}), **flags}
      if (getattr(agent, "_hold_stream", False) is True and not assistant_msg.get("display_kind")
              and agent._interim_assistant_visible_text(assistant_msg)):
          assistant_msg["display_kind"] = "hidden"
-@@ -111,6 +125,11 @@
+@@ -60,10 +72,15 @@
+             return False
+ 
+     def _deliver_to_stream_callbacks(self, text: str) -> bool:
+-        """Send ``text`` to the display + TTS delta callbacks; True if at least one accepted it.
++        """True when a display/TTS callback accepted ``text`` or quiet mode buffered it.
+         Nothing leaves while a ``hold_stream`` plugin holds this turn's reply (``_hold_stream``)."""
+         if getattr(self, "_hold_stream", False):
+             return False
++        # Unphased prose can still be followed by tool calls. Keep the same
++        # sanitized buffer for recovery, redirects and stream observers but
++        # wait for the classified answer on the display channel.
++        if getattr(self, "_hcv_quiet_commentary", False) is True:
++            return callable(getattr(self, "stream_delta_callback", None)) or callable(getattr(self, "_stream_callback", None))
+         results = [self._call_quietly(cb, text) for cb in (self.stream_delta_callback, self._stream_callback)]
+         return any(results)
+ 
+@@ -111,6 +128,11 @@
          if ctx_scrubber is not None:
              deliver(ctx_scrubber.flush())
          self._current_streamed_assistant_text = ""
@@ -47,10 +62,12 @@
  
      @property
      def _current_streamed_assistant_text(self) -> str:
-@@ -131,6 +150,11 @@
+@@ -131,6 +153,13 @@
              if parts is None:
                  parts = self._streamed_assistant_text_parts = []
              parts.append(text)
++            if getattr(self, "_hcv_quiet_commentary", False) is True:
++                return  # buffered for recovery, not a first visible timestamp
 +            try:
 +                from agent.hcv_timeline import visible_text as _hcv_visible_text
 +                _hcv_visible_text(self, text)
@@ -59,38 +76,29 @@
  
      @staticmethod
      def _normalize_interim_visible_text(text: str) -> str:
-@@ -232,7 +256,7 @@
-         """Surface a real mid-turn assistant commentary message to the UI layer. Does NOT set
-         ``_response_was_previewed`` ("the final response was shown") — the CLI would then suppress a
-         different final summary."""
--        if not isinstance(assistant_msg, dict):
-+        if getattr(self, "_hcv_quiet_commentary", False) is True or not isinstance(assistant_msg, dict):
-             return
-         commentary_parts = self._extract_codex_interim_visible_parts(assistant_msg)
-         # Dedup within this message and against earlier deliveries, first occurrence wins.
-@@ -327,6 +351,9 @@
-         self._enqueue_stream_hook("on_stream_start")
- 
-     def _emit_stream_end(self, *, final_text: str, finished: bool, error: str | None) -> None:
+@@ -209,6 +238,8 @@
+     def _deliver_interim(self, visible: str, *, already_streamed: bool, record: list[str]) -> None:
+         """Hand ``visible`` to ``interim_assistant_callback`` and mark ``record`` delivered; swallows callback errors.
+         Commentary is model text ``transform_llm_output`` never sees, so a held turn drops it."""
 +        if getattr(self, "_hcv_quiet_commentary", False) is True:
-+            # This is the end of a physical request, which can still be an interim tool round.
-+            final_text = ""
-         self._enqueue_stream_hook("on_stream_end", final_text=final_text, finished=finished, error=error)
- 
-     def _fire_stream_delta(self, text: str) -> None:
-@@ -363,7 +390,8 @@
-         if not text:
++            return
+         cb = None if getattr(self, "_hold_stream", False) else getattr(self, "interim_assistant_callback", None)
+         if cb is None:
              return
-         delivered = self._deliver_to_stream_callbacks(text)
--        self._enqueue_stream_hook("on_stream_delta", delta=text, kind="text")
-+        if getattr(self, "_hcv_quiet_commentary", False) is not True:
-+            self._enqueue_stream_hook("on_stream_delta", delta=text, kind="text")
-         if delivered:
-             self._record_streamed_assistant_text(text)
- 
 --- a/agent/chat_completion_helpers.py
 +++ b/agent/chat_completion_helpers.py
-@@ -1720,6 +1720,11 @@
+@@ -1551,7 +1551,9 @@
+     # streaming is caught by the CLI post-response fallback.
+     if reasoning_text and agent.reasoning_callback and not agent.stream_delta_callback and not agent._stream_callback:
+         with contextlib.suppress(Exception):
+-            agent.reasoning_callback(reasoning_text)
++            from agent.history_commentary import hcv_display_reasoning
++            if visible := hcv_display_reasoning(agent, assistant_message, reasoning_text):
++                agent.reasoning_callback(visible)
+     return _sanitize_surrogates(reasoning_text) if reasoning_text else reasoning_text
+ 
+ 
+@@ -1720,6 +1722,11 @@
  
      if assistant_tool_calls:
          msg["tool_calls"] = [_assistant_tool_call_dict(agent, tc, i) for i, tc in enumerate(assistant_tool_calls)]
@@ -102,6 +110,18 @@
      return msg
  
  
+@@ -2827,7 +2834,10 @@
+         the delta callback for tag extraction (the CLI drops non-reasoning text
+         once the stream box is closed)."""
+         if self.agent.stream_delta_callback and not getattr(self.agent, "_hold_stream", False):
+-            self._quiet(lambda: (self.agent.stream_delta_callback(text), self.agent._record_streamed_assistant_text(text)))
++            if getattr(self.agent, "_hcv_quiet_commentary", False) is True:
++                self._quiet(lambda: self.agent._record_streamed_assistant_text(text))
++            else:
++                self._quiet(lambda: (self.agent.stream_delta_callback(text), self.agent._record_streamed_assistant_text(text)))
+ 
+     def _new_diag(self) -> dict:
+         diag = self.agent._stream_diag_init()
 --- a/agent/turn_final_response.py
 +++ b/agent/turn_final_response.py
 @@ -400,6 +400,11 @@
@@ -160,7 +180,22 @@
      return persisted_result, function_result, tool_message.get("_tool_output_risk")
 --- a/agent/turn_finalizer.py
 +++ b/agent/turn_finalizer.py
-@@ -730,6 +730,14 @@
+@@ -463,6 +463,14 @@
+         if msg.get("role") == "user":
+             return None  # turn boundary — don't cross into prior turns
+         if msg.get("role") == "assistant" and msg.get("reasoning"):
++            from agent.history_commentary import COMMENTARY_WITHHELD, commentary_items, _without_flattened_commentary
++            metadata = msg.get("display_metadata")
++            if (isinstance(metadata, dict) and metadata.get(COMMENTARY_WITHHELD)
++                    and isinstance(msg["reasoning"], str)):
++                visible = _without_flattened_commentary(msg["reasoning"], commentary_items(msg))
++                if not visible:
++                    continue
++                return visible
+             return msg["reasoning"]
+     return None
+ 
+@@ -730,6 +738,14 @@
              final_response, _, _ = apply_llm_output_transform(agent, final_response, turn_id=turn_id, logger=logger)
              _store_rewrite_on_tail(agent, messages, _raw, final_response)
          _close_transcript_tail(agent, messages, final_response, interrupted, _recovered_from_stream)
@@ -175,6 +210,20 @@
          if not interrupted and not failed and not vetoed:
              _micro_compact_after_turn(agent, messages, final_response, logger, effective_task_id)
          agent._persist_session(messages, conversation_history)
+@@ -783,6 +799,13 @@
+     # the conversation loop, so every delivery surface receives valid Unicode.
+     if isinstance(final_response, str):
+         final_response = _sanitize_surrogates(final_response)
++
++    # A reply beside a housekeeping tool can become the only final. The
++    # native fallback assumes clients previewed it unless a transform held
++    # streaming. Quiet display also withheld that preview, independently.
++    if getattr(agent, "_hcv_quiet_commentary", False) is True:
++        agent._response_was_previewed = False
++        agent._reused_response_text = None
+ 
+     result = {
+         "final_response": final_response,
 --- a/tools/file_tools.py
 +++ b/tools/file_tools.py
 @@ -935,7 +935,20 @@
@@ -353,3 +402,85 @@
      fields = {"type", "tool_call_id", "name", "args"} | ({"result", "is_error"} if kind == "tool.complete" else set())
      if (kind not in ("tool.start", "tool.complete") or set(frame) != fields
              or not isinstance(frame["tool_call_id"], str) or not isinstance(frame["name"], str)
+--- a/agent/history_commentary.py
++++ b/agent/history_commentary.py
+@@ -114,16 +114,33 @@
+     return remaining
+ 
+ 
++def hcv_display_reasoning(agent: Any, assistant_message: Any, text: str) -> str:
++    """Filter the copy sent to the reasoning display. Keep the provider response intact."""
++    if not text or getattr(agent, "_hcv_quiet_commentary", False) is not True:
++        return text
++    items = getattr(assistant_message, "codex_message_items", None)
++    return _without_flattened_commentary(text, commentary_items({"codex_message_items": items}))
++
++
+ def _project_one(message: dict, *, enabled: bool) -> dict:
+     if message.get("role") != "assistant" or message.get("display_kind") == "hidden":
+         return message
++    metadata = message.get("display_metadata")
++    metadata = metadata if isinstance(metadata, dict) else {}
++    if metadata.get("hcv_interim_content"):
++        # REST uses content and Desktop uses text. Keep other fields, including
++        # calls, native thinking and tool identities, on this display-only copy.
++        message = {**message, "display_content": ""}
++        for key in ("text", "content"):
++            if key in message:
++                message[key] = ""
+     raw = commentary_items(message)
+     if not raw:
+         return message
+     projected = dict(message)
+     # A disabled profile must not recover raw sidecar text on the frontend.
+     projected["display_commentary"] = []
+-    if enabled and not (message.get("display_metadata") or {}).get(COMMENTARY_WITHHELD):
++    if enabled and not metadata.get(COMMENTARY_WITHHELD):
+         projected["display_commentary"] = [
+             part for text in raw if (part := visible_commentary(text))
+         ]
+@@ -135,6 +152,12 @@
+     )
+     if isinstance(reasoning, str):
+         projected["display_reasoning"] = _without_flattened_commentary(reasoning, raw)
++
++    if metadata.get(COMMENTARY_WITHHELD):
++        # Older renderers also read the unprojected fallback fields on this copy.
++        for key in ("reasoning", "reasoning_content"):
++            if isinstance(projected.get(key), str):
++                projected[key] = _without_flattened_commentary(projected[key], raw)
+ 
+     # A nonempty canonical answer can also be filled by stream recovery after
+     # the provider sidecar was captured. Without a matching final item there
+@@ -157,7 +180,9 @@
+ def project_history_commentary(messages: list[dict], *, home: Any = None) -> list[dict]:
+     """Project a batch inside the owning profile's config and redaction scope."""
+     if not any(
+-        isinstance(message, dict) and message.get("codex_message_items")
++        isinstance(message, dict) and (message.get("codex_message_items") or (
++            isinstance(message.get("display_metadata"), dict)
++            and message["display_metadata"].get("hcv_interim_content")))
+         for message in messages
+     ):
+         return messages
+--- a/agent/turn_response_intake.py
++++ b/agent/turn_response_intake.py
+@@ -123,7 +123,8 @@
+     if callable(extractor) and assistant_message is not None:
+         extracted = extractor(assistant_message)
+         if isinstance(extracted, str) and extracted.strip():
+-            return extracted.strip()
++            from agent.history_commentary import hcv_display_reasoning
++            return hcv_display_reasoning(agent, assistant_message, extracted).strip()
+     if not content:
+         return ""
+     return "\n\n".join(
+@@ -140,6 +141,8 @@
+ 
+     if getattr(agent, '_delegate_depth', 0) > 0:
+         # Subagent lane: an activity preview for the parent, never a reasoning block.
++        if getattr(agent, "_hcv_quiet_commentary", False) is True and getattr(assistant_message, "tool_calls", None):
++            return
+         if first_line:
+             try:
+                 agent.tool_progress_callback("_thinking", first_line)

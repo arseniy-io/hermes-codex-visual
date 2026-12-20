@@ -2,13 +2,13 @@
 
 **A Codex-style theme for Hermes Desktop.** Get the compact project sidebar, rounded chat composer, and workspace summary of the Codex desktop interface inside your Hermes Agent workspace.
 
-[Install](#install) · [Download v0.15.147 ZIP](https://raw.githubusercontent.com/arseniy-io/hermes-codex-visual/main/downloads/hermes-codex-visual-v0.15.147.zip) · [Report a bug or request a feature](https://github.com/arseniy-io/hermes-codex-visual/issues/new/choose) · [Русский](README.ru.md)
+[Install](#install) · [Download v0.15.148 ZIP](https://raw.githubusercontent.com/arseniy-io/hermes-codex-visual/main/downloads/hermes-codex-visual-v0.15.148.zip) · [Report a bug or request a feature](https://github.com/arseniy-io/hermes-codex-visual/issues/new/choose) · [Русский](README.ru.md)
 
 ![Codex-style theme v0.15.89 in Hermes Desktop with a project sidebar, a reply containing a table, and the workspace summary](docs/images/workspace-dark.png)
 
 <sub>v0.15.89 on Hermes Desktop v0.23.1+2062. Public build with the Atlas demo project.</sub>
 
-Version 0.15.147 separates the model picker from reasoning and speed controls. The GPT menu shows the choices available to your account. You can hide a single chat tab from **View** and keep your place when the Git status appears. [Release notes](CHANGELOG.md#v015147)
+Version 0.15.148 adds **Sessions** and **Bots** to **View** and makes the chat status bar more compact. Your draft stays in place if you select a stopped local agent. [Release notes](CHANGELOG.md#v015148)
 
 ## What you can do
 
@@ -44,7 +44,7 @@ Use [Hermes Desktop](https://hermes-agent.nousresearch.com/docs/user-guide/deskt
 
 ### Install from a ZIP
 
-Download the ZIP. In **Capabilities → Plugins**, open the app plugins folder and extract the `hermes-codex-visual` folder there. The path should end in `desktop-plugins/hermes-codex-visual/plugin.js`. Click **Rescan**, enable the plugin, and choose **Codex** in Appearance. [Download v0.15.147 ZIP](https://raw.githubusercontent.com/arseniy-io/hermes-codex-visual/main/downloads/hermes-codex-visual-v0.15.147.zip) · [SHA-256 checksums](downloads/SHA256SUMS.txt)
+Download the ZIP. In **Capabilities → Plugins**, open the app plugins folder and extract the `hermes-codex-visual` folder there. The path should end in `desktop-plugins/hermes-codex-visual/plugin.js`. Click **Rescan**, enable the plugin, and choose **Codex** in Appearance. [Download v0.15.148 ZIP](https://raw.githubusercontent.com/arseniy-io/hermes-codex-visual/main/downloads/hermes-codex-visual-v0.15.148.zip) · [SHA-256 checksums](downloads/SHA256SUMS.txt)
 
 To use Activity, Usage and saved chat history features, install the agent files from the same ZIP. On update, replace both parts with files from the new ZIP, restart the gateway if it already loaded the agent part, and rescan the desktop plugins. The optional MCP labels test in older ZIP instructions requires the matching source checkout. [Agent installation, updates and MCP scripts](docs/development.md#usage-analytics-in-source-builds)
 

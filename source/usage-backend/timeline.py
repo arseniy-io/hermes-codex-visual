@@ -147,6 +147,12 @@ def _receipts(values):
             index = agent.get("task_index")
             if isinstance(index, int) and not isinstance(index, bool) and index >= 0:
                 selected["task_index"] = index
+            resumed_id = _string(agent.get("resumed_delegation_id"), 128)
+            resumed_status = agent.get("resumed_status")
+            if (selected.get("status") == "interrupted" and "task_index" in selected
+                    and resumed_status in ("completed", "failed", "interrupted")
+                    and resumed_id and re.fullmatch(r"hcv-resume-[a-f0-9]{32}-[a-f0-9]{16}", resumed_id)):
+                selected.update(resumed_delegation_id=resumed_id, resumed_status=resumed_status)
             if selected.get("subagent_id") and selected.get("child_session_id"):
                 agents.append(selected)
         # Replacing a batch with only its surviving agents can hide a failure.

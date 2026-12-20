@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { toggleSummary } from './view-menu.spec-helper.mjs'
 
 export async function verifyNewChatWelcome({ page, expect, screenshot, projectChat, projectFolder, reply, openThemeSettings, closeSettings, themeCard }) {
   const observe = process.env.HERMES_VISUAL_WELCOME_OBSERVE === '1'
@@ -19,10 +20,10 @@ export async function verifyNewChatWelcome({ page, expect, screenshot, projectCh
   })
   await expect(main.locator('[data-slot="aui_intro"] .wordmark')).toBeVisible()
   console.log('Summary in main new chat', JSON.stringify(await summaryState()))
-  const summaryToggle = page.locator('[data-hcv-context-toggle]:visible')
+  const summaryToggle = page.locator('[data-hcv-context-toggle]')
   if (!observe) {
     await expect(summaryToggle).toHaveCount(1, { timeout: 15000 })
-    if (await summaryToggle.getAttribute('aria-expanded') === 'true') await summaryToggle.click()
+    if (await summaryToggle.getAttribute('aria-expanded') === 'true') await toggleSummary(page)
     await expect(summaryToggle).toHaveAttribute('aria-label', 'Показать сводку')
   }
   const mainIntro = await main.locator('[data-slot="aui_intro"]').evaluate(el => el.outerHTML)
@@ -79,11 +80,11 @@ export async function verifyNewChatWelcome({ page, expect, screenshot, projectCh
   let primaryProjectTitle
   if (!observe && summaryOnly) {
     await expect(summaryToggle).toHaveCount(1, { timeout: 15000 })
-    if (await summaryToggle.getAttribute('aria-expanded') !== 'true') await summaryToggle.click()
+    if (await summaryToggle.getAttribute('aria-expanded') !== 'true') await toggleSummary(page)
     const heading = page.locator('[data-hcv-context-card]:visible :is(.hcv-context-changes .hcv-context-label, [data-hcv-summary-section="project"] [data-hcv-summary-heading])')
     await expect(heading).not.toHaveText('Проект', { timeout: 30000 })
     primaryProjectTitle = await heading.textContent()
-    await summaryToggle.click()
+    await toggleSummary(page)
   }
   const strip = page.locator('[data-zone-tabstrip="grp-main"]')
   await strip.locator('button:has(> .codicon-add)').click()
@@ -96,7 +97,7 @@ export async function verifyNewChatWelcome({ page, expect, screenshot, projectCh
   console.log('Summary in empty project tab', JSON.stringify(await summaryState()))
   if (!observe) {
     await expect(summaryToggle).toHaveCount(1, { timeout: 15000 })
-    if (await summaryToggle.getAttribute('aria-expanded') !== 'true') await summaryToggle.click()
+    if (await summaryToggle.getAttribute('aria-expanded') !== 'true') await toggleSummary(page)
     const summary = page.locator('[data-hcv-context-card]:visible')
     await expect(summary).toBeVisible()
     await expect(chat).toHaveAttribute('data-hcv-summary-focused', '')
@@ -105,7 +106,7 @@ export async function verifyNewChatWelcome({ page, expect, screenshot, projectCh
     await expect(summary.locator(':is(.hcv-context-changes .hcv-context-label, [data-hcv-summary-section="project"] [data-hcv-summary-heading])'))
       .not.toHaveText('Проект', { timeout: 30000 })
     await screenshot('empty-project-summary.png')
-    await summaryToggle.click()
+    await toggleSummary(page)
     await expect(summaryToggle).toHaveAttribute('aria-label', 'Показать сводку')
   }
   const editor = chat.locator('[data-slot="composer-rich-input"]')
@@ -204,7 +205,7 @@ export async function verifyNewChatWelcome({ page, expect, screenshot, projectCh
     await expect(summaryToggle).toHaveCount(1, { timeout: 15000 })
     await expect(chat).toHaveAttribute('data-hcv-summary-focused', '')
     if (await summaryToggle.getAttribute('aria-expanded') !== 'true') {
-      await page.getByRole('button', { name: 'Показать сводку', exact: true }).click()
+      await toggleSummary(page)
     }
     await expect(summaryToggle).toHaveAttribute('aria-expanded', 'true')
     const summaryId = await summaryToggle.getAttribute('aria-controls')
@@ -245,14 +246,14 @@ export async function verifyNewChatWelcome({ page, expect, screenshot, projectCh
       await expect(heading).toHaveText('hcv-second-workspace', { timeout: 30000 })
       await strip.locator('[role="tab"][data-tree-tab="workspace"]').click()
       await expect(summaryToggle).toHaveCount(1, { timeout: 15000 })
-      if (await summaryToggle.getAttribute('aria-expanded') !== 'true') await summaryToggle.click()
+      if (await summaryToggle.getAttribute('aria-expanded') !== 'true') await toggleSummary(page)
       await expect(heading).toHaveText(primaryProjectTitle, { timeout: 30000 })
       await tile.click()
       await expect(summaryToggle).toHaveCount(1, { timeout: 15000 })
-      if (await summaryToggle.getAttribute('aria-expanded') !== 'true') await summaryToggle.click()
+      if (await summaryToggle.getAttribute('aria-expanded') !== 'true') await toggleSummary(page)
       await expect(heading).toHaveText('hcv-second-workspace', { timeout: 30000 })
     }
-    await summaryToggle.click()
+    await toggleSummary(page)
     await expect(summaryToggle).toHaveAttribute('aria-expanded', 'false')
     await expect(sentSummary).toBeHidden()
   }

@@ -69,8 +69,26 @@ PICKER_BUNDLES = (
 )
 PICKER_UPGRADES = frozenset({"agent/codex_service_tiers.py", "gateway/session_config.py"})
 PICKER_HELPER = "agent/hcv_model_speed.py"
+# Mixed transition from 147. Two previously untouched native display modules
+# require verified preimages in addition to the installed release's pins.
+DIALOG_BUNDLES = (
+    PICKER_BUNDLES[1],
+    "d354f2a20c5f2c543bf7eccfb367e7735ef0b3f3dd8bbc5d1d37e80958a54aa7",
+)
+DIALOG_ADDITIONS = frozenset({"agent/history_commentary.py", "agent/turn_response_intake.py"})
+DIALOG_FAMILIES = {
+    "source/hermes-model-speed": COMMENTARY_FAMILIES["source/hermes-model-speed"],
+    "source/hermes-timeline": DIALOG_ADDITIONS | {
+        "agent/stream_delivery.py", "agent/chat_completion_helpers.py", "agent/turn_finalizer.py",
+    },
+}
+DIALOG_HELPERS = {
+    "tools/delegate_tree_resume.py": "source/hermes-turn-control/delegate_tree_resume.py",
+    "gateway/hcv_tree_owner.py": REVIEWED_HELPERS["gateway/hcv_tree_owner.py"],
+    "tui_gateway/hcv_stop_tree.py": REVIEWED_HELPERS["tui_gateway/hcv_stop_tree.py"],
+}
 LIVE_CORE_REPLACEMENTS = {MANAGED_WORKER, PICKER_HELPER}.union(
-    *COMMENTARY_FAMILIES.values(), REVIEWED_HELPERS, PICKER_UPGRADES)
+    *COMMENTARY_FAMILIES.values(), REVIEWED_HELPERS, PICKER_UPGRADES, *DIALOG_FAMILIES.values(), DIALOG_HELPERS)
 
 
 class LiveError(QueueError):
@@ -517,9 +535,60 @@ def _stage_picker_update(project, core, old_parts, new_parts, pins):
     return replacements
 
 
+def _stage_dialog_update(project, core, old_parts, new_parts, pins):
+    """Reconstruct only the reviewed transition, using the existing local patch reader."""
+    engine = workflow.plain(project / COMMENTARY_STAGER)
+    # The new reader also accepts older pinned installations. This transition
+    # has its own single-step patches, so use the reviewed local reader only.
+    if workflow.regular(engine) not in (old_parts[COMMENTARY_STAGER], new_parts[COMMENTARY_STAGER]):
+        raise LiveError("The dialog patch reader differs from the reviewed source")
+    stager = run_path(str(engine))
+    expected, replacements = dict(pins), {}
+    for prefix, targets in DIALOG_FAMILIES.items():
+        manifest = prefix + "/manifest.json"
+        before, after = (json.loads(parts[manifest])["files"] for parts in (old_parts, new_parts))
+        full = stager["patches"](new_parts[prefix + "/core.patch"].decode("utf-8").replace("\r\n", "\n"))
+        changed = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+        if changed != targets or full.keys() != after.keys():
+            raise LiveError(f"Unexpected dialog patch coverage: {prefix}")
+        for name in sorted(targets):
+            entry = after[name]
+            if name in DIALOG_ADDITIONS:
+                if name in before or name in pins or set(entry) != {"baseline", "candidate"}:
+                    raise LiveError(f"Unexpected dialog module preimage: {name}")
+                expected[name] = entry["baseline"]
+                hunks = full[name]
+            else:
+                upgrade = entry["upgrade"]
+                if (before[name]["baseline"] != entry["baseline"]
+                        or before[name]["candidate"] != upgrade["from"] or pins.get(name) != upgrade["from"]):
+                    raise LiveError(f"Incorrect dialog upgrade base: {name}")
+                patch = stager["patches"](upgrade["patch"])
+                if set(patch) != {name}:
+                    raise LiveError(f"Unexpected dialog upgrade target: {name}")
+                hunks = patch[name]
+            raw = workflow.regular(workflow.plain(core / name))
+            if not hunks or workflow.digest(raw) != expected[name]:
+                raise LiveError(f"The dialog runtime preimage changed: {name}")
+            updated = stager["apply"](raw, hunks, name)
+            if workflow.digest(updated) != entry["candidate"]:
+                raise LiveError(f"Incorrect dialog upgrade result: {name}")
+            replacements[name] = updated
+    for target, source in DIALOG_HELPERS.items():
+        current = workflow.regular(workflow.plain(core / target))
+        if current != old_parts[source] or workflow.digest(current) != pins.get(target):
+            raise LiveError(f"The continuation helper differs from the installed base: {target}")
+        replacements[target] = new_parts[source]
+    for name, data in replacements.items():
+        compile(data, name, "exec")
+    return expected, replacements
+
+
 def stage_core_updates(project, core, old_parts, new_parts, pins):
     bundles = tuple(workflow.inputs_hash({k: workflow.digest(v) for k, v in parts.items()})
                     for parts in (old_parts, new_parts))
+    if bundles == DIALOG_BUNDLES:
+        return _stage_dialog_update(project, core, old_parts, new_parts, pins)
     if bundles == PICKER_BUNDLES:
         return pins, _stage_picker_update(project, core, old_parts, new_parts, pins)
     if bundles in (HELPER_BUNDLES, STOP_HELPER_BUNDLES):

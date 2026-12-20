@@ -20,6 +20,52 @@ def continuation_prompt(node):
     return CONTINUE + "\n\nИсходная задача этого помощника:\n" + str(node['goal'])
 
 
+def route_fingerprint(agent, *, child_model=None):
+    """Compare the live transport without persisting URLs, arguments or credentials."""
+    from hermes_cli.route_identity import normalize_route_base_url
+    from tools.delegate_tool_config import _NOUS_PROVIDERS, _inherit_parent_endpoint
+    url, _ = _inherit_parent_endpoint(agent, getattr(agent, "base_url", None), None)
+    mode = getattr(agent, "api_mode", None)
+    if child_model and (getattr(agent, "provider", None) or "").strip().lower() in _NOUS_PROVIDERS:
+        # _resolve_child_runtime derives the inherited Nous wire per child model.
+        from hermes_cli.providers import nous_api_mode
+        mode = nous_api_mode(child_model)
+    route = [normalize_route_base_url(url), mode, getattr(agent, "acp_command", None),
+             getattr(agent, "acp_args", None) or []]
+    if getattr(agent, "provider", None) == "custom":
+        route.append(getattr(agent, "requested_provider", None))
+    return hashlib.sha256(json.dumps(route, default=str).encode()).hexdigest()
+
+
+def _resume_route(node, parent, home):
+    """Use native inheritance only while the parent still owns the child's route."""
+    from hermes_constants import hermes_home_key
+    from tools.delegate_tool import _credential_overrides, _resolve_delegation_credentials
+    from tools.delegate_tool_routes import _refuse_under_worker_snapshot, delegated_profile_scope
+
+    provider = node.get("provider")
+    previous = node.get("route_fingerprint")  # older checkpoints only recorded provider and model
+    parent_home = getattr(parent, "_hcv_execution_profile_home", None) or getattr(parent, "_delegate_profile_home", None)
+    if (provider == getattr(parent, "provider", None) and hermes_home_key(home) == hermes_home_key(parent_home)
+            and (previous is None or previous == route_fingerprint(parent, child_model=node.get("model")))):
+        return {}
+    if not provider or provider in {"auto", "custom"}:
+        raise ValueError("Stopped child has no unambiguous provider route")
+    # Resolve a fresh, complete bundle inside the original profile. Passing
+    # just the provider would pair the old model with the new parent's key.
+    try:
+        _refuse_under_worker_snapshot(home)
+        with delegated_profile_scope(home):
+            route = {"provider": provider, "model": node.get("model")}
+            credentials = _resolve_delegation_credentials(route, parent)
+            if credentials.get("provider") != provider or not credentials.get("api_key"):
+                raise ValueError()
+            return _credential_overrides(credentials, route)
+    except Exception:
+        # This message reaches the durable checkpoint. Resolver errors can contain secrets.
+        raise ValueError("Cannot restore the stopped child's provider in its original profile") from None
+
+
 def resume_children(root_agent, checkpoint, *, ui_session_id, owner_transport, owner_session_record):
     from tools.delegate_tool import _get_max_async_children, _get_max_concurrent_children, _load_config
     from tools.delegate_tool_results import _build_child_preserving_parent_tools
@@ -53,23 +99,25 @@ def resume_children(root_agent, checkpoint, *, ui_session_id, owner_transport, o
                 cwd = node.get("cwd")
                 if cwd and not Path(cwd).is_dir():
                     raise ValueError("Stopped child workspace no longer exists")
+                home = Path(node["profile_home"])
+                overrides = _resume_route(node, parent, home)
                 child = _build_child_preserving_parent_tools(
                     task_index=len(built), goal=node["goal"], context=node.get('context'), toolsets=None,
                     model=node.get("model"), max_iterations=_load_config().get("max_iterations", 90),
                     task_count=len(checkpoint["nodes"]), parent_agent=parent,
-                    profile_home=Path(node["profile_home"]), task_name=node.get("task_name"),
-                    resume_receipt=node,
+                    profile_home=home, task_name=node.get("task_name"),
+                    resume_receipt=node, **overrides,
                 )
-                if node.get("provider") and getattr(child, "provider", None) != node["provider"]:
-                    _close_child(child, "Changed provider while restoring stopped child")
+                built.append((node, parent, child))  # include this reservation in rollback on validation failure
+                if (node.get("provider") and getattr(child, "provider", None) != node["provider"]
+                        or node.get("model") and getattr(child, "model", None) != node["model"]
+                        or node.get("route_fingerprint") and route_fingerprint(child) != node["route_fingerprint"]):
                     raise ValueError("Child provider route changed; continuation refused")
                 if str(child.session_id) != node["stored_id"]:
-                    _close_child(child, "Mismatched restored child identity")
                     raise ValueError("Child continuation changed its durable identity")
                 parents.update({identity: child for identity in store_compression_ids(child._session_db, str(child.session_id))})
                 child._hcv_resume_prompt = continuation_prompt(node)
                 child._delegate_images = list(node.get('images') or [])
-                built.append((node, parent, child))
             if len(next_round) == len(unresolved):
                 raise ValueError("Incomplete/cyclic parent tree in checkpoint")
             unresolved = next_round

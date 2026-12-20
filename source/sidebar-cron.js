@@ -205,6 +205,7 @@ export function sidebarCronStyles(active) {
   ${section} button:is(:hover, :focus-visible) { color: var(--hcv-text); background: var(--hcv-hover); }
   ${section} button:focus-visible { outline: 2px solid var(--hcv-focus); outline-offset: -2px; }
   ${section} [data-hcv-cron-icon] { display: block; inline-size: 14px; block-size: 14px; flex: none; }
+  ${section} > header [data-hcv-cron-icon="right"] { translate: 0 1px; }
   ${section} [aria-expanded="true"] > [data-hcv-cron-icon] { rotate: 90deg; }
   ${section} [data-hcv-cron-manage] { inline-size: 26px; padding: 0; justify-content: center; }
   ${section} [data-hcv-cron-body] { display: grid; grid-template-rows: 0fr; opacity: 0; }
@@ -258,7 +259,7 @@ export function sidebarCronNativeStyles(active) {
   ${codexIconRules(`${heading} > .codicon-chevron-right, ${caret}`, 'right')}
   ${codexIconRules(`${trailing} .codicon-zap`, 'bolt')}
   ${codexIconRules(`${trailing} .codicon-watch`, 'schedule')}
-  ${heading} > .codicon-chevron-right { opacity: 1; }
+  ${heading} > .codicon-chevron-right { opacity: 1; translate: 0 1px; }
   ${heading} > .codicon-chevron-right, ${caret} { rotate: 0deg; transform: none; transition: none; }
   ${heading}[aria-expanded="true"] > .codicon-chevron-right,
   ${row} > button[aria-expanded="true"] > .codicon-chevron-right { opacity: 1; rotate: 90deg; }

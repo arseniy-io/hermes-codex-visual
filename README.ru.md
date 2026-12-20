@@ -2,13 +2,13 @@
 
 **Тема в стиле Codex для Hermes Desktop.** Компактная боковая панель проектов, скруглённое поле ввода и сводка чата работают прямо в Hermes Agent.
 
-[Установка](#установка) · [Скачать ZIP v0.15.147](https://raw.githubusercontent.com/arseniy-io/hermes-codex-visual/main/downloads/hermes-codex-visual-v0.15.147.zip) · [Сообщить об ошибке или предложить идею](https://github.com/arseniy-io/hermes-codex-visual/issues/new/choose) · [English](README.md)
+[Установка](#установка) · [Скачать ZIP v0.15.148](https://raw.githubusercontent.com/arseniy-io/hermes-codex-visual/main/downloads/hermes-codex-visual-v0.15.148.zip) · [Сообщить об ошибке или предложить идею](https://github.com/arseniy-io/hermes-codex-visual/issues/new/choose) · [English](README.md)
 
 ![Тема Codex v0.15.89 в Hermes Desktop. Слева проекты, в центре ответ с таблицей, справа сводка](docs/images/workspace-dark.png)
 
 <sub>v0.15.89 в Hermes Desktop v0.23.1+2062. Публичная сборка с демонстрационным проектом Atlas.</sub>
 
-В версии 0.15.147 модель, уровень рассуждений и скорость выбираются отдельно. В меню GPT видны доступные аккаунту варианты. Одну вкладку чата можно скрыть через меню «Вид». При появлении статуса Git текст остаётся на месте. [Что вошло в выпуск](CHANGELOG.md#v015147)
+В версии 0.15.148 через меню «Вид» можно открыть «Сеансы» и «Боты». Строка состояния чата стала компактнее. Если выбрать остановленного локального агента, черновик сохранится. [Что вошло в выпуск](CHANGELOG.md#v015148)
 
 ## Что можно делать
 
@@ -44,7 +44,7 @@
 
 ### Установка из ZIP
 
-Скачай ZIP. В «Возможности → Плагины» открой папку плагинов приложения и распакуй туда папку `hermes-codex-visual`. Путь должен заканчиваться на `desktop-plugins/hermes-codex-visual/plugin.js`. Нажми «Пересканировать», включи плагин и выбери **Codex** во «Внешнем виде». [Скачать ZIP v0.15.147](https://raw.githubusercontent.com/arseniy-io/hermes-codex-visual/main/downloads/hermes-codex-visual-v0.15.147.zip) · [Контрольные суммы SHA-256](downloads/SHA256SUMS.txt)
+Скачай ZIP. В «Возможности → Плагины» открой папку плагинов приложения и распакуй туда папку `hermes-codex-visual`. Путь должен заканчиваться на `desktop-plugins/hermes-codex-visual/plugin.js`. Нажми «Пересканировать», включи плагин и выбери **Codex** во «Внешнем виде». [Скачать ZIP v0.15.148](https://raw.githubusercontent.com/arseniy-io/hermes-codex-visual/main/downloads/hermes-codex-visual-v0.15.148.zip) · [Контрольные суммы SHA-256](downloads/SHA256SUMS.txt)
 
 Для «Активности», «Использования» и функций сохранённой истории установи файлы агентской части из того же ZIP. При обновлении замени обе части файлами из нового ZIP. Если шлюз уже загрузил агентскую часть, штатно перезапусти его. Затем пересканируй плагины интерфейса. Тест подписей MCP из старых инструкций ZIP доступен только в полном проекте той же версии. [Установка и обновление агентской части, скрипты MCP](docs/development.md#аналитика-использования-в-сборке-из-исходников)
 

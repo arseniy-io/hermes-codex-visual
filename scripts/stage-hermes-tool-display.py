@@ -86,6 +86,22 @@ def apply(raw, hunks, name, *, source_offset=0):
     return "".join(result).replace("\n", newline).encode("utf-8")
 
 
+def pinned_upgrade(hashes, actual, name):
+    """Each supported installed revision needs its own exact forward patch."""
+    earlier = hashes.get("upgrades", [])
+    if not isinstance(earlier, list):
+        raise RuntimeError("Invalid companion upgrades: " + name)
+    entries = ([hashes["upgrade"]] if "upgrade" in hashes else []) + earlier
+    by_hash = {}
+    for item in entries:
+        if (not isinstance(item, dict) or set(item) != {"from", "patch"}
+                or not isinstance(item["from"], str) or not re.fullmatch(r"[a-f0-9]{64}", item["from"])
+                or item["from"] in by_hash or not isinstance(item["patch"], str)):
+            raise RuntimeError("Invalid or duplicate companion upgrade: " + name)
+        by_hash[item["from"]] = item
+    return by_hash.get(actual)
+
+
 def candidates(core=CORE, *, helper_baselines=()):
     manifest = json.loads((ASSETS / "manifest.json").read_text(encoding="utf-8"))
     if manifest.get("version") != 1:
@@ -105,7 +121,7 @@ def candidates(core=CORE, *, helper_baselines=()):
             candidate = raw
         elif actual == hashes["baseline"]:
             candidate = apply(raw, transformations[name], name)
-        elif isinstance(upgrade := hashes.get("upgrade"), dict) and actual == upgrade.get("from"):
+        elif (upgrade := pinned_upgrade(hashes, actual, name)) is not None:
             transition = patches(upgrade["patch"])
             if set(transition) != {name}:
                 raise RuntimeError("Invalid pinned upgrade: " + name)

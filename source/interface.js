@@ -245,7 +245,8 @@ export function registerInterface(ctx, active) {
   const capabilities = `${active}[data-hcv-screen="capabilities"] ${pageShell}`
   // Tables and review cards borrow the overlay marker to keep composer focus
   // away. Page padding would move their buttons between pointerdown and click.
-  const shown = `${active} ${overlays}:not(:where([data-hcv-table-scroll], [data-hcv-proposal-part="card"]))`
+  // Activity is a dialog with its own backdrop. Its overlay marker is for keyboard routing.
+  const shown = `${active} ${overlays}:not(:where([data-hcv-table-scroll], [data-hcv-proposal-part="card"], [data-hcv-activity]))`
   const sessions = `${active}[data-hcv-screen="command-center"] ${overlays} main`
   const pageSearch = 'div:has(> svg.tabler-icon-search + input[placeholder])'
   const capabilitySearch = `${capabilities} div:has(> svg.tabler-icon-search):has(> input[placeholder])`

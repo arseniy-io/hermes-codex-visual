@@ -15,6 +15,7 @@ import importlib.util
 import ipaddress
 import os
 from pathlib import Path
+import runpy
 import shutil
 import sys
 from tempfile import TemporaryDirectory
@@ -26,6 +27,11 @@ PLUGIN = "hermes-codex-visual"
 PREFERENCE = f"plugin.{PLUGIN}.commentary"
 REQUIRED_PATCHES = (
     "agent.conversation_loop",
+    "agent.history_commentary",
+    "agent.chat_completion_helpers",
+    "agent.turn_context",
+    "agent.turn_response_intake",
+    "agent.turn_finalizer",
     "agent.turn_tool_round",
     "agent.turn_truncation",
     "agent.stream_delivery",
@@ -44,6 +50,7 @@ SIGNATURE = "signed-kimi-fixture-v1"
 ENCRYPTED = "responses-reasoning-fixture-v1"
 FILE_CONTENT = "HCV_ACCEPTANCE_FILE_CONTENT_7F43"
 DISPLAY_FIELDS = ("text", "display_content", "display_commentary", "display_reasoning")
+WIRE_ROUTES = ("chat-completions", "antigravity", "kimi-messages", "kimi-messages-unsigned", "gpt-responses", "bedrock-converse")
 
 
 class RuntimeOverlay(importlib.abc.MetaPathFinder):
@@ -133,14 +140,14 @@ def preference(enabled=None):
 
 @contextmanager
 def observed_agent(home, db, session, *, base_url, provider, api_mode, model,
-                   api_key="sk-hcv-fixture", interim=True, agent_provider=None, nonstream=False):
+                   api_key="sk-hcv-fixture", interim=True, agent_provider=None, nonstream=False, toolset="file"):
     from run_agent import AIAgent
 
     live = {"text": [], "interim": [], "thinking": []}
     agent = AIAgent(
         base_url=base_url, api_key=api_key, provider=provider, api_mode=api_mode, model=model,
         quiet_mode=True, skip_context_files=True, skip_memory=True, skip_background_review=True,
-        enabled_toolsets=["file"], session_id=session, session_db=db, cwd=str(home),
+        enabled_toolsets=[toolset], session_id=session, session_db=db, cwd=str(home),
     )
     if agent_provider:
         # The provider uses external-process routing. A loopback HTTP client serves
@@ -174,6 +181,7 @@ def check_live(result, live, enabled, *, final=FINAL, thinking=False, interim=Tr
         assert (COMMENT in live_text(live, "text", "interim")) is enabled, live
     if not enabled:
         assert COMMENT not in live_text(live, "text", "interim", "thinking"), live
+        assert not result.get("response_previewed") and not result.get("response_reused")
     if thinking:
         assert THOUGHT in live_text(live, "thinking"), live
 
@@ -187,13 +195,27 @@ def rows_after_reopen(db, session, home, enabled, *, tool=True, final=FINAL):
     display = display_projection(display_history, home, image_urls=False)
     rendered = [row.get(key) for row in display if row.get("role") == "assistant" for key in DISPLAY_FIELDS]
     assert (COMMENT in str(rendered)) is enabled, rendered
+    fallback = [row.get(key) for row in display if row.get("role") == "assistant"
+                for key in ("content", "reasoning", "reasoning_content", "reasoning_details")]
+    if not enabled:
+        assert COMMENT not in str(fallback), fallback
     if final is not None:
         assert [row["content"] for row in rows if row["role"] == "assistant"][-1] == final, rows
         assert final in rendered, rendered
-    if not enabled:
-        normal = [row.get(key) for row in rows if row.get("role") == "assistant"
-                  for key in ("content", "reasoning", "reasoning_content")]
-        assert COMMENT not in str(normal), normal
+    # The switch controls presentation only. Both stored rows and replay history
+    # keep the model text, including an App Server preamble on an interrupted turn.
+    for source in (rows, history):
+        notes = [row for row in source if row.get("role") == "assistant" and
+                 any(COMMENT in (row.get(key) or "") for key in ("content", "reasoning"))]
+        assert len(notes) == 1, f"{session}: expected one persisted comment, found {len(notes)}"
+        note = notes[0]
+        if session.startswith("app-server-"):
+            assert (note.get("display_kind") == "hidden") is (not enabled), note
+        if session.startswith("gpt-responses-"):
+            assert COMMENT in note["reasoning"] and COMMENT in note["reasoning_content"], note
+            assert COMMENT in str(note["codex_message_items"]), note
+    if THOUGHT in str(history):
+        assert THOUGHT in str(rendered + fallback), rendered
     call_id = None
     if tool:
         calls = [call for row in rows for call in row.get("tool_calls") or []]
@@ -209,20 +231,27 @@ def first_assistant_blocks(messages):
     return next(row["content"] for row in messages if row.get("role") == "assistant")
 
 
-def check_chat_wire(body, call_id, enabled):
+def check_chat_wire(body, call_id):
     messages = body["messages"]
     owner = next(row for row in messages if any(call["id"] == call_id for call in row.get("tool_calls") or []))
     reply = next(row for row in messages if row.get("tool_call_id") == call_id)
-    assert (COMMENT in str(owner.get("content"))) is enabled, owner
+    assert COMMENT in str(owner.get("content")), owner
     assert FILE_CONTENT in reply["content"], reply
 
 
-def check_kimi_wire(body, call_id):
+def check_kimi_wire(body, call_id, *, signed=True):
     messages = body["messages"]
     owner = first_assistant_blocks(messages)
     tool_call = next(block for block in owner if block.get("type") == "tool_use")
     assert tool_call["id"] == call_id, owner
-    assert {"type": "thinking", "thinking": THOUGHT, "signature": SIGNATURE} in owner, owner
+    assert {"type": "text", "text": COMMENT} in owner, owner
+    if signed:
+        assert {"type": "thinking", "thinking": THOUGHT, "signature": SIGNATURE} in owner, owner
+    else:
+        # Kimi's Messages-compatible API uses an unsigned empty thinking block
+        # for replay when the provider did not return signed reasoning.
+        assert set(owner[0]) == {"type", "thinking"} and owner[0]["type"] == "thinking", owner
+        assert not owner[0]["thinking"].strip(), owner
     tool_results = [block for row in messages if isinstance(row.get("content"), list)
                     for block in row["content"] if block.get("type") == "tool_result"]
     assert len(tool_results) == 1 and tool_results[0]["tool_use_id"] == call_id, tool_results
@@ -232,6 +261,8 @@ def check_kimi_wire(body, call_id):
 def check_responses_wire(body, call_id):
     items = body["input"]
     assert any(item.get("type") == "reasoning" and item.get("encrypted_content") == ENCRYPTED for item in items), items
+    assert any(item.get("type") == "message" and item.get("phase") == "commentary"
+               and COMMENT in str(item.get("content")) for item in items), items
     assert any(item.get("type") == "function_call" and item.get("call_id") == call_id for item in items), items
     result = next(item for item in items if item.get("type") == "function_call_output" and item.get("call_id") == call_id)
     assert FILE_CONTENT in str(result["output"]), result
@@ -256,6 +287,7 @@ def check_responses_schema(body):
 def check_bedrock_wire(record, call_id, *, signed_thought=None):
     messages = record["body"]["messages"]
     owner = first_assistant_blocks(messages)
+    assert {"text": COMMENT} in owner, owner
     assert any(block.get("toolUse", {}).get("toolUseId") == call_id for block in owner), owner
     replies = [block["toolResult"] for row in messages for block in row["content"] if "toolResult" in block]
     assert len(replies) == 1 and replies[0]["toolUseId"] == call_id, replies
@@ -275,11 +307,12 @@ def chat_server(file_args, *, repeat_tool=False):
     return FakeLLMServer(script)
 
 
-def kimi_server(file_args):
+def kimi_server(file_args, *, signed=True):
     from tests.fakes.providers.anthropic_messages import AnthropicMessagesServer, Reply, Text, Thinking, ToolUse
 
     return AnthropicMessagesServer([
-        Reply([Thinking(THOUGHT, SIGNATURE), Text(COMMENT), ToolUse("read_file", file_args, "toolu_fixture_read")]),
+        Reply([*([Thinking(THOUGHT, SIGNATURE)] if signed else []), Text(COMMENT),
+               ToolUse("read_file", file_args, "toolu_fixture_read")]),
         Reply([Thinking("Synthetic reasoning for the final answer.", f"{SIGNATURE}-final"), Text(FINAL)]),
         Reply([Text(FOLLOWUP_FINAL)]),
     ])
@@ -291,8 +324,8 @@ def bedrock_server(file_args):
     from tests.fakes.providers.bedrock_converse import FakeBedrock, Reasoning, Text, ToolUse, Turn, seq
 
     main_script = seq(
-        Turn([Reasoning(THOUGHT), Text(COMMENT), ToolUse("read_file", file_args)]),
-        Turn([Reasoning("Synthetic Bedrock reasoning for the final answer."), Text(FINAL)]),
+        Turn([Reasoning(THOUGHT, "YmVkcm9jay0x"), Text(COMMENT), ToolUse("read_file", file_args, "tooluse_fixture")]),
+        Turn([Reasoning("Synthetic Bedrock reasoning for the final answer.", "YmVkcm9jay0y"), Text(FINAL)]),
         Turn([Text(FOLLOWUP_FINAL)]),
     )
     def respond(record):
@@ -315,6 +348,20 @@ def responses_server(file_args):
     from openai.types.responses import ResponseReasoningSummaryTextDeltaEvent
     from tests.fakes.providers import openai_responses as fake
 
+    from itertools import count
+
+    # Keep the fake provider's generated IDs identical in both runs. Compare
+    # actual captured request items below without rewriting any ID on replay.
+    ids = count()
+    build = fake._built_item
+
+    def fixed_ids(item, index):
+        built = build(item, index)
+        updates = {"id": f"{built.id.split('_')[0]}_fixture_{next(ids)}"}
+        if built.type == "function_call":
+            updates["call_id"] = "call_fixture_read"
+        return built.model_copy(update=updates)
+
     item_events = fake._item_events
 
     def with_reasoning_delta(item, index, sequence):
@@ -330,7 +377,7 @@ def responses_server(file_args):
             events.append(finished.model_copy(update={"sequence_number": sequence()}))
         return events
 
-    with patch.object(fake, "_item_events", with_reasoning_delta), fake.FakeResponsesServer([
+    with patch.object(fake, "_built_item", fixed_ids), patch.object(fake, "_item_events", with_reasoning_delta), fake.FakeResponsesServer([
         fake.Turn([fake.Reasoning(ENCRYPTED, THOUGHT), fake.Message(COMMENT, phase="commentary"),
                    fake.FunctionCall("read_file", file_args)]),
         fake.Turn([fake.Message(FINAL, phase="final_answer")]),
@@ -339,21 +386,108 @@ def responses_server(file_args):
         yield server
 
 
+def check_context(items, *, followup):
+    for text in (ASK, COMMENT, FILE_CONTENT, FINAL, FOLLOWUP):
+        expected = 1 if followup or text not in (FINAL, FOLLOWUP) else 0
+        assert str(items).count(text) == expected, (text, items)
+
+
+def model_inputs(bodies):
+    # Session IDs and dates can differ in the system prompt. Compare all
+    # conversational items, including complete arguments and tool results.
+    inputs = [[row for row in body.get("input", body.get("messages")) if row.get("role") != "system"]
+              for body in bodies]
+    check_context(inputs[1], followup=False)
+    check_context(inputs[2], followup=True)
+    return inputs
+
+
+def check_provider_switch(history, call_id, route):
+    """Translate a real reopened conversation, without opening a second model connection."""
+    if route not in ("gpt-responses", "kimi-messages", "chat-completions"):
+        return None
+    from agent.reasoning_params import ReasoningParamsMixin
+    from agent.transports.chat_completions import ChatCompletionsTransport
+    from agent.turn_context import build_api_messages
+    from providers import get_provider_profile
+
+    class ReplayAgent(ReasoningParamsMixin):
+        api_mode = "chat_completions"
+        ephemeral_system_prompt = ""
+        _current_turn_timestamp = None
+        _session_db = None
+        session_id = "fixture-switch"
+
+    agent = ReplayAgent()
+    prefix = deepcopy(history)
+    if route == "gpt-responses":
+        agent.provider, agent.model, agent.base_url = "kimi-coding", "k3", "https://api.kimi.com/coding/v1"
+    else:
+        agent.provider, agent.model = "gemini", "gemini-3.1-pro"
+        agent.base_url = "https://generativelanguage.googleapis.com/v1beta"
+        if route == "chat-completions":
+            # Also exercise a signature-bearing Gemini call on a copy.
+            call = next(call for row in prefix for call in row.get("tool_calls", []) if call["id"] == call_id)
+            call["extra_content"] = {"google": {"thought_signature": "fixture-signature"}}
+    agent._provider_profile = get_provider_profile(agent.provider)
+    assert agent._provider_profile is not None, agent.provider
+    prefix.append({"role": "user", "content": FOLLOWUP})
+    messages, _ = build_api_messages(
+        agent, prefix, current_turn_user_idx=len(history), ext_prefetch_cache=None,
+        plugin_user_context=None, moa_config=None, active_system_prompt="Stable fixture prompt.",
+    )
+    kwargs = ChatCompletionsTransport().build_kwargs(
+        agent.model, messages, provider_name=agent.provider, provider=agent.provider,
+        provider_profile=agent._provider_profile, base_url=agent.base_url,
+        reasoning_config={"enabled": True, "effort": "high"}, session_id=agent.session_id,
+    )
+    rows = kwargs["messages"]
+    check_context(rows, followup=True)
+    owner = next(row for row in rows if row.get("tool_calls"))
+    assert owner["tool_calls"][0]["id"] == call_id
+    assert any(row.get("tool_call_id") == call_id and FILE_CONTENT in row["content"] for row in rows)
+    if agent.provider == "kimi-coding":
+        assert THOUGHT in owner["reasoning_content"] and COMMENT in owner["reasoning_content"], owner
+        return rows
+
+    from agent.gemini_native_adapter import build_gemini_request
+    import run_agent
+
+    adapter = Path(run_agent.__file__).parent / "plugins/model-providers/gemini/interactions.py"
+    steps, _ = runpy.run_path(str(adapter))["build_input_steps"](rows)
+    contents = build_gemini_request(messages=rows, model=agent.model)["contents"]
+    for items in (steps, contents):
+        check_context(items, followup=True)
+    step_call = next(step for step in steps if step["type"] == "function_call")
+    step_result = next(step for step in steps if step["type"] == "function_result")
+    assert step_call["id"] == step_result["call_id"] == call_id
+    call = next(part for row in contents for part in row["parts"] if "functionCall" in part)
+    result = next(part["functionResponse"] for row in contents for part in row["parts"] if "functionResponse" in part)
+    assert call["functionCall"]["id"] == result["id"] == call_id
+    assert result["response"] == step_result["result"] and FILE_CONTENT in str(result["response"])
+    if route == "chat-completions":
+        assert call["thoughtSignature"] == "fixture-signature"
+        assert any(step.get("signature") == "fixture-signature" for step in steps)
+    return rows, steps, contents
+
+
 def exercise_wire_route(home, fixture, route, enabled, *, interim=True, nonstream=False):
     from hermes_state import SessionDB
 
     file_args = {"path": str(fixture)}
     options = dict(provider="custom", api_mode="chat_completions", model="commentary-fixture",
                    interim=interim, nonstream=nonstream)
+    is_kimi = route in {"kimi-messages", "kimi-messages-unsigned"}
     if route == "antigravity":
         options["agent_provider"] = "antigravity-oauth"
-    elif route == "kimi-messages":
+    elif is_kimi:
         options.update(provider="kimi-coding", api_mode="anthropic_messages", model="kimi-k2-thinking", api_key="sk-kimi-hcv-fixture")
     elif route == "gpt-responses":
         options.update(api_mode="codex_responses", model="gpt-5.5")
     elif route == "bedrock-converse":
         options.update(provider="bedrock", api_mode="bedrock_converse", model="deepseek.v3-v1:0", api_key="aws-sdk")
     factory = {"chat-completions": chat_server, "antigravity": chat_server, "kimi-messages": kimi_server,
+               "kimi-messages-unsigned": lambda args: kimi_server(args, signed=False),
                "gpt-responses": responses_server, "bedrock-converse": bedrock_server}[route]
     session = f"{route}-{int(enabled)}-{int(interim)}-{int(nonstream)}"
     db_path = home / f"{session}.db"
@@ -377,6 +511,7 @@ def exercise_wire_route(home, fixture, route, enabled, *, interim=True, nonstrea
         db = SessionDB(db_path=db_path)
         try:
             history, call_id = rows_after_reopen(db, session, home, enabled)
+            switched = check_provider_switch(history, call_id, route)
             followup, _ = run_turn(home, db, session, history=history, **options)
             assert followup["final_response"] == FOLLOWUP_FINAL, followup.get("error")
         finally:
@@ -393,20 +528,30 @@ def exercise_wire_route(home, fixture, route, enabled, *, interim=True, nonstrea
             # yet. This path verifies tool pairing on resume, as on the baseline.
             check_bedrock_wire(requests[2], call_id)
             print(f"pass {route} commentary={enabled} live/reopen/replay and in-turn signature", flush=True)
-            return
+            return model_inputs([request["body"] for request in requests])
 
         requests = server.main_requests()
         assert len(requests) == 3, (route, len(requests))
-        if route == "kimi-messages":
-            bodies = [request["body"] for request in requests]
+        bodies = [request["body"] for request in requests] if is_kimi else requests
+        if is_kimi:
             assert all(body.get("stream") is True for body in bodies)
             assert all(request["model"] == options["model"] for request in bodies), bodies
             assert all(request["path"].endswith("/v1/messages") for request in requests)
             for body in bodies[1:]:
-                check_kimi_wire(body, call_id)
+                check_kimi_wire(body, call_id, signed=route == "kimi-messages")
             errors = server.schema_errors()
-            assert not errors, [(i, [error for error in problems if error.startswith("$.messages")])
-                                for i, problems in errors]
+            # Validate an oracle-only copy with the single Kimi extension mapped
+            # to Anthropic's schema. The captured request and agent are unchanged.
+            if route == "kimi-messages-unsigned":
+                from tests.fakes.providers.anthropic_messages import validate_request
+                errors = []
+                for i, request in enumerate(requests):
+                    oracle = deepcopy(request["body"])
+                    if i:
+                        first_assistant_blocks(oracle["messages"])[0]["signature"] = SIGNATURE
+                    if problems := validate_request(oracle, beta=bool(request["headers"].get("anthropic-beta"))):
+                        errors.append((i, problems))
+            assert not errors, errors
         elif route == "gpt-responses":
             assert all(request.get("stream") is True for request in requests)
             for body in requests:
@@ -417,10 +562,11 @@ def exercise_wire_route(home, fixture, route, enabled, *, interim=True, nonstrea
             for body in requests:
                 assert bool(body.get("stream")) is (route != "antigravity"), (route, body.get("stream"))
             for body in requests[1:]:
-                check_chat_wire(body, call_id, enabled)
+                check_chat_wire(body, call_id)
     if nonstream:
         route += "-nonstreaming-loop"
     print(f"pass {route} commentary={enabled} interim_callback={interim} live/reopen/replay", flush=True)
+    return model_inputs(bodies), switched
 
 
 def app_server_client(home, terminal_status):
@@ -502,10 +648,78 @@ def exercise_reenabled(home, fixture):
                 observed.clear()
             second = agent.run_conversation(FOLLOWUP, conversation_history=first["messages"])
             check_live(second, live, True, final=FOLLOWUP_FINAL)
+            requests = server.main_requests()
+            assert len(requests) == 4, len(requests)
+            first_id = next(row["tool_calls"][0]["id"] for row in requests[1]["messages"] if row.get("tool_calls"))
+            check_chat_wire(requests[2], first_id)
+            check_chat_wire(requests[3], first_id)
+            assert str(requests[3]["messages"]).count(COMMENT) == 2
     print("pass switched on again for the same agent on its next turn", flush=True)
 
 
-def run_suite(home, fixture):
+def exercise_tool_reply_fallback(enabled):
+    from types import SimpleNamespace
+    from agent.turn_empty_response import recover_empty_response
+    from agent.turn_tool_round import stage_tool_call_message
+    from tests.agent.test_setup_beat_card_round import _agent, _call
+
+    for tool, can_finish in (("memory", True), ("setup_beat", True), ("read_file", False)):
+        agent = _agent()
+        agent._hcv_quiet_commentary = not enabled
+        agent._hold_stream = False
+        messages = [{"role": "user", "content": ASK}]
+        staged, _ = stage_tool_call_message(
+            agent, assistant_message=SimpleNamespace(content=FINAL, tool_calls=[_call(tool)], reasoning=None),
+            finish_reason="tool_calls", messages=messages,
+        )
+        messages.extend([staged, {"role": "tool", "tool_call_id": f"call_{tool}", "content": "{}"}])
+        verdict = recover_empty_response(
+            agent, SimpleNamespace(content="", tool_calls=None, reasoning=None), None, "stop", final_response="",
+            messages=messages, api_messages=[], conversation_history=[], active_system_prompt="", api_call_count=2,
+            turn_exit_reason=None, preflight_compression_blocked=False,
+        )
+        assert (verdict.final_response == FINAL) is can_finish, (tool, verdict)
+        if can_finish:
+            assert verdict.action == "break" and verdict.turn_exit_reason == "fallback_prior_turn_content", verdict
+
+    agent = _agent()
+    agent._hcv_quiet_commentary = not enabled
+    agent._hold_stream = False
+    staged, _ = stage_tool_call_message(
+        agent, assistant_message=SimpleNamespace(content="[memory]", tool_calls=[_call("read_file")], reasoning=None),
+        finish_reason="tool_calls", messages=[],
+    )
+    assert not staged.get("api_content") and not staged.get("content") and staged["tool_calls"], staged
+    print(f"pass housekeeping/setup reply and bare tool marker commentary={enabled}", flush=True)
+
+
+def exercise_recovered_reply(home, enabled):
+    """A housekeeping tool can carry the only final answer before an empty or silent follow-up."""
+    from gateway.session_controls import display_projection
+    from hermes_state import SessionDB
+    from tests.fakes.fake_llm_provider import FakeLLMServer, Text, ToolCall
+
+    for ending in ("", "NO_REPLY"):
+        session = f"recovered-{int(enabled)}-{ending or 'empty'}"
+        script = [ToolCall("todo_list", {}, text=FINAL), Text(ending)]
+        with FakeLLMServer(script) as server, SessionDB(db_path=home / f"{session}.db") as db:
+            with observed_agent(home, db, session, base_url=server.base_url, provider="custom",
+                                api_mode="chat_completions", model="commentary-fixture", toolset="todo") as (agent, live):
+                agent._silence_marker_needs_reply = True
+                result = agent.run_conversation(ASK)
+                assert result["completed"] and result["final_response"] == FINAL, (ending, result.get("error"))
+                if not enabled:
+                    assert FINAL not in live_text(live, "text", "interim", "thinking"), live
+                    assert not result["response_previewed"] and not result["response_reused"]
+                display = display_projection(db.get_messages_as_conversation(session), home, image_urls=False)
+                answers = [row.get("text") for row in display if row.get("role") == "assistant"]
+                assert FINAL in answers, answers
+                if not enabled:
+                    assert answers.count(FINAL) == 1, answers
+    print(f"pass recovered final after empty response and silence marker commentary={enabled}", flush=True)
+
+
+def run_suite(home, fixture, routes):
     from agent.transports import registered_api_modes
     from hermes_cli.runtime_provider import _detect_api_mode_for_url
     from providers import get_provider_profile, register_provider
@@ -521,23 +735,37 @@ def run_suite(home, fixture):
     assert get_provider_profile("antigravity-oauth").supports_streaming is None
 
     assert preference() is True, "Existing profiles must default to enabled"
+    reference = {}
     for enabled in (True, False):
         if not enabled:
             assert preference(False) is False
         assert preference() is enabled
-        for route in ("chat-completions", "antigravity", "kimi-messages", "gpt-responses", "bedrock-converse"):
-            exercise_wire_route(home, fixture, route, enabled)
-        exercise_app_server(home, enabled)
-    # An ACP-style consumer has reasoning but no interim handler. Responses
-    # must never fall back to emitting commentary as reasoning while disabled.
-    exercise_wire_route(home, fixture, "gpt-responses", False, interim=False)
-    exercise_wire_route(home, fixture, "gpt-responses", False, interim=False, nonstream=True)
-    exercise_app_server(home, False, terminal_status="interrupted")
-    exercise_app_server(home, False, terminal_status="abort-marker")
-    old_session = "chat-completions-1-1-0"
-    with SessionDB(db_path=home / f"{old_session}.db") as db:
-        rows_after_reopen(db, old_session, home, True, final=FOLLOWUP_FINAL)
-    exercise_reenabled(home, fixture)
+        exercise_tool_reply_fallback(enabled)
+        if "chat-completions" in routes:
+            exercise_recovered_reply(home, enabled)
+        for route in routes:
+            replay = exercise_wire_route(home, fixture, route, enabled)
+            if enabled:
+                reference[route] = replay
+            else:
+                assert reference[route] == replay, f"{route}: model input changed when commentary was disabled"
+                print(f"pass {route} matching model inputs for tool replay and next turn", flush=True)
+        if "gpt-responses" in routes:
+            exercise_app_server(home, enabled)
+    if "gpt-responses" in routes:
+        # An ACP-style consumer has reasoning but no interim handler. Responses
+        # must never fall back to emitting commentary as reasoning while disabled.
+        exercise_wire_route(home, fixture, "gpt-responses", False, interim=False)
+        exercise_wire_route(home, fixture, "gpt-responses", False, interim=False, nonstream=True)
+        exercise_app_server(home, False, terminal_status="interrupted")
+        exercise_app_server(home, False, terminal_status="abort-marker")
+    if "chat-completions" in routes:
+        old_session = "chat-completions-1-1-0"
+        with SessionDB(db_path=home / f"{old_session}.db") as db:
+            rows_after_reopen(db, old_session, home, True, final=FOLLOWUP_FINAL)
+        exercise_reenabled(home, fixture)
+    else:
+        assert preference(True) is True and preference() is True
     print("pass default-on, switch-off, and switch-on again", flush=True)
 
 
@@ -546,6 +774,7 @@ def main():
     for name in ("runtime", "backend", "overlay", "scratch"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     parser.add_argument("--deps", type=Path, help="isolated directory containing optional pinned test packages")
+    parser.add_argument("--route", action="append", choices=WIRE_ROUTES, help="exercise only the named provider path(s)")
     args = parser.parse_args()
     runtime, backend, overlay_path, scratch = (getattr(args, name).resolve(strict=True)
                                                for name in ("runtime", "backend", "overlay", "scratch"))
@@ -588,7 +817,7 @@ def main():
         for name in REQUIRED_PATCHES:
             loaded = importlib.import_module(name)
             assert Path(loaded.__file__).resolve() == overlay.path(name), (name, loaded.__file__)
-        run_suite(home, fixture)
+        run_suite(home, fixture, args.route or WIRE_ROUTES)
     finally:
         sys.stdout = output
         sys.excepthook = exception_hook
